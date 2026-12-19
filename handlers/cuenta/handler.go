@@ -47,7 +47,7 @@ func Show(r *web.Request) *web.Response {
 	if user == nil {
 		return web.Redirect("/login")
 	}
-	return web.HTML(page(r, user, "", ""))
+	return shell.Page(page(r, user, "", ""))
 }
 
 // ChangePassword handles POST /cuenta/password.
@@ -60,7 +60,7 @@ func ChangePassword(r *web.Request) *web.Response {
 	next := r.FormValue("new_password")
 	confirm := r.FormValue("confirm_password")
 	fail := func(status int, msg string) *web.Response {
-		res := web.HTML(page(r, user, msg, ""))
+		res := shell.Page(page(r, user, msg, ""))
 		res.WithStatus(status)
 		return res
 	}
@@ -88,56 +88,16 @@ func ChangePassword(r *web.Request) *web.Response {
 	if len(next) < 8 {
 		msg += " Aviso: es corta (menos de 8 caracteres); en un VPS usa una larga."
 	}
-	return web.HTML(page(r, user, "", msg))
+	return shell.Page(page(r, user, "", msg))
 }
 
 const styleBlock = `<style>
-:root{color-scheme:dark}*{box-sizing:border-box}
-body{font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Inter,Arial,sans-serif;background:radial-gradient(900px 420px at 50% -10%,rgba(163,230,53,.08),transparent 60%),#0a0c0a;color:#e8ede4;margin:0}
-main{max-width:980px;margin:0 auto;padding:28px 20px 48px}
-a{color:#a3e635;text-decoration:none}a:hover{text-decoration:underline}
-h1{font-size:1.5rem;margin:.2rem 0 .3rem;display:flex;gap:10px;align-items:center}
-h1 .lucide{width:26px;height:26px;color:#a3e635}
-.sub{color:#9aa695;margin:0 0 1.4rem}
-.card{background:#10130f;border:1px solid #232a20;border-radius:16px;padding:18px 20px;margin:0 0 16px}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:16px}
-.stat{background:#10130f;border:1px solid #232a20;border-radius:16px;padding:16px}
-.stat b{font-size:1.6rem;display:block}.stat span{color:#9aa695;font-size:.85rem}
-table{width:100%;border-collapse:collapse;font-size:.92rem}
-th,td{text-align:left;padding:.5rem .6rem;border-bottom:1px solid #1c221a}
-th{color:#9aa695;font-weight:600}td.n,th.n{text-align:right}
-.bar{height:8px;background:#1c221a;border-radius:99px;overflow:hidden;min-width:90px}
-.bar i{display:block;height:100%;background:#a3e635;border-radius:99px}
-.tabs{display:flex;gap:8px;margin:0 0 16px}
-.tabs a{border:1px solid #232a20;border-radius:99px;padding:.4rem 1rem;color:#c6cfc0}
-.tabs a.on{background:#a3e635;color:#16210a;font-weight:700;border-color:transparent}
-.err{color:#ffb4c0}.muted{color:#9aa695}
-label{display:block;font-size:.85rem;margin:0 0 .35rem;color:#c6cfc0;font-weight:600}
-input{width:100%;padding:.68rem .8rem;margin:0 0 1rem;border-radius:11px;border:1px solid #232a20;background:#151a14;color:inherit;font:inherit}
-input:focus{outline:2px solid #65a30d;outline-offset:1px;border-color:transparent}
-button{padding:.72rem 1.4rem;border:0;border-radius:11px;background:#a3e635;color:#16210a;font-weight:700;cursor:pointer;font:inherit;display:inline-flex;align-items:center;gap:8px}
-button:hover{background:#b6f04d}button .lucide{width:18px;height:18px}
-.alert{border-radius:11px;padding:.65rem .85rem;font-size:.92rem;margin:0 0 1rem}
-.alert.bad{background:#2b1416;border:1px solid #6e2430;color:#ffb4c0}
-.alert.ok{background:#16210a;border:1px solid #3f6212;color:#d9f99d}
-.alert.warn{background:#2a2110;border:1px solid #713f12;color:#fde68a}
-.btn-ghost{background:transparent;color:#e8ede4;border:1px solid #232a20}
-.btn-ghost:hover{background:#151a14}
-.btn-danger{background:transparent;color:#ffb4c0;border:1px solid #6e2430}
-.btn-danger:hover{background:#2b1416}
+.grid{grid-template-columns:repeat(auto-fit,minmax(150px,1fr));margin:0 0 14px}
+.card label{display:block;margin:0 0 6px}
+.card input{width:100%;margin:0 0 1rem}
 .keyrow{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:12px}
-.keymask{font-family:ui-monospace,Consolas,monospace;background:#151a14;border:1px solid #232a20;border-radius:11px;padding:.68rem .8rem}
-.modal-back{display:none;position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.62);place-items:center;padding:18px}
-.modal-back.open{display:grid}
-.modal{background:#10130f;border:1px solid #232a20;border-radius:18px;max-width:34rem;width:100%;padding:22px;box-shadow:0 24px 70px rgba(0,0,0,.55)}
-.modal h2{margin:0 0 8px;font-size:1.15rem;display:flex;gap:9px;align-items:center}
-.modal h2 .lucide{color:#a3e635}
-.modal .hint{color:#9aa695;margin:0 0 16px;line-height:1.55}
-.modal .row{display:flex;gap:10px;flex-wrap:wrap;justify-content:flex-end;margin-top:6px}
-#keyValue{font-family:ui-monospace,Consolas,monospace}
-#copyBtn.copied{background:#36521c;color:#d9f99d}
-</style>
-`
+#copyBtn.copied{background:var(--success-bg);color:var(--success)}
+</style>`
 
 func page(r *web.Request, user *models.User, problem, notice string) string {
 	alert := ""
@@ -151,11 +111,10 @@ func page(r *web.Request, user *models.User, problem, notice string) string {
 <html lang="es"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Cuenta · GoLLM-API</title>
-<link rel="icon" type="image/svg+xml" href="/favicon.svg">%s%s</head><body class="gshell">%s<div class="g-main"><main>
-<h1>%s<i data-lucide="circle-user-round"></i> Cuenta</h1>
-<p class="sub">Sesión de <b>%s</b>. Cambiar la contraseña revoca tus otras sesiones.</p>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">%s%s%s</head><body class="gshell">%s<div class="main g-main">%s<main class="content">
+<section class="hero"><div class="hero-copy"><div class="feature-icon"><i data-lucide="circle-user-round"></i></div><div class="eyebrow">Sistema</div><h1>Cuenta</h1><p>Sesión de <b>%s</b>. Cambiar la contraseña revoca tus otras sesiones.</p></div></section>
 <div class="card" id="clave">
-<h2 style="margin-top:0;display:flex;gap:9px;align-items:center"><i data-lucide="key-round" style="color:#a3e635"></i> Key unificada</h2>
+<h2><i data-lucide="key-round"></i> Key unificada</h2>
 <p class="sub" style="margin-bottom:0">La key que usan tus clientes contra <code>/v1</code> (Bearer) y <code>/v1/messages</code> (x-api-key). Revelarla o regenerarla exige tu contraseña.</p>
 <div class="keyrow"><span class="keymask" id="keyMask">%s</span>
 <button type="button" id="revealBtn"><i data-lucide="eye"></i> Revelar</button>
@@ -286,7 +245,7 @@ $("copyBtn").addEventListener("click", () => copyText($("keyValue").value, $("co
 if (location.hash === "#clave-revelar") openKeyModal("reveal");
 if (location.hash === "#clave-regenerar") openKeyModal("regen");
 </script>
-</body></html>`, styleBlock, shell.Style, shell.Sidebar("cuenta", csrf(r)),
-		shell.MenuButton, html.EscapeString(user.Email), html.EscapeString(maskedUnifiedKey(r)),
+</body></html>`, shell.ThemeInit, styleBlock, shell.Style, shell.Sidebar("cuenta", csrf(r)),
+		shell.Topbar("Cuenta"), html.EscapeString(user.Email), html.EscapeString(maskedUnifiedKey(r)),
 		alert, html.EscapeString(csrf(r)), shell.Script, html.EscapeString(csrf(r))))
 }

@@ -124,8 +124,8 @@ func contentType(name string) string {
 	}
 }
 
-// fallbackSVG is the initial of the platform in a lime circle,
-// matching the playground's lime accent. The initial is escaped
+// fallbackSVG is the initial of the platform in a primary circle,
+// matching the Material Studio primary. The initial is escaped
 // and limited to one alphanumeric rune.
 func fallbackSVG(platform string) string {
 	initial := "?"
@@ -136,8 +136,8 @@ func fallbackSVG(platform string) string {
 		}
 	}
 	return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">` +
-		`<circle cx="32" cy="32" r="30" fill="#a3e635"/>` +
-		`<text x="32" y="42" font-family="system-ui,sans-serif" font-size="30" font-weight="700" fill="#1a2e05" text-anchor="middle">` +
+		`<circle cx="32" cy="32" r="30" fill="#6750a4"/>` +
+		`<text x="32" y="42" font-family="system-ui,sans-serif" font-size="30" font-weight="700" fill="#ffffff" text-anchor="middle">` +
 		html.EscapeString(initial) + `</text></svg>`
 }
 

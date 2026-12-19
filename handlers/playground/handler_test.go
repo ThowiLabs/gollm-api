@@ -90,7 +90,7 @@ func TestPlaygroundPageAndModelsSignedIn(t *testing.T) {
 	}
 	if !strings.Contains(string(res.Body), "Playground") ||
 		!strings.Contains(string(res.Body), "/playground/chat") ||
-		!strings.Contains(string(res.Body), "--lime:#6750a4") ||
+		!strings.Contains(string(res.Body), "--primary:#6750a4") ||
 		!strings.Contains(string(res.Body), "composer") ||
 		!strings.Contains(string(res.Body), "lucide-paperclip") ||
 		!strings.Contains(string(res.Body), "application/pdf") ||
@@ -155,15 +155,15 @@ func TestPlaygroundRenameAndRenderSignedIn(t *testing.T) {
 func TestMsgActionsVisiblesEnReposo(t *testing.T) {
 	html := pageHTML
 	for _, want := range []string{
-		".msg-actions{display:flex; gap:2px; margin-top:5px; padding:0 4px; opacity:.62;",
-		".row:hover .msg-actions, .msg-actions:focus-within{opacity:1}",
-		"background:var(--panel2); border:1px solid var(--line); color:var(--muted);",
+		".msg-actions{display:flex;gap:2px;margin-top:5px;padding:0 4px;opacity:.62;",
+		".row:hover .msg-actions,.msg-actions:focus-within{opacity:1}",
+		".msg-actions button{display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;background:transparent;border:0;color:var(--on-surface-variant);border-radius:50%;",
 	} {
 		if !strings.Contains(html, want) {
 			t.Fatalf("falta CSS de acciones visibles: %s", want)
 		}
 	}
-	if strings.Contains(html, ".msg-actions{display:flex; gap:2px; margin-top:5px; padding:0 4px; opacity:0;") {
+	if strings.Contains(html, ".msg-actions{display:flex;gap:2px;margin-top:5px;padding:0 4px;opacity:0;") {
 		t.Fatal("acciones invisibles en reposo")
 	}
 }

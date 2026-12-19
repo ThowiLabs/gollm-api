@@ -24,6 +24,7 @@ import (
 
 	"app/internal/gollmauth"
 	"app/internal/portability"
+	"app/internal/shell"
 	"app/models"
 )
 
@@ -127,7 +128,7 @@ func Show(r *web.Request) *web.Response {
 	if r.HasSession() {
 		token = r.Session().Token()
 	}
-	return web.HTML(page(token))
+	return shell.Page(page(token))
 }
 
 // ExportKeys downloads keys in the original format after reauth.

@@ -3691,3 +3691,39 @@ retiro de Halogen en el commit de esta sección):
 - Picker del playground: solo modelos realmente enrutables (key habilitada que descifra); fuera modelos de providers no configurados. Agrupa por nombre visible del provider: custom con group_label u host (api.numes.ai), auto primero. Test TestModelsPicker actualizado.
 
 - Diseño experimental Material Studio (material-ui-kit__4.html del dueño): Material 3 claro por defecto con oscuro por prefers-color-scheme, primary #6750a4, primary-container #eaddff, surface #fdf7ff, radius 18px, sidebar 252px, Inter/Roboto system, sombras suaves. Tema en shell/páginas propias, playground y login; identidad/logo intactos. Commit SOLO diseño, revertible si no gusta. Halogen ya no está en el binario (51ddec9): todas las vistas son propias.
+
+- Diseño Material Studio LITERAL (corrección del dueño: el
+  experimental anterior estaba mal implementado, solo
+  recoloreaba): el kit `material-ui-kit__4.html` se aplica tal
+  cual en todas las vistas propias (Panel, Modelos, Perfiles,
+  Orden auto, Modelos de perfil, Claves API y su drill-down,
+  Uso, Datos, Ajustes, Cuenta, Playground y Login). Tokens
+  claro/oscuro exactos del kit (primary #6750a4 /
+  #d0bcff en oscuro, surface #fdf7ff / #141218, radius 18px,
+  sombra suave), sidebar fijo de 252px en
+  surface-container-low con brand, nav-label por sección
+  (General, Proveedores, Enrutamiento, Sistema), items pill
+  de 42px con activo en secondary-container y side-bottom
+  con cerrar sesión y píldora de versión; topbar sticky de
+  72px con blur, menú, eyebrow + título, toggle de tema
+  claro/oscuro persistente (localStorage, claro por defecto
+  como el kit, sin prefers-color-scheme) y avatar; content
+  de 1440px con hero, panel/feature-card/stat, botones
+  filled/tonal/outlined/text/danger pill, controles de 48px
+  estilo filled del kit, chips, badges, alertas, switch,
+  progreso, tablas, tabs/segmented, paginación, acordeón,
+  diálogo de 28px, snackbar, search-box, upload-zone,
+  list-item, empty-state, skeleton y demás componentes del
+  kit viven en `internal/shell` como diseño único persistente.
+  Lo que el kit no tiene se adapta con sus tokens: cards de
+  provider y drill-down (panel), barras de uso (progress),
+  pager (pagination), tabs de Uso (segmented), buscador de
+  plataformas (search-box), modal de clave y ajustes del
+  playground (dialog), burbujas/composer del playground
+  (primary-container / panel con radius 28 y FAB de envío),
+  código con chroma github-dark sobre superficie oscura
+  #211f26 en ambos temas, inputs de tabla a 40px y logo del
+  dueño en brand-mark/avatar. Sin CDN, Lucide embebido,
+  cero emojis, ids/handlers/focus/picker intactos. Commit
+  SOLO diseño, separado y revertible, a la espera de su
+  veredicto visual.

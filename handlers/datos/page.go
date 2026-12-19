@@ -10,13 +10,14 @@ import (
 
 // page renders the Datos UI: export/import keys, backups,
 // declarative config and catalog sync, all in the original
-// formats. Same dark-lime design as the playground and login;
+// formats. Material Studio literal (shell), como el resto;
 // Lucide icons embedded as inline SVG, no CDN.
 func page(csrfToken string) string {
 	s := strings.ReplaceAll(pageHTML, "__CSRF__", html.EscapeString(csrfToken))
 	s = strings.Replace(s, "__SHELL_STYLE__", shell.Style, 1)
 	s = strings.Replace(s, "__SIDEBAR__", shell.Sidebar("datos", csrfToken), 1)
-	s = strings.Replace(s, "__MENU_BUTTON__", shell.MenuButton, 1)
+	s = strings.Replace(s, "__TOPBAR__", shell.Topbar("Datos"), 1)
+	s = strings.Replace(s, "__THEME_INIT__", shell.ThemeInit, 1)
 	s = strings.Replace(s, "__SHELL_SCRIPT__", shell.Script, 1)
 	return icons.Inline(s)
 }
@@ -26,46 +27,24 @@ const pageHTML = `<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+__THEME_INIT__
 <title>Datos · GoLLM-API</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <style>
-:root{--bg:#0c0f0a;--card:#141a10;--border:#2a331f;--text:#e8f0dc;--muted:#9db08a;--lime:#a3e635;--danger:#f87171}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
-header{display:flex;align-items:center;gap:12px;padding:16px 24px;border-bottom:1px solid var(--border)}
-header h1{font-size:20px;margin:0}header a{color:var(--muted);text-decoration:none;font-size:14px}
-main{max-width:980px;margin:0 auto;padding:24px;display:grid;gap:20px}
-section{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:20px}
-section h2{margin:0 0 6px;font-size:17px;display:flex;align-items:center;gap:8px}
-section h2 svg{width:20px;height:20px;color:var(--lime)}
-p.hint{color:var(--muted);font-size:13px;margin:0 0 14px;line-height:1.5}
-.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
-label{font-size:13px;color:var(--muted);display:flex;gap:6px;align-items:center}
-input,select{background:#0c0f0a;color:var(--text);border:1px solid var(--border);border-radius:8px;padding:8px 10px;font-size:14px}
-input[type=file]{padding:6px}
-button{background:var(--lime);color:#141a10;border:0;border-radius:8px;padding:9px 16px;font-weight:600;cursor:pointer;font-size:14px;display:inline-flex;gap:7px;align-items:center}
-button svg{width:16px;height:16px}
-button.secondary{background:transparent;color:var(--text);border:1px solid var(--border)}
-button.danger{background:transparent;color:var(--danger);border:1px solid var(--danger)}
-button:disabled{opacity:.5;cursor:wait}
-table{width:100%;border-collapse:collapse;font-size:13px;margin-top:12px}
-th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--border);vertical-align:top}
-th{color:var(--muted);font-weight:600}
-.mono{font-family:ui-monospace,Consolas,monospace;font-size:12px;word-break:break-all}
-.out{white-space:pre-wrap;font-size:13px;margin-top:12px;color:var(--muted)}
-.out.error{color:var(--danger)}
-.badge{border:1px solid var(--border);border-radius:999px;padding:1px 8px;font-size:11px;color:var(--muted)}
-.badge.dup{color:var(--danger);border-color:var(--danger)}
+main.content{display:grid;gap:14px;align-content:start}
+.hero{margin-bottom:16px}
+section:not(.hero){background:var(--surface-container-low);border:1px solid var(--outline-variant);border-radius:var(--radius);padding:20px;min-width:0}
+p.hint{color:var(--on-surface-variant);font-size:12px;margin:0 0 14px;line-height:1.5}
+.row label{display:flex;gap:8px;align-items:center}
 </style>
 __SHELL_STYLE__
 </head>
 <body class="gshell">
 __SIDEBAR__
-<div class="g-main">
-<header>
-  __MENU_BUTTON__
-  <i data-lucide="database"></i><h1>Datos</h1>
-</header>
-<main>
+<div class="main g-main">
+__TOPBAR__
+<main class="content">
+<section class="hero"><div class="hero-copy"><div class="feature-icon"><i data-lucide="database"></i></div><div class="eyebrow">Sistema</div><h1>Datos</h1><p>Exportar e importar claves, backups y configuración declarativa, en los formatos del original.</p></div></section>
 <section>
   <h2><i data-lucide="download"></i>Exportar claves API</h2>
   <p class="hint">Formato exacto de FreeLLMAPI (json / env / csv), listo para reimportar aquí o en el original. Exige tu contraseña. Las keys custom viajan con su base_url; la opción «solo healthy» filtra por estado.</p>

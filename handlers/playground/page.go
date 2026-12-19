@@ -4,7 +4,6 @@ import (
 	"html"
 	"strings"
 
-	"app/internal/icons"
 	"app/internal/shell"
 )
 
@@ -14,19 +13,13 @@ import (
 // renderer treats sidebar URLs under the panel path as Inertia
 // visits and renders this plain HTML page broken inside a sheet,
 // while a URL outside the panel path is a plain link and navigates
-// full-page. Dark theme with the panel's lime accent, so it reads
-// as part of the product. It talks to the JSON/SSE endpoints in
+// full-page. Material Studio literal (shell): mismo sidebar,
+// topbar y tokens que el resto de vistas. It talks to the JSON/SSE endpoints in
 // handler.go with the session cookie + CSRF header.
 func page(csrfToken string) string {
-	var nav strings.Builder
-	for _, it := range shell.Items {
-		cls, current := "", ""
-		if it.Key == "playground" {
-			cls, current = ` class="active"`, ` aria-current="page"`
-		}
-		nav.WriteString(`<a href="` + it.URL + `"` + cls + current + `>` + icons.SVG(it.Icon) + it.Label + `</a>`)
-	}
-	out := strings.ReplaceAll(pageHTML, "__NAV__", nav.String())
+	out := strings.ReplaceAll(pageHTML, "__NAV__", shell.NavHTML("playground"))
+	out = strings.Replace(out, "__THEME_INIT__", shell.ThemeInit, 1)
+	out = strings.Replace(out, "__SHELL_STYLE__", shell.Style, 1)
 	return strings.ReplaceAll(out, "__CSRF__", html.EscapeString(csrfToken))
 }
 
@@ -35,271 +28,125 @@ const pageHTML = `<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+__THEME_INIT__
 <title>Playground · GoLLM-API</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+__SHELL_STYLE__
 <style>
-:root{
-  color-scheme:light;
-  --bg:#fdf7ff; --panel:#f7f1fa; --panel2:#f1ecf4; --line:#cac4d0;
-  --text:#1d1b20; --muted:#49454f; --faint:#79747e;
-  --lime:#6750a4; --lime-dim:#6750a4; --lime-ink:#ffffff;
-  --user:#eaddff; --user-line:#cac4d0;
-  --err-bg:#ffdad6; --err-line:#ba1a1a; --err-text:#601410;
-  --radius:18px;
-}
-@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#141218;--panel:#1d1a22;--panel2:#211f26;--line:#49454f;--text:#e6e0e9;--muted:#cac4d0;--faint:#938f99;--lime:#d0bcff;--lime-dim:#d0bcff;--lime-ink:#381e72;--user:#4f378b;--user-line:#49454f;--err-bg:#601410;--err-line:#ffb4ab;--err-text:#ffdad6}}
-*{box-sizing:border-box}
 html,body{height:100%}
-body{
-  margin:0; display:flex; background:var(--bg); color:var(--text);
-  font-family:Inter,Roboto,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Arial,sans-serif;
-  font-size:15px; line-height:1.55; -webkit-font-smoothing:antialiased;
-}
-button{font:inherit; cursor:pointer}
-button:disabled{opacity:.45; cursor:wait}
-:focus-visible{outline:2px solid var(--lime-dim); outline-offset:2px}
-
-/* ---------- sidebar ---------- */
-aside{
-  width:252px; flex:none; display:flex; flex-direction:column;
-  height:100dvh; min-height:0;
-  background:var(--panel); border-right:1px solid var(--line);
-}
-.brand{padding:18px 18px 12px; display:flex; align-items:center; gap:10px}
-.brand .mark{width:32px; height:32px; flex:none; display:block}
-.brand .name{font-weight:700; letter-spacing:.01em}
-.brand .sub{color:var(--muted); font-size:12.5px}
-.nav{padding:6px 12px 12px; display:flex; flex-direction:column; gap:2px;
-  flex:1; min-height:0; overflow-y:auto; scrollbar-width:none}
-.nav::-webkit-scrollbar{display:none}
-.side-actions{padding:4px 12px 10px}
-.side-actions #newBtn{width:100%; margin:0}
-.nav a{
-  color:var(--muted); text-decoration:none; padding:8px 10px; border-radius:9px;
-  font-size:14px; display:flex; gap:9px; align-items:center;
-}
-.nav a:hover{background:var(--panel2); color:var(--text)}
-.nav a.active{background:var(--panel2); color:var(--lime); font-weight:600}
-.side-head{padding:10px 18px 8px; display:flex; align-items:center; justify-content:space-between}
-.side-head span{font-size:12px; text-transform:uppercase; letter-spacing:.08em; color:var(--faint); font-weight:700}
-#newBtn{
-  padding:10px 12px; border:0; border-radius:11px;
-  background:var(--lime); color:var(--lime-ink); font-weight:700; font-size:14px;
-}
-#newBtn:hover{background:#b6f04d}
-#convs{overflow-y:auto; padding:2px 10px 14px; flex:1; scrollbar-width:thin}
-.conv{
-  display:flex; gap:6px; align-items:flex-start; width:100%; text-align:left;
-  background:transparent; color:var(--text); border:1px solid transparent;
-  border-radius:11px; padding:9px 10px; font-size:14px;
-}
-.conv:hover{background:var(--panel2)}
-.conv.active{background:var(--panel2); border-color:var(--line)}
-.conv .t{flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
-.conv .meta{display:block; color:var(--faint); font-size:12px; margin-top:2px;
-  overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
-.conv .del,.conv .ren{background:transparent; border:0; color:var(--faint); padding:2px 5px; border-radius:6px}
-.conv .del:hover{color:var(--err-text); background:var(--err-bg)}
-.conv .ren:hover{color:var(--lime); background:var(--panel)}
-.conv .ren .lucide,.conv .del .lucide{width:15px;height:15px}
-.empty{color:var(--muted); font-size:13.5px; padding:12px 10px; line-height:1.6}
-.side-foot{padding:12px; border-top:1px solid var(--line)}
-.side-foot form{margin:0}
-.logout-btn{width:100%;justify-content:center}
+body{display:flex;height:100dvh;overflow:hidden;font-size:14px}
+button:disabled{opacity:.38;cursor:wait}
+.side-actions{padding:0 0 10px}
+.side-actions #newBtn{width:100%}
 #backdrop{display:none}
-
-/* ---------- main ---------- */
-main{flex:1; display:flex; flex-direction:column; min-width:0; background:
-  radial-gradient(900px 420px at 70% -10%, rgba(163,230,53,.07), transparent 60%), var(--bg)}
-.toolbar{
-  display:flex; gap:10px; align-items:center; flex-wrap:wrap;
-  padding:12px 20px; border-bottom:1px solid var(--line);
-  background:rgba(16,19,15,.85); backdrop-filter:blur(6px);
-}
-.toolbar .title{font-weight:700; font-size:16px; margin-right:2px}
-.ghost{
-  background:transparent; border:1px solid var(--line); color:var(--muted);
-  border-radius:10px; padding:8px 12px; font-size:13.5px; font-weight:600;
-}
-.ghost:hover{color:var(--text); border-color:#33402c; background:var(--panel2)}
-.ghost.on{color:var(--lime); border-color:var(--user-line)}
-#sideBtn{display:none}
-select,input[type=number]{
-  background:var(--panel2); color:var(--text); border:1px solid var(--line);
-  border-radius:10px; padding:8px 10px; font:inherit; font-size:14px;
-}
-select:hover,input[type=number]:hover{border-color:#33402c}
-#model{max-width:30rem; flex:1; min-width:12rem}
-/* Favicon del provider (embebido, /assets/platforms/): chip claro
-   para que las marcas negras se vean sobre el fondo oscuro. */
-.picon{width:18px; height:18px; border-radius:4px; background:#f4f4f0;
-  padding:1px; object-fit:contain; flex:none}
-#modelIcon{width:22px; height:22px; border-radius:6px}
-.bubble .meta .picon{width:15px; height:15px}
-label{font-size:13px; color:var(--muted); display:flex; gap:7px; align-items:center}
-#settingsBtn{flex:none}
-#settingsBtn .dot{display:none; width:7px; height:7px; border-radius:50%; background:var(--lime)}
-#settingsBtn.on .dot{display:inline-block}
-#settingsOverlay{display:none; position:fixed; inset:0; z-index:50;
-  background:rgba(5,7,5,.66); backdrop-filter:blur(3px);
-  align-items:center; justify-content:center; padding:18px}
-#settingsOverlay.open{display:flex}
-.settings-card{width:min(30rem,100%); background:var(--panel);
-  border:1px solid var(--line); border-radius:16px; padding:20px;
-  box-shadow:0 24px 70px rgba(0,0,0,.55)}
-.settings-card h2{margin:0 0 4px; font-size:17px}
-.settings-card .sub{color:var(--muted); font-size:13.5px; margin:0 0 16px}
-.settings-card label{display:block; font-size:13px; color:var(--muted);
-  font-weight:600; margin:0 0 6px}
+#backdrop.open{display:block;position:fixed;inset:0;background:#17131f66;backdrop-filter:blur(2px);z-index:19}
+main.main{flex:1;display:flex;flex-direction:column;min-width:0;height:100dvh}
+.topbar{flex:none}
+.topbar .top-left{min-width:0}
+#model{height:40px;max-width:30rem;flex:1;min-width:10rem;background:var(--surface-container-high);border:1px solid transparent;border-bottom:1px solid var(--outline);border-radius:8px 8px 4px 4px;padding:0 40px 0 14px;color:var(--on-surface);outline:none;appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 0 24 24' fill='none' stroke='%2349454f' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 14px center}
+[data-theme="dark"] #model{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 0 24 24' fill='none' stroke='%23cac4d0' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")}
+#model:hover{background-color:var(--surface-container-highest)}
+#model:focus{border:2px solid var(--primary);padding-left:13px}
+.picon{width:18px;height:18px;border-radius:6px;background:var(--surface-container-lowest);padding:1px;object-fit:contain;flex:none}
+#modelIcon{width:22px;height:22px;border-radius:6px}
+.bubble .meta .picon{width:15px;height:15px}
+#settingsBtn{position:relative;flex:none}
+#settingsBtn .dot{display:none;width:7px;height:7px;border-radius:50%;background:var(--primary);position:absolute;top:6px;right:6px}
+#settingsBtn.on .dot{display:block}
+#settingsOverlay{display:none;position:fixed;inset:0;z-index:50;background:#17131f80;place-items:center;padding:18px}
+#settingsOverlay.open{display:grid}
+.settings-card{width:min(440px,100%)}
+.settings-card h2{margin:0 0 8px;font-size:21px;letter-spacing:-.4px}
+.settings-card .sub{color:var(--on-surface-variant);font-size:13px;margin:0 0 16px}
 .settings-card .field{margin-bottom:16px}
-.settings-card input[type=number]{width:8rem}
-.settings-card textarea{
-  width:100%; display:block; background:var(--panel2); color:var(--text);
-  border:1px solid var(--line); border-radius:12px; padding:11px 13px;
-  min-height:6rem; resize:vertical; font:inherit;
-}
-.settings-card .hint{color:var(--faint); font-size:12.5px; margin-top:6px}
-.settings-actions{display:flex; gap:10px; justify-content:flex-end; margin-top:4px}
-.settings-actions .save{background:var(--lime); color:var(--lime-ink);
-  border:0; border-radius:10px; padding:9px 18px; font-weight:700}
-.settings-actions .save:hover{background:#b6f04d}
-
-/* ---------- messages ---------- */
-#chat{flex:1; overflow-y:auto; scroll-behavior:smooth; scrollbar-width:thin; padding:28px 20px 18px}
-.thread{max-width:56rem; margin:0 auto; display:flex; flex-direction:column; gap:20px}
-.row{display:flex; gap:12px; align-items:flex-start}
+.settings-card input[type=number]{width:8rem;height:48px;background:var(--surface-container-high);border:1px solid transparent;border-bottom:1px solid var(--outline);border-radius:8px 8px 4px 4px;padding:0 14px;color:var(--on-surface);outline:none}
+.settings-card textarea{width:100%;height:94px;background:var(--surface-container-high);border:1px solid transparent;border-bottom:1px solid var(--outline);border-radius:8px 8px 4px 4px;padding:12px 14px;color:var(--on-surface);outline:none;resize:vertical}
+.settings-card input[type=number]:focus,.settings-card textarea:focus{border:2px solid var(--primary);padding-left:13px}
+.settings-card .hint{color:var(--on-surface-variant);font-size:11px;margin-top:6px}
+.settings-actions{display:flex;gap:8px;justify-content:flex-end;margin-top:25px}
+#chat{flex:1;overflow-y:auto;scroll-behavior:smooth;scrollbar-width:thin;padding:36px clamp(18px,4vw,48px) 18px}
+.thread{max-width:56rem;margin:0 auto;display:flex;flex-direction:column;gap:20px}
+.row{display:flex;gap:12px;align-items:flex-start;flex-wrap:nowrap}
 .row.user{flex-direction:row-reverse}
-.avatar{
-  width:30px; height:30px; border-radius:50%; flex:none; display:grid; place-items:center;
-  font-size:12px; font-weight:800; margin-top:2px;
-}
+.row .avatar{margin-top:2px}
 .row.assistant .avatar{background:transparent}
-.avatar img{width:100%; height:100%; display:block}
-.row.user .avatar{background:#2a3324; color:var(--lime); border:1px solid var(--user-line)}
-.bubble{
-  max-width:min(44rem,88%); padding:12px 16px; border-radius:var(--radius);
-  white-space:pre-wrap; word-break:break-word; overflow-wrap:anywhere;
-}
-.row.user .bubble{background:var(--user); border:1px solid var(--user-line); border-bottom-right-radius:5px}
-.row.assistant .bubble{background:var(--panel2); border:1px solid var(--line); border-bottom-left-radius:5px}
-.bubble.error{background:var(--err-bg); border-color:var(--err-line); color:var(--err-text)}
-.bubble .meta{
-  margin-top:10px; padding-top:8px; border-top:1px solid var(--line);
-  color:var(--faint); font-size:12px; white-space:normal;
-  display:flex; gap:6px; flex-wrap:wrap; align-items:center;
-}
-.bubble .meta .dot{color:var(--lime-dim)}
-.bubble details{color:var(--muted); font-size:13.5px; margin-bottom:8px; white-space:pre-wrap}
-.bubble summary{cursor:pointer; color:var(--faint); font-size:12.5px; font-weight:600}
-.msg-col{display:flex; flex-direction:column; max-width:min(44rem,88%); min-width:0}
+.row.user .avatar{background:var(--tertiary-container);color:var(--on-tertiary-container)}
+.bubble{max-width:min(44rem,88%);padding:13px 15px;border-radius:var(--radius);white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;line-height:1.55}
+.row.user .bubble{background:var(--primary-container);color:var(--on-primary-container);border-bottom-right-radius:5px}
+.row.assistant .bubble{background:var(--surface-container-low);border:1px solid var(--outline-variant);border-bottom-left-radius:5px}
+.bubble.error{background:var(--danger-bg);border:1px solid transparent;color:var(--danger)}
+.bubble .meta{margin-top:10px;padding-top:8px;border-top:1px solid var(--outline-variant);color:var(--on-surface-variant);font-size:11px;white-space:normal;display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.bubble .meta .dot{color:var(--primary)}
+.bubble details{color:var(--on-surface-variant);font-size:13px;margin-bottom:8px;white-space:pre-wrap}
+.bubble summary{cursor:pointer;color:var(--on-surface-variant);font-size:12px;font-weight:700}
+.msg-col{display:flex;flex-direction:column;max-width:min(44rem,88%);min-width:0}
 .msg-col .bubble{max-width:100%}
-.msg-actions{display:flex; gap:2px; margin-top:5px; padding:0 4px; opacity:.62; transition:opacity .15s}
-.row:hover .msg-actions, .msg-actions:focus-within{opacity:1}
+.msg-actions{display:flex;gap:2px;margin-top:5px;padding:0 4px;opacity:.62;transition:opacity .15s}
+.row:hover .msg-actions,.msg-actions:focus-within{opacity:1}
 .row.user .msg-actions{justify-content:flex-end}
-.msg-actions button{display:inline-flex; align-items:center; justify-content:center;
-  width:28px; height:28px; background:var(--panel2); border:1px solid var(--line); color:var(--muted);
-  border-radius:8px; padding:0; cursor:pointer}
-.msg-actions button:hover{color:var(--text); background:var(--panel2); border-color:var(--muted)}
-.msg-actions svg{width:16px; height:16px}
+.msg-actions button{display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;background:transparent;border:0;color:var(--on-surface-variant);border-radius:50%;padding:0}
+.msg-actions button:hover{color:var(--on-surface);background:var(--surface-container-high)}
+.msg-actions svg{width:16px;height:16px}
 .editbox{width:min(34rem,80vw)}
-.editbox textarea{width:100%; box-sizing:border-box; background:transparent; color:var(--text);
-  border:0; outline:none; padding:0; font:inherit; line-height:1.55;
-  min-height:24px; max-height:50vh; overflow-y:auto; resize:none}
-.editbox .edit-btns{display:flex; gap:8px; margin-top:8px; justify-content:flex-end}
-.editbox button{border-radius:9px; padding:6px 13px; font-size:13px; cursor:pointer;
-  border:1px solid var(--line); background:transparent; color:var(--muted)}
-.editbox button.save{background:var(--lime); border-color:var(--lime); color:var(--lime-ink); font-weight:700}
-.typing{display:inline-flex; gap:5px; padding:4px 2px}
-.typing i{width:7px; height:7px; border-radius:50%; background:var(--lime-dim);
-  animation:blink 1.2s infinite}
+.editbox textarea{width:100%;box-sizing:border-box;background:transparent;color:inherit;border:0;outline:none;padding:0;font:inherit;line-height:1.55;min-height:24px;max-height:50vh;overflow-y:auto;resize:none}
+.editbox .edit-btns{display:flex;gap:8px;margin-top:8px;justify-content:flex-end}
+.typing{display:inline-flex;gap:5px;padding:4px 2px}
+.typing i{width:7px;height:7px;border-radius:50%;background:var(--primary);animation:blink 1.2s infinite}
 .typing i:nth-child(2){animation-delay:.18s}
 .typing i:nth-child(3){animation-delay:.36s}
-@keyframes blink{0%,80%,100%{opacity:.25; transform:translateY(0)}40%{opacity:1; transform:translateY(-3px)}}
-.hero{margin:auto; text-align:center; max-width:34rem; padding:8vh 10px 4vh}
-.hero .mark{width:64px; height:64px; margin:0 auto 16px; display:block}
-.hero h2{margin:0 0 8px; font-size:24px; letter-spacing:-.01em}
-.hero p{color:var(--muted); margin:0; line-height:1.65}
-.hero b{color:var(--lime)}
-
-/* ---------- composer ---------- */
-.composer-wrap{padding:14px 20px 16px}
-.composer{
-  max-width:56rem; margin:0 auto; display:flex; gap:10px; align-items:flex-end;
-  background:var(--panel2); border:1px solid var(--line); border-radius:18px;
-  padding:10px 10px 10px 16px; box-shadow:0 10px 34px rgba(0,0,0,.38);
-}
-.composer:focus-within{border-color:var(--lime-dim)}
-#input{
-  flex:1; background:transparent; border:0; color:var(--text); font:inherit;
-  resize:none; min-height:26px; max-height:180px; padding:5px 0; line-height:1.5;
-}
+@keyframes blink{0%,80%,100%{opacity:.25;transform:translateY(0)}40%{opacity:1;transform:translateY(-3px)}}
+.hero{margin:auto;text-align:center;max-width:34rem;padding:8vh 10px 4vh;display:block}
+.hero .mark{width:64px;height:64px;margin:0 auto 16px;display:block;border-radius:18px}
+.hero h2{margin:0 0 9px;font-size:clamp(27px,4vw,38px);line-height:1.1;letter-spacing:-1.3px;font-weight:750}
+.hero p{color:var(--on-surface-variant);margin:0 auto;font-size:14px;line-height:1.55}
+.hero b{color:var(--primary)}
+.composer-wrap{padding:14px clamp(18px,4vw,48px) 16px;flex:none}
+.composer{max-width:56rem;margin:0 auto;display:flex;gap:10px;align-items:flex-end;background:var(--surface-container-lowest);border:1px solid var(--outline);border-radius:28px;padding:10px 10px 10px 16px;box-shadow:var(--shadow)}
+.composer:focus-within{border:2px solid var(--primary);padding:9px 9px 9px 15px}
+#input{flex:1;background:transparent;border:0;color:var(--on-surface);font:inherit;resize:none;min-height:26px;max-height:180px;padding:5px 0;line-height:1.5}
 #input:focus{outline:none}
-#input::placeholder{color:var(--faint)}
-#sendBtn{
-  flex:none; width:40px; height:40px; border-radius:50%; border:0;
-  background:var(--lime); color:var(--lime-ink); font-size:18px; font-weight:800;
-  display:grid; place-items:center;
-}
-#sendBtn:hover:not(:disabled){background:#b6f04d}
-.lucide{width:18px;height:18px;flex:none}
-.nav a .lucide{width:17px;height:17px}
-#newBtn{display:flex;align-items:center;justify-content:center;gap:8px}
-.ghost{display:inline-flex;align-items:center;gap:7px}
-.ghost .lucide{width:16px;height:16px}
-#sendBtn .lucide{width:19px;height:19px}
-#attachBtn{flex:none;width:40px;height:40px;border-radius:50%;border:1px solid var(--line);
-  background:transparent;color:var(--muted);display:grid;place-items:center}
-#attachBtn:hover{color:var(--lime);border-color:var(--user-line);background:var(--panel)}
+#input::placeholder{color:var(--on-surface-variant);opacity:.8}
+#sendBtn{flex:none;width:48px;height:48px;border-radius:50%;border:0;background:var(--primary);color:var(--on-primary);display:grid;place-items:center;box-shadow:var(--shadow)}
+#sendBtn:hover:not(:disabled){filter:brightness(1.06)}
+#attachBtn{flex:none}
 #chips{display:none;max-width:56rem;margin:0 auto 10px;gap:8px;flex-wrap:wrap}
 #chips.open{display:flex}
-.chip{display:flex;align-items:center;gap:8px;background:var(--panel2);border:1px solid var(--line);
-  border-radius:12px;padding:6px 8px 6px 6px;font-size:13px;max-width:16rem}
-.chip img{width:38px;height:38px;object-fit:cover;border-radius:8px}
-.chip .fic{width:38px;height:38px;border-radius:8px;background:var(--panel);display:grid;place-items:center;color:var(--lime)}
+.chip{height:auto;min-height:32px;padding:6px 8px 6px 6px;max-width:16rem;background:var(--surface-container-low)}
+.chip img{width:38px;height:38px;object-fit:cover;border-radius:9px}
+.chip .fic{width:38px;height:38px;border-radius:12px;background:var(--secondary-container);color:var(--on-secondary-container);display:grid;place-items:center}
 .chip .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.chip .sz{color:var(--faint);font-size:11.5px;display:block}
-.chip button{background:transparent;border:0;color:var(--faint);padding:3px;border-radius:6px;display:grid;place-items:center}
-.chip button:hover{color:var(--err-text);background:var(--err-bg)}
+.chip .sz{color:var(--on-surface-variant);font-size:11px;display:block}
+.chip button{background:transparent;border:0;color:var(--on-surface-variant);padding:3px;border-radius:50%;display:grid;place-items:center}
+.chip button:hover{color:var(--danger);background:var(--danger-bg)}
 .chip button .lucide{width:15px;height:15px}
-.codewrap .copy .lucide{width:13px;height:13px;vertical-align:-2px;margin-right:4px}
-.msg-actions .lucide{width:14px;height:14px}
-#attachWarn{display:none;max-width:56rem;margin:0 auto 10px;padding:9px 13px;border-radius:11px;
-  background:#2a2410;border:1px solid #5c4d16;color:#f5d67b;font-size:13.5px}
-#attachWarn.open{display:block}
-#dropOverlay{display:none;position:fixed;inset:14px;z-index:40;border:2px dashed var(--lime-dim);
-  border-radius:22px;background:rgba(10,14,8,.88);place-items:center;color:var(--lime);
-  font-size:19px;font-weight:700;pointer-events:none}
+#attachWarn{display:none;max-width:56rem;margin:0 auto 10px}
+#attachWarn.open{display:flex}
+#dropOverlay{display:none;position:fixed;inset:14px;z-index:40;border:1.5px dashed var(--primary);border-radius:16px;background:color-mix(in srgb,var(--primary-container) 92%,transparent);color:var(--on-primary-container);place-items:center;font-size:19px;font-weight:700;pointer-events:none}
 #dropOverlay.open{display:grid}
 .bubble .imgs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px}
-/* markdown en burbujas assistant (render del servidor, sanitizado) */
 .bubble .md{display:block;white-space:normal;line-height:1.6}
-.bubble .md strong{color:#fff;font-weight:750}
+.bubble .md strong{font-weight:750}
 .bubble .md>*:first-child{margin-top:0}
 .bubble .md>*:last-child{margin-bottom:0}
 .bubble .md p{margin:.55em 0}
-.bubble .md h1,.bubble .md h2,.bubble .md h3,.bubble .md h4{margin:.9em 0 .4em;line-height:1.3}
+.bubble .md h1,.bubble .md h2,.bubble .md h3,.bubble .md h4{margin:.9em 0 .4em;line-height:1.3;letter-spacing:-.4px}
 .bubble .md h1{font-size:1.35em}.bubble .md h2{font-size:1.22em}.bubble .md h3{font-size:1.1em}
 .bubble .md ul,.bubble .md ol{margin:.5em 0;padding-left:1.5em}
 .bubble .md li{margin:.22em 0}
-.bubble .md a{color:var(--lime);text-decoration:underline;text-underline-offset:2px}
-.bubble .md code{background:rgba(163,230,53,.1);border:1px solid var(--line);border-radius:6px;
-  padding:.08em .35em;font-family:ui-monospace,Consolas,monospace;font-size:.88em}
-.bubble .md blockquote{margin:.6em 0;padding:.2em 0 .2em 14px;border-left:3px solid var(--lime-dim);color:var(--muted)}
-.bubble .md hr{border:0;border-top:1px solid var(--line);margin:1em 0}
-.bubble .md table{border-collapse:collapse;margin:.7em 0;display:block;overflow-x:auto;max-width:100%}
-.bubble .md th,.bubble .md td{border:1px solid var(--line);padding:6px 10px;text-align:left}
-.bubble .md th{background:var(--panel);font-weight:700}
+.bubble .md a{color:var(--primary);text-decoration:underline;text-underline-offset:2px}
+.bubble .md code{background:var(--surface-container);border:1px solid var(--outline-variant);border-radius:8px;padding:.08em .35em;font-family:ui-monospace,Consolas,monospace;font-size:.88em}
+.bubble .md blockquote{margin:.6em 0;padding:.2em 0 .2em 14px;border-left:3px solid var(--primary);color:var(--on-surface-variant)}
+.bubble .md hr{border:0;border-top:1px solid var(--outline-variant);margin:1em 0}
+.bubble .md table{border-collapse:collapse;margin:.7em 0;display:block;overflow-x:auto;max-width:100%;font-size:12px}
+.bubble .md th,.bubble .md td{border:1px solid var(--outline-variant);padding:11px 10px;text-align:left}
+.bubble .md th{background:var(--surface-container);font-weight:800}
 .codewrap{position:relative;margin:.7em 0}
-.codewrap pre{background:#0b0e0a;border:1px solid var(--line);border-radius:11px;
-  padding:13px 14px;overflow-x:auto;margin:0}
-/* especificidad mayor que .bubble .md code: si no, el borde/fondo de
-   código inline se filtra al bloque y pinta píldoras en líneas vacías */
+.codewrap pre{background:#211f26;border:1px solid var(--outline-variant);border-radius:12px;padding:13px 14px;overflow-x:auto;margin:0}
 .bubble .md .codewrap pre code{background:transparent;border:0;border-radius:0;padding:0;font-size:13px;line-height:1.55}
-.codewrap .copy{position:absolute;top:7px;right:7px;background:var(--panel2);border:1px solid var(--line);
-  color:var(--muted);border-radius:8px;padding:4px 10px;font-size:12px;font-weight:600}
-.codewrap .copy:hover{color:var(--lime);border-color:var(--user-line)}
-.codewrap .codelang{position:absolute;top:9px;left:13px;color:var(--faint);
-  font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;pointer-events:none}
+.codewrap .copy{position:absolute;top:7px;right:7px;background:var(--surface-container-high);border:1px solid var(--outline-variant);color:var(--on-surface-variant);border-radius:100px;padding:4px 10px;font-size:11px;font-weight:700}
+.codewrap .copy:hover{color:var(--on-surface);background:var(--surface-container-highest)}
+.codewrap .copy .lucide{width:13px;height:13px;vertical-align:-2px;margin-right:4px}
+.codewrap .codelang{position:absolute;top:9px;left:13px;color:#cac4d0;font-size:10px;font-weight:800;letter-spacing:.65px;text-transform:uppercase;pointer-events:none}
 .codewrap:has(.codelang) pre{padding-top:34px}
 /* syntax highlighting chroma github-dark (clases, sin CDN) */
 /* Background */ .bg { color: #e6edf3;  }
@@ -376,46 +223,36 @@ label{font-size:13px; color:var(--muted); display:flex; gap:7px; align-items:cen
 /* GenericTraceback */ .chroma .gt { color: #ff7b72 }
 /* GenericUnderline */ .chroma .gl { text-decoration: underline }
 /* TextWhitespace */ .chroma .w { color: #6e7681 }
-.bubble .imgs img{max-width:260px;max-height:260px;border-radius:11px;border:1px solid var(--line);display:block}
-.composer-hint{max-width:56rem; margin:9px auto 0; text-align:center; color:var(--faint); font-size:12px}
-
-@media(max-width:820px){
-  aside{position:fixed; inset:0 auto 0 0; z-index:30; transform:translateX(-102%);
-    transition:transform .22s ease; box-shadow:24px 0 60px rgba(0,0,0,.5)}
-  aside.open{transform:none}
-  #backdrop.open{display:block; position:fixed; inset:0; z-index:25; background:rgba(0,0,0,.55)}
-  #sideBtn{display:inline-block}
-  .toolbar{padding:10px 14px}
+.bubble .imgs img{max-width:260px;max-height:260px;border-radius:12px;border:1px solid var(--outline-variant);display:block}
+.composer-hint{max-width:56rem;margin:9px auto 0;text-align:center;color:var(--on-surface-variant);font-size:11px}
+@media(max-width:760px){
+  .topbar{padding:0 14px}
   #chat{padding:20px 14px 14px}
   .composer-wrap{padding:10px 12px 12px}
   .bubble{max-width:92%}
+  .topbar .eyebrow{display:none}
 }
 </style>
 </head>
-<body>
-<aside id="side">
-  <div class="brand">
-    <img class="mark" src="/favicon.svg" alt="GoLLM-API">
-    <div>
-      <div class="name">GoLLM-API</div>
-      <div class="sub">gateway de providers free</div>
-    </div>
-  </div>
-  <div class="side-actions"><button id="newBtn"><svg class="lucide lucide-square-pen" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"/></svg> Nueva conversación</button></div>
-  <nav class="nav" aria-label="Principal">__NAV__</nav>
-  <div class="side-foot"><form method="post" action="/logout"><input type="hidden" name="_token" value="__CSRF__"><button type="submit" class="ghost" class="ghost logout-btn"><svg class="lucide lucide-log-out" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/></svg> Cerrar sesión</button></form></div>
+<body class="gshell">
+<aside class="sidebar" id="side">
+  <div class="brand"><div class="brand-mark"><img src="/favicon.svg" alt="GoLLM-API"></div><div><strong>GoLLM-API</strong><small>gateway de providers free</small></div></div>
+  <div class="side-scroll"><div class="side-actions"><button id="newBtn" class="btn filled"><svg class="lucide lucide-square-pen" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"/></svg> Nueva conversación</button></div>
+  __NAV__</div>
+  <div class="side-bottom"><form method="post" action="/logout"><input type="hidden" name="_token" value="__CSRF__"><button type="submit" class="btn outlined"><svg class="lucide lucide-log-out" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/></svg> Cerrar sesión</button></form>Diseño Material Studio.<br><span class="version">Material 3 inspired · GoLLM-API</span></div>
 </aside>
-<div id="backdrop"></div>
-<main>
-  <div class="toolbar">
-    <button class="ghost" id="sideBtn" title="Menú"><svg class="lucide lucide-panel-left" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></svg></button>
-    <span class="title">Playground</span>
+<div class="sidebar-scrim" id="backdrop" aria-hidden="true"></div>
+<main class="main">
+  <header class="topbar">
+    <button class="icon-btn menu-btn" id="sideBtn" type="button" aria-label="Ocultar menú lateral" aria-controls="side" aria-expanded="true" title="Ocultar o mostrar menú lateral"><svg class="lucide lucide-menu" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h16"/></svg></button><div><div class="eyebrow">General</div><div class="top-title">Playground</div></div>
     <img id="modelIcon" class="picon" alt="" width="22" height="22" hidden>
     <select id="model" title="Modelo"></select>
-    <button class="ghost" id="settingsBtn" type="button" title="Ajustes de la conversación"><svg class="lucide lucide-sliders-horizontal" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 5H3"/><path d="M12 19H3"/><path d="M14 3v4"/><path d="M16 17v4"/><path d="M21 12h-9"/><path d="M21 19h-5"/><path d="M21 5h-7"/><path d="M8 10v4"/><path d="M8 12H3"/></svg> Ajustes<span class="dot" aria-hidden="true"></span></button>
-  </div>
+    <button class="icon-btn" id="settingsBtn" type="button" title="Ajustes de la conversación"><svg class="lucide lucide-sliders-horizontal" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 5H3"/><path d="M12 19H3"/><path d="M14 3v4"/><path d="M16 17v4"/><path d="M21 12h-9"/><path d="M21 19h-5"/><path d="M21 5h-7"/><path d="M8 10v4"/><path d="M8 12H3"/></svg> Ajustes<span class="dot" aria-hidden="true"></span></button>
+    <button class="icon-btn" id="themeToggle" type="button" aria-label="Cambiar tema" title="Cambiar tema"><span class="icon-moon"><svg class="lucide lucide-moon" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg></span><span class="icon-sun"><svg class="lucide lucide-sun" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg></span></button>
+    <div class="avatar"><img src="/favicon.svg" alt="GoLLM-API"></div>
+  </header>
   <div id="settingsOverlay" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
-    <div class="settings-card">
+    <div class="settings-card dialog">
       <h2 id="settingsTitle">Ajustes</h2>
       <p class="sub">Se aplican a esta conversación.</p>
       <div class="field">
@@ -428,8 +265,8 @@ label{font-size:13px; color:var(--muted); display:flex; gap:7px; align-items:cen
         <textarea id="systemInput" placeholder="System prompt opcional para esta conversación"></textarea>
       </div>
       <div class="settings-actions">
-        <button class="ghost" id="settingsCancel" type="button">Cancelar</button>
-        <button class="save" id="settingsSave" type="button">Guardar</button>
+        <button class="btn text" id="settingsCancel" type="button">Cancelar</button>
+        <button class="btn filled" id="settingsSave" type="button">Guardar</button>
       </div>
     </div>
   </div>
@@ -441,10 +278,10 @@ label{font-size:13px; color:var(--muted); display:flex; gap:7px; align-items:cen
     </div>
   </div></div>
   <div class="composer-wrap">
-    <div id="attachWarn"></div>
+    <div id="attachWarn" class="alert warning"></div>
     <div id="chips"></div>
     <form class="composer" id="composer">
-      <button id="attachBtn" type="button" title="Adjuntar imágenes, PDF o archivos de texto"><svg class="lucide lucide-paperclip" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551"/></svg></button>
+      <button id="attachBtn" class="icon-btn" type="button" title="Adjuntar imágenes, PDF o archivos de texto"><svg class="lucide lucide-paperclip" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551"/></svg></button>
       <input id="fileInput" type="file" multiple hidden
         accept="image/png,image/jpeg,image/webp,image/gif,application/pdf,.pdf,.txt,.md,.csv,.json,.log,.go,.py,.js,.ts,.tsx,.jsx,.html,.css,.xml,.yml,.yaml,.toml,.ini,.sh,.sql,.rs,.java,.c,.cpp,.h">
       <textarea id="input" rows="1" placeholder="Escribe un mensaje…"></textarea>
@@ -765,10 +602,22 @@ function growInput() {
 
 $("newBtn").onclick = newConversation;
 $("sideBtn").onclick = () => {
-  $("side").classList.toggle("open");
-  $("backdrop").classList.toggle("open");
+  if (window.matchMedia("(max-width: 760px)").matches) {
+    const opening = !$("side").classList.contains("open");
+    $("side").classList.toggle("open", opening);
+    $("backdrop").classList.toggle("open", opening);
+    $("sideBtn").setAttribute("aria-expanded", String(opening));
+  } else {
+    document.body.classList.toggle("sidebar-hidden");
+    $("sideBtn").setAttribute("aria-expanded", String(!document.body.classList.contains("sidebar-hidden")));
+  }
 };
 $("backdrop").onclick = closeSide;
+$("themeToggle").onclick = () => {
+  const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  document.documentElement.dataset.theme = next;
+  try { localStorage.setItem("gollm-theme", next); } catch (err) {}
+};
 $("settingsBtn").onclick = () => {
   $("tempInput").value = settingsTemp;
   $("systemInput").value = settingsSystem;
@@ -1080,7 +929,7 @@ function startEdit(row, div, body, index) {
   };
   const save = document.createElement("button");
   save.type = "button";
-  save.className = "save";
+  save.className = "btn filled";
   save.textContent = "Guardar y reenviar";
   save.onclick = async () => {
     const content = ta.value.trim();

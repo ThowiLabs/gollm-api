@@ -36,6 +36,12 @@ commitear, no después.
 - Panel 100 % en español, incluidas las páginas propias (login,
   playground, datos, uso, cuenta) y sus mensajes de error.
 - Sidebar en todas las páginas, con las mismas entradas y orden.
+- Diseño único persistente: Material Studio literal
+  (material-ui-kit del dueño) en `internal/shell`: tokens,
+  sidebar, topbar y componentes del kit tal cual en todas
+  las vistas; lo que el kit no tenga se adapta con sus
+  tokens/patrones, nunca con otro tema. Claro por defecto,
+  oscuro con el toggle de la topbar (persistente).
 - Nada de emojis en la interfaz, el código ni la documentación. La única
   excepción es el glifo de favorito/estrellas (★/☆), que es un dato del
   catálogo, no decoración.
