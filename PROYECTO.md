@@ -3442,3 +3442,36 @@ API» preseleccionado y la ayuda de pegar la key de AI Studio.
   con las 3 claves TokenHarbor intactas, sin gastar cuota.
 - Sin navegador headless en la ThinkPad: verificación de
   markup/props por HTTP, no visual.
+
+### Corrección: selector de proveedor y sidebar solo texto
+
+- El dueño reportó que al dar clic en el select de proveedor la
+  lista se ocultaba sola y que faltaba el input para escribir y
+  buscar. Descartado Bitwarden (deshabilitado y el bug seguía):
+  la causa estaba en nuestro JS/CSS — al abrir el formulario se
+  enfocaba el campo de clave y después arrancaba un
+  `scrollIntoView` suave dentro del contenedor con scroll
+  (`.g-main`); el popup nativo del `<select>` se descarta cuando
+  su ancla se mueve, y el select además iba envuelto en un
+  `<label>`.
+- Corrección de raíz: combobox propio en el formulario de claves
+  (input «Escribe para buscar proveedor…» + lista DOM con
+  favicons, filtro en vivo por nombre/plataforma/tipo, abre al
+  clic/foco y solo cierra al elegir, Escape o clic fuera real;
+  validación al guardar si el texto no coincide con un
+  proveedor). Apertura del formulario con scroll instantáneo y
+  foco con `preventScroll`, sin nada moviéndose después. El
+  buscador principal de plataformas se mantiene. Labels del
+  formulario explícitos con `for` correcto e ids únicos en toda
+  la página (test permanente): clic en «Etiqueta» enfoca su
+  input, no el de clave.
+- Campos del formulario de claves y buscadores con
+  `autocomplete="off"`, `data-bwignore="true"` y
+  `data-lpignore="true"` para que los gestores de contraseñas no
+  inyecten su menú ahí; el login no lleva esos atributos y sigue
+  autocompletando.
+- Sidebar solo LLM de texto: Decisiones, Especialistas, Modelos
+  media y Búsqueda fuera del sidebar del panel Halogen
+  (`WithoutNavigation()`), del shell propio y del playground.
+  Solo superficie visible: recursos, endpoints y tablas siguen
+  registrados sin cambios.

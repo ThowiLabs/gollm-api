@@ -1,6 +1,7 @@
 package claves
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -82,8 +83,69 @@ func TestPageGroupedMarkup(t *testing.T) {
 	if strings.Contains(html, ` style="`) {
 		t.Error("page has inline styles")
 	}
+	// Combobox de proveedor buscable (sin popup nativo que se
+	// cierra solo) + buscador principal + anti-autofill.
+	for _, want := range []string{
+		`id="buscar"`, `placeholder="Buscar plataforma…"`,
+		`id="fPlatformSearch"`, `placeholder="Escribe para buscar proveedor…"`,
+		`role="combobox"`, `id="fPlatformList"`, `role="listbox"`,
+		`data-platform-option`, `data-platform="google"`,
+		`platformBox.contains(ev.target)`, `ev.stopPropagation()`,
+		`filterPlatformOptions`, `behavior: "auto"`,
+		`focus({preventScroll: true})`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("page missing %q", want)
+		}
+	}
+	for _, banned := range []string{
+		`<select id="fPlatform"`, `behavior: "smooth"`,
+	} {
+		if strings.Contains(html, banned) {
+			t.Errorf("page still contains %q", banned)
+		}
+	}
+	// Todos los campos del formulario + buscador marcados para
+	// que Bitwarden/LastPass no inyecten autofill.
+	if n := strings.Count(html, `data-bwignore="true"`); n < 8 {
+		t.Errorf("data-bwignore count = %d, want >= 8", n)
+	}
+	if n := strings.Count(html, `data-lpignore="true"`); n < 8 {
+		t.Errorf("data-lpignore count = %d, want >= 8", n)
+	}
+	// Labels explícitos con for correcto e ids únicos en toda la
+	// página: clic en «Etiqueta» enfoca fLabel, no la clave.
+	for _, want := range []string{
+		`<label for="fPlatformSearch">Proveedor</label>`,
+		`<label for="fLabel">Etiqueta</label>`,
+		`<label for="fKey">Clave API</label>`,
+		`<label for="fBase">URL base (custom)</label>`,
+		`<label class="check" for="fEnabled">`,
+		`<label for="fCapReq">`, `<label for="fCapTok">`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("page missing label %q", want)
+		}
+	}
+	seenIDs := map[string]int{}
+	for _, m := range regexp.MustCompile(` id="([^"]+)"`).FindAllStringSubmatch(html, -1) {
+		seenIDs[m[1]]++
+		if seenIDs[m[1]] > 1 {
+			t.Errorf("id duplicado en la página: %s", m[1])
+		}
+	}
+	for _, m := range regexp.MustCompile(`<label[^>]* for="([^"]+)"`).FindAllStringSubmatch(html, -1) {
+		if seenIDs[m[1]] != 1 {
+			t.Errorf("label for=%q sin id único (count=%d)", m[1], seenIDs[m[1]])
+		}
+	}
 	drill := page("tok", groupKeys(keys), keys, "google", "google")
-	for _, want := range []string{"Google AI Studio", "Crear clave API", "AI Studio", `value="google" selected`} {
+	for _, want := range []string{
+		"Google AI Studio", "Crear clave API", "AI Studio",
+		`id="fPlatform" value="google"`,
+		`data-platform="google"`,
+		`value="Google AI Studio (Gemini) (google)"`,
+	} {
 		if !strings.Contains(drill, want) {
 			t.Errorf("drill missing %q", want)
 		}

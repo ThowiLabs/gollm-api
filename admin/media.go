@@ -35,6 +35,9 @@ func MediaModels() *Resource[models.MediaModel] {
 		ModelLabel("modelo media").PluralModelLabel("modelos media").
 		NavigationIcon(schema.IconImages).
 		NavigationSort(7).
+		// Fuera del sidebar (foco LLM de texto); recurso y
+		// endpoints siguen registrados.
+		WithoutNavigation().
 		QueryFunc(func(_ context.Context, query *model.Builder[models.MediaModel], _ *models.User) *model.Builder[models.MediaModel] {
 			// Search/decision/specialist rows have their own resources.
 			return query.WhereIn("modality", []string{"image", "audio", "transcription"})

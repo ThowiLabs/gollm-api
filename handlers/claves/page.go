@@ -65,10 +65,84 @@ function ayuda() {
   $("fAyuda").textContent = ayudas[p] || "Se cifra al guardar (AES-256-GCM, formato del original) y nunca se muestra de vuelta. En edición, déjala vacía para conservar la actual.";
   $("baseRow").classList.toggle("oculto", p !== "custom");
 }
+// Combobox propio de proveedor: el popup nativo del <select> se
+// cerraba solo al abrir el formulario (foco + scroll suave dentro
+// del contenedor .g-main mueven el ancla y el navegador descarta
+// el popup). Aquí la lista es DOM propio: abre al clic/foco, se
+// filtra escribiendo y solo cierra al elegir, Escape o clic fuera.
+const platformBox = $("platformBox");
+const platformSearch = $("fPlatformSearch");
+const platformList = $("fPlatformList");
+const platformOptions = Array.from(document.querySelectorAll("[data-platform-option]"));
+function platformLabel(value) {
+  const opt = platformOptions.find(el => el.dataset.platform === value);
+  return opt ? opt.dataset.label : value;
+}
+function closePlatformList() {
+  platformList.classList.add("oculto");
+  platformSearch.setAttribute("aria-expanded", "false");
+}
+function filterPlatformOptions(showAll) {
+  const q = showAll ? "" : platformSearch.value.trim().toLowerCase();
+  let visible = 0;
+  platformOptions.forEach(el => {
+    const show = q === "" || el.dataset.search.includes(q);
+    el.classList.toggle("oculto", !show);
+    if (show) visible++;
+  });
+  $("fPlatformEmpty").classList.toggle("oculto", visible !== 0);
+}
+function openPlatformList(showAll) {
+  filterPlatformOptions(showAll);
+  platformList.classList.remove("oculto");
+  platformSearch.setAttribute("aria-expanded", "true");
+}
+function syncPlatform(value) {
+  $("fPlatform").value = value;
+  platformSearch.value = platformLabel(value);
+  platformOptions.forEach(el => {
+    const selected = el.dataset.platform === value;
+    el.setAttribute("aria-selected", selected ? "true" : "false");
+    el.classList.toggle("selected", selected);
+  });
+  closePlatformList();
+  ayuda();
+}
+platformBox.addEventListener("click", ev => ev.stopPropagation());
+platformSearch.addEventListener("focus", () => { platformSearch.select(); openPlatformList(true); });
+platformSearch.addEventListener("click", () => openPlatformList(true));
+platformSearch.addEventListener("input", () => openPlatformList(false));
+platformSearch.addEventListener("keydown", ev => {
+  if (ev.key === "Escape") { closePlatformList(); syncPlatform($("fPlatform").value); }
+  if (ev.key === "ArrowDown") {
+    ev.preventDefault();
+    openPlatformList(platformSearch.value === platformLabel($("fPlatform").value));
+    const first = platformOptions.find(el => !el.classList.contains("oculto"));
+    if (first) first.focus();
+  }
+});
+platformOptions.forEach(el => {
+  el.addEventListener("click", ev => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    syncPlatform(el.dataset.platform);
+    platformSearch.focus({preventScroll: true});
+  });
+});
+document.addEventListener("click", ev => {
+  if (!platformBox.contains(ev.target)) closePlatformList();
+});
+function mostrarForm(foco) {
+  $("formCard").classList.remove("oculto");
+  // Scroll instantáneo y foco sin desplazamiento: nada se mueve
+  // después de abrir, así la lista de proveedores no se cierra.
+  $("formCard").scrollIntoView({behavior: "auto", block: "start"});
+  foco.focus({preventScroll: true});
+}
 function abrirCrear(platform) {
   $("formTitle").textContent = "Crear clave API";
   $("fId").value = "";
-  if (platform) $("fPlatform").value = platform;
+  syncPlatform(platform || $("fPlatform").value);
   $("fLabel").value = "";
   $("fKey").value = "";
   $("fKey").required = true;
@@ -76,16 +150,13 @@ function abrirCrear(platform) {
   $("fEnabled").checked = true;
   $("fCapReq").value = "";
   $("fCapTok").value = "";
-  ayuda();
-  $("formCard").classList.remove("oculto");
-  $("fKey").focus();
-  $("formCard").scrollIntoView({behavior: "smooth", block: "start"});
+  mostrarForm(platform ? $("fKey") : platformSearch);
 }
 function abrirEditar(btn) {
   const d = btn.dataset;
   $("formTitle").textContent = "Editar clave API";
   $("fId").value = d.id;
-  $("fPlatform").value = d.platform;
+  syncPlatform(d.platform);
   $("fLabel").value = d.label || "";
   $("fKey").value = "";
   $("fKey").required = false;
@@ -93,10 +164,8 @@ function abrirEditar(btn) {
   $("fEnabled").checked = d.enabled === "1";
   $("fCapReq").value = d.capreq && d.capreq !== "0" ? d.capreq : "";
   $("fCapTok").value = d.captok && d.captok !== "0" ? d.captok : "";
-  ayuda();
   if (d.base) $("baseRow").classList.remove("oculto");
-  $("formCard").classList.remove("oculto");
-  $("formCard").scrollIntoView({behavior: "smooth", block: "start"});
+  mostrarForm($("fLabel"));
 }
 $("crearBtn").onclick = () => abrirCrear("");
 document.querySelectorAll("[data-crear]").forEach(el => {
@@ -105,10 +174,21 @@ document.querySelectorAll("[data-crear]").forEach(el => {
 document.querySelectorAll("[data-editar]").forEach(el => {
   el.addEventListener("click", () => abrirEditar(el));
 });
-$("fPlatform").onchange = ayuda;
 $("cancelBtn").onclick = () => $("formCard").classList.add("oculto");
 $("keyForm").addEventListener("submit", async ev => {
   ev.preventDefault();
+  if (platformSearch.value !== platformLabel($("fPlatform").value)) {
+    const q = platformSearch.value.trim().toLowerCase();
+    const exact = platformOptions.find(el =>
+      el.dataset.platform === q || el.dataset.label.toLowerCase() === q);
+    if (!exact) {
+      show("Elige un proveedor de la lista.", true);
+      openPlatformList(false);
+      platformSearch.focus({preventScroll: true});
+      return;
+    }
+    syncPlatform(exact.dataset.platform);
+  }
   const cap = id => $(id).value === "" ? null : Number($(id).value);
   const body = {
     platform: $("fPlatform").value,
@@ -233,7 +313,7 @@ func mainView(groups []group) string {
 	}
 	var b strings.Builder
 	b.WriteString(fmt.Sprintf(`<p class="sub">%d claves en %d plataformas · %d funcionan · %d no funcionan. Entra a una plataforma para probar, editar o borrar sus claves.</p>
-<div class="row buscador"><i data-lucide="search"></i><input type="search" id="buscar" placeholder="Buscar plataforma…" aria-label="Buscar plataforma"></div>
+<div class="row buscador"><i data-lucide="search"></i><input type="search" id="buscar" placeholder="Buscar plataforma…" aria-label="Buscar plataforma" autocomplete="off" data-bwignore="true" data-lpignore="true"></div>
 `, total, len(con), bien, mal))
 	if len(con) == 0 {
 		b.WriteString(`<p class="muted">Todavía no hay claves. Crea la primera con el botón de arriba o desde una plataforma.</p>`)
@@ -345,8 +425,10 @@ func formView(crear, platform string) string {
 	if preselect == "" {
 		preselect = platform
 	}
+	universe := platformUniverse()
+	selectedLabel := ""
 	var options strings.Builder
-	for _, p := range platformUniverse() {
+	for _, p := range universe {
 		label := p.Name + " (" + p.Platform + ")"
 		if p.Kind != "chat" && p.Kind != "custom" {
 			label += " · " + p.Kind
@@ -354,25 +436,55 @@ func formView(crear, platform string) string {
 		if p.Keyless {
 			label += " · sin key"
 		}
-		selected := ""
-		if p.Platform == preselect {
-			selected = " selected"
+		selected := p.Platform == preselect
+		if selected {
+			selectedLabel = label
 		}
-		options.WriteString(`<option value="` + html.EscapeString(p.Platform) + `"` + selected + `>` +
-			html.EscapeString(label) + `</option>`)
+		ariaSelected, cls := "false", "combo-option"
+		if selected {
+			ariaSelected, cls = "true", "combo-option selected"
+		}
+		search := strings.ToLower(p.Name + " " + p.Platform + " " + p.Kind + " " + label)
+		options.WriteString(fmt.Sprintf(`<button type="button" class="%s" role="option" aria-selected="%s" data-platform-option data-platform="%s" data-label="%s" data-search="%s"><img class="fav" src="%s" alt="" width="22" height="22"><span>%s</span></button>`,
+			cls, ariaSelected, html.EscapeString(p.Platform),
+			html.EscapeString(label), html.EscapeString(search),
+			platformicons.URL(p.Platform), html.EscapeString(label)))
 	}
+	if preselect == "" && len(universe) > 0 {
+		// Como el <select> nativo anterior: primera plataforma por
+		// defecto si no viene preseleccionada desde una tarjeta.
+		preselect = universe[0].Platform
+		selectedLabel = universe[0].Name + " (" + universe[0].Platform + ")"
+		if universe[0].Kind != "chat" && universe[0].Kind != "custom" {
+			selectedLabel += " · " + universe[0].Kind
+		}
+		if universe[0].Keyless {
+			selectedLabel += " · sin key"
+		}
+	}
+	// data-bwignore/data-lpignore + autocomplete=off: los gestores
+	// de contraseñas no deben inyectar su menú en este formulario
+	// (la clave API no es una contraseña de login). El login no
+	// lleva estos atributos y sigue autocompletando.
+	const noAutofill = ` autocomplete="off" data-bwignore="true" data-lpignore="true"`
 	return `<section class="card form oculto" id="formCard" data-crear="` + html.EscapeString(crear) + `">
 <h2 id="formTitle">Crear clave API</h2>
-<form id="keyForm">
+<form id="keyForm" autocomplete="off">
 <input type="hidden" id="fId">
-<label>Plataforma <select id="fPlatform" required>` + options.String() + `</select></label>
-<label>Etiqueta <input type="text" id="fLabel" maxlength="120" placeholder="Opcional"></label>
-<label>Clave API <input type="password" id="fKey" autocomplete="off" placeholder="Se cifra al guardar; en edición, vacía = conservar"></label>
+<div class="field"><label for="fPlatformSearch">Proveedor</label>
+<div class="combo" id="platformBox">
+<input type="text" id="fPlatformSearch" value="` + html.EscapeString(selectedLabel) + `" placeholder="Escribe para buscar proveedor…" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="fPlatformList"` + noAutofill + `>
+<input type="hidden" id="fPlatform" value="` + html.EscapeString(preselect) + `">
+<div class="combo-list oculto" id="fPlatformList" role="listbox" aria-label="Proveedores">` + options.String() + `
+<p class="muted combo-empty oculto" id="fPlatformEmpty">Sin proveedores con ese texto.</p>
+</div></div></div>
+<div class="field"><label for="fLabel">Etiqueta</label><input type="text" id="fLabel" maxlength="120" placeholder="Opcional"` + noAutofill + `></div>
+<div class="field"><label for="fKey">Clave API</label><input type="password" id="fKey"` + noAutofill + ` placeholder="Se cifra al guardar; en edición, vacía = conservar"></div>
 <p class="muted" id="fAyuda"></p>
-<label id="baseRow" class="oculto">URL base (custom) <input type="text" id="fBase" placeholder="http://127.0.0.1:8080/v1"></label>
-<label class="check"><input type="checkbox" id="fEnabled" checked> Habilitada</label>
-<label>Cap mensual de peticiones (opcional) <input type="number" id="fCapReq" min="0" placeholder="Vacío = sin límite"></label>
-<label>Cap mensual de tokens (opcional) <input type="number" id="fCapTok" min="0" placeholder="Vacío = sin límite"></label>
+<div class="field oculto" id="baseRow"><label for="fBase">URL base (custom)</label><input type="text" id="fBase" placeholder="http://127.0.0.1:8080/v1"` + noAutofill + `></div>
+<label class="check" for="fEnabled"><input type="checkbox" id="fEnabled" checked` + noAutofill + `> Habilitada</label>
+<div class="field"><label for="fCapReq">Cap mensual de peticiones (opcional)</label><input type="number" id="fCapReq" min="0" placeholder="Vacío = sin límite"` + noAutofill + `></div>
+<div class="field"><label for="fCapTok">Cap mensual de tokens (opcional)</label><input type="number" id="fCapTok" min="0" placeholder="Vacío = sin límite"` + noAutofill + `></div>
 <div class="row"><button type="submit" class="btn"><i data-lucide="check"></i>Guardar</button>
 <button type="button" class="btn-ghost" id="cancelBtn"><i data-lucide="x"></i>Cancelar</button></div>
 </form></section>`
@@ -427,6 +539,14 @@ th{color:var(--muted);font-weight:600}
 .form label{display:grid;gap:6px;font-size:13px;color:var(--muted)}
 .form label.check{display:flex;align-items:center;gap:8px;color:var(--text)}
 .form label.check input{width:auto}
+.field{display:grid;gap:6px;font-size:13px;color:var(--muted)}
+.combo{position:relative}
+.combo-list{position:absolute;left:0;right:0;top:calc(100% + 6px);z-index:40;max-height:320px;overflow-y:auto;background:var(--card2);border:1px solid var(--border);border-radius:14px;padding:6px;box-shadow:0 18px 44px rgba(0,0,0,.5);display:grid;gap:2px}
+.combo-option{display:flex;align-items:center;gap:10px;width:100%;text-align:left;background:transparent;color:var(--text);border:0;border-radius:10px;padding:8px 10px;font-size:14px;cursor:pointer}
+.combo-option:hover,.combo-option:focus{background:#232d18;outline:none}
+.combo-option.selected{background:#2a3a16;color:var(--lime)}
+.combo-option .fav{width:22px;height:22px;border-radius:6px}
+.combo-empty{margin:0;padding:10px}
 .out{white-space:pre-wrap;font-size:14px;color:var(--lime)}
 .out.error{color:var(--danger)}
 .oculto{display:none!important}

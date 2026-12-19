@@ -38,6 +38,9 @@ func SearchEngines() *Resource[models.MediaModel] {
 		ModelLabel("motor de búsqueda").PluralModelLabel("motores de búsqueda").
 		NavigationIcon(schema.IconSearch).
 		NavigationSort(8).
+		// Fuera del sidebar (foco LLM de texto); recurso y
+		// endpoints siguen registrados.
+		WithoutNavigation().
 		QueryFunc(func(_ context.Context, query *model.Builder[models.MediaModel], _ *models.User) *model.Builder[models.MediaModel] {
 			return query.WhereEq("modality", "search")
 		}).

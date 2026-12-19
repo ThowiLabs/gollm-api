@@ -37,6 +37,9 @@ func DecisionModels() *Resource[models.MediaModel] {
 		ModelLabel("modelo de decisión").PluralModelLabel("modelos de decisión").
 		NavigationIcon(schema.IconScale).
 		NavigationSort(8).
+		// Fuera del sidebar (foco LLM de texto); recurso y
+		// endpoints siguen registrados.
+		WithoutNavigation().
 		QueryFunc(func(_ context.Context, query *model.Builder[models.MediaModel], _ *models.User) *model.Builder[models.MediaModel] {
 			return query.WhereEq("modality", "decision")
 		}).
@@ -263,6 +266,9 @@ func SpecialistModels() *Resource[models.MediaModel] {
 		ModelLabel("modelo especialista").PluralModelLabel("modelos especialistas").
 		NavigationIcon(schema.IconLanguages).
 		NavigationSort(8).
+		// Fuera del sidebar (foco LLM de texto); recurso y
+		// endpoints siguen registrados.
+		WithoutNavigation().
 		QueryFunc(func(_ context.Context, query *model.Builder[models.MediaModel], _ *models.User) *model.Builder[models.MediaModel] {
 			return query.WhereIn("modality", []string{"translation", "summarization"})
 		}).

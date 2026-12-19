@@ -102,14 +102,15 @@ func TestPlaygroundPageAndModelsSignedIn(t *testing.T) {
 		t.Fatalf("page body missing chat wiring: %.200s", res.Body)
 	}
 	// Ronda B (correcciones del dueño): iconos SVG inline sin CDN,
-	// sin historial/lista de conversaciones, Nueva borra la
-	// anterior vía DELETE y el sidebar incluye Modelos media.
+	// sin historial/lista de conversaciones y Nueva borra la
+	// anterior vía DELETE. Foco texto: el sidebar ya no muestra
+	// media/búsqueda/decisiones/especialistas.
 	body := string(res.Body)
 	for _, want := range []string{
-		"lucide-layout-dashboard", "lucide-messages-square", "lucide-images",
+		"lucide-layout-dashboard", "lucide-messages-square",
 		"lucide-paperclip", "lucide-arrow-up", "lucide-pencil",
 		"lucide-refresh-cw", "lucide-copy", "lucide-check",
-		"/admin/media-models", "Nueva conversación", "ICON_SVG",
+		"Nueva conversación", "ICON_SVG",
 		"api(\"/playground/conversations/\" + previous, {method: \"DELETE\"})",
 	} {
 		if !strings.Contains(body, want) {
@@ -118,6 +119,8 @@ func TestPlaygroundPageAndModelsSignedIn(t *testing.T) {
 	}
 	for _, banned := range []string{
 		"unpkg.com/lucide", "id=\"convs\"", "loadConversations", "Renombrar",
+		"/admin/media-models", "/admin/search-engines",
+		"/admin/decision-models", "/admin/specialist-models",
 	} {
 		if strings.Contains(body, banned) {
 			t.Fatalf("page still contains %q", banned)
