@@ -45,8 +45,12 @@ type Meta struct {
 	// KeyLabel is the label of the api_keys row that served
 	// (gollm-api extra; the original tolerates unknown meta
 	// fields and round-trips them via Extra). Never the key.
-	KeyLabel string                     `json:"keyLabel,omitempty"`
-	Extra    map[string]json.RawMessage `json:"-"`
+	KeyLabel string `json:"keyLabel,omitempty"`
+	// Input/OutputTokens persist so the bubble meta (tokens and
+	// tok/s) survives reload; gollm-api extras like KeyLabel.
+	InputTokens  int64                      `json:"inputTokens,omitempty"`
+	OutputTokens int64                      `json:"outputTokens,omitempty"`
+	Extra        map[string]json.RawMessage `json:"-"`
 }
 
 func (m *Meta) UnmarshalJSON(data []byte) error {
@@ -60,7 +64,7 @@ func (m *Meta) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &all); err != nil {
 		return err
 	}
-	for _, known := range []string{"platform", "model", "latency", "keyLabel", "fusionStreaming"} {
+	for _, known := range []string{"platform", "model", "latency", "keyLabel", "inputTokens", "outputTokens", "fusionStreaming"} {
 		delete(all, known)
 	}
 	if len(all) > 0 {
@@ -798,7 +802,7 @@ func (s *Service) Send(ctx context.Context, req SendRequest, emit func(Event) er
 	if result.Finish != nil {
 		result.Finish(inTok, outTok, streamErr)
 	}
-	meta := &Meta{Platform: result.Platform, Model: result.ServedModel, Latency: latency(), KeyLabel: keyLabel(result)}
+	meta := &Meta{Platform: result.Platform, Model: result.ServedModel, Latency: latency(), KeyLabel: keyLabel(result), InputTokens: inTok, OutputTokens: outTok}
 	if streamErr != nil && content == "" {
 		msg := "La respuesta se cortó: " + streamErr.Error()
 		conv.Messages = append(conv.Messages, Message{Role: "assistant", Content: msg, IsError: true, Meta: meta})

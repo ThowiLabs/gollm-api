@@ -47,3 +47,22 @@ func TestRenderMarkdownSanitizesAndUnknownLang(t *testing.T) {
 		t.Errorf("unknown lang block not labelled:\n%s", html)
 	}
 }
+
+// Regresión captura del dueño: cerca con línea en blanco al inicio y
+// al final pintaba píldoras fantasma arriba/abajo del bloque. El
+// render debe recortarlas: primera línea <script>, última </script>.
+func TestRenderMarkdownCodeBlockTrimsBlankEdgeLines(t *testing.T) {
+	src := "También:\n\n```html\n\n<script>\nlet variable = \"Hola, mundo\";\n\n// En la consola\nconsole.log(variable);\n</script>\n\n```\n"
+	html := RenderMarkdown(src)
+	if !strings.Contains(html, `<code><span class="line"><span class="cl"><span class="p">&lt;</span>`) {
+		t.Errorf("first line is not <script> in:\n%s", html)
+	}
+	if got := strings.Count(html, `class="line"`); got != 6 {
+		t.Errorf("line spans = %d, want 6 in:\n%s", got, html)
+	}
+	// Otro lenguaje, mismo recorte.
+	html = RenderMarkdown("```go\n\nfmt.Println(1)\n\n```\n")
+	if got := strings.Count(html, `class="line"`); got != 1 {
+		t.Errorf("go line spans = %d, want 1 in:\n%s", got, html)
+	}
+}

@@ -2601,3 +2601,17 @@ VPS como los favicons de plataformas (§30).
   contenido (height = scrollHeight al abrir y al escribir,
   tope 50vh con scroll interno). El composer ya lo hacía
   (tope 180px).
+- **Corrección píldoras en bloques de código** (captura del dueño):
+  cerca con línea en blanco al inicio/final pintaba marcas
+  verticales arriba/abajo. Causa doble: líneas fantasma del modelo
+  y el borde/fondo de código inline (`.bubble .md code`, más
+  específico que `.codewrap pre code`) filtrándose al bloque.
+  Recorte de líneas en blanco de borde en el render y selector
+  `.bubble .md .codewrap pre code` sin borde/fondo. Test de
+  regresión con el caso html/script exacto.
+- **Meta tok/s**: la meta de cada respuesta añade tokens de salida
+  por segundo (`42 tok/s`) junto a modelo · provider · key ·
+  latencia · tokens. Se calcula sobre la latencia total (incluye
+  TTFT y failover, no solo generación) y los tokens se persisten
+  en meta (`inputTokens`/`outputTokens`, extras como keyLabel)
+  para que sobreviva a la recarga.

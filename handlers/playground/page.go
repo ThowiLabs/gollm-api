@@ -277,7 +277,9 @@ label{font-size:13px; color:var(--muted); display:flex; gap:7px; align-items:cen
 .codewrap{position:relative;margin:.7em 0}
 .codewrap pre{background:#0b0e0a;border:1px solid var(--line);border-radius:11px;
   padding:13px 14px;overflow-x:auto;margin:0}
-.codewrap pre code{background:transparent;border:0;padding:0;font-size:13px;line-height:1.55}
+/* especificidad mayor que .bubble .md code: si no, el borde/fondo de
+   código inline se filtra al bloque y pinta píldoras en líneas vacías */
+.bubble .md .codewrap pre code{background:transparent;border:0;border-radius:0;padding:0;font-size:13px;line-height:1.55}
 .codewrap .copy{position:absolute;top:7px;right:7px;background:var(--panel2);border:1px solid var(--line);
   color:var(--muted);border-radius:8px;padding:4px 10px;font-size:12px;font-weight:600}
 .codewrap .copy:hover{color:var(--lime);border-color:var(--user-line)}
@@ -705,6 +707,11 @@ function metaText(ev) {
   if (ev.keyLabel) parts.push("key: " + ev.keyLabel);
   if (ev.latencyMs) parts.push((ev.latencyMs / 1000).toFixed(1) + " s");
   if (ev.inputTokens || ev.outputTokens) parts.push(ev.inputTokens + "→" + ev.outputTokens + " tokens");
+  // tok/s de salida sobre la latencia total (incluye TTFT/failover)
+  if (ev.outputTokens && ev.latencyMs) {
+    const rate = ev.outputTokens / (ev.latencyMs / 1000);
+    parts.push((rate >= 10 ? Math.round(rate) : rate.toFixed(1)) + " tok/s");
+  }
   return parts.join(" · ");
 }
 
@@ -719,7 +726,7 @@ async function openConversation(id) {
   $("thread").innerHTML = "";
   messages = c.messages || [];
   messages.forEach((m, i) => {
-    bubble(m.role, m.content, m.meta ? metaText({model: m.meta.model, platform: m.meta.platform, keyLabel: m.meta.keyLabel, latencyMs: m.meta.latency}) : "", m.reasoning || "", !!m.isError, m.images || [], i, m.meta ? m.meta.platform : "");
+    bubble(m.role, m.content, m.meta ? metaText({model: m.meta.model, platform: m.meta.platform, keyLabel: m.meta.keyLabel, latencyMs: m.meta.latency, inputTokens: m.meta.inputTokens, outputTokens: m.meta.outputTokens}) : "", m.reasoning || "", !!m.isError, m.images || [], i, m.meta ? m.meta.platform : "");
   });
 }
 

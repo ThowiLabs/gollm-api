@@ -107,6 +107,24 @@ var (
 	chromaFormatter = chromahtml.New(chromahtml.WithClasses(true))
 )
 
+// trimBlankLines drops leading/trailing blank lines of a code
+// block: models often fence with an empty first/last line, which
+// rendered as ghost empty lines (visible pill fragments from the
+// inline-code border) at the top and bottom of the block.
+func trimBlankLines(code string) string {
+	lines := strings.Split(code, "\n")
+	for len(lines) > 0 && strings.TrimSpace(lines[0]) == "" {
+		lines = lines[1:]
+	}
+	for len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) == "" {
+		lines = lines[:len(lines)-1]
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	return strings.Join(lines, "\n") + "\n"
+}
+
 func renderCodeBlock(w util.BufWriter, source []byte, node ast.Node, entering bool) (ast.WalkStatus, error) {
 	if !entering {
 		return ast.WalkContinue, nil
@@ -124,7 +142,7 @@ func renderCodeBlock(w util.BufWriter, source []byte, node ast.Node, entering bo
 		seg := lines.At(i)
 		code.Write(seg.Value(source))
 	}
-	text := code.String()
+	text := trimBlankLines(code.String())
 
 	lexer := lexers.Get(lang)
 	if lexer == nil && lang == "" {
