@@ -18,8 +18,6 @@ import (
 	"go.laravel.com/db"
 	"go.laravel.com/web"
 
-	"halogenhq.dev/halogen/accounts"
-
 	"app/internal/gollmauth"
 	"app/internal/icons"
 	"app/models"
@@ -39,7 +37,7 @@ func Show(r *web.Request) *web.Response {
 			if auth.User[models.User](r) == nil {
 				_ = auth.Login(r, gollmauth.ToModel(&session.User), false)
 			}
-			return auth.RedirectIntended("/admin")
+			return auth.RedirectIntended("/panel")
 		}
 	}
 	return web.HTML(icons.Inline(page(r, "", "")))
@@ -83,9 +81,8 @@ func Store(r *web.Request) *web.Response {
 	if err := auth.Login(r, model, false); err != nil {
 		return web.Fail(err)
 	}
-	accounts.RecordLogin(r, *model)
 
-	res := auth.RedirectIntended("/admin")
+	res := auth.RedirectIntended("/panel")
 	res.WithCookie(sessionCookie(r, token, int(gollmauth.SessionTTL.Seconds())))
 	return res
 }

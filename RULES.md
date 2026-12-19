@@ -14,7 +14,7 @@ commitear, no después.
 
 - Igualdad con el FreeLLMAPI original solo en dos cosas: la base de datos
   SQLite (esquema, migraciones, cifrado) y los formatos de export/import.
-  Todo lo demás sigue el criterio de Laravel Go + Halogen.
+  Todo lo demás sigue el criterio de Laravel Go con páginas propias y shell único (Halogen retirado en §43: no reintroducirlo).
 - Ninguna tabla del framework toca la base de datos compartida.
 - Los datos sembrados por las migraciones del original se conservan tal
   cual, aunque contengan glifos que en código propio no se usarían.

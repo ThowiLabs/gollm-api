@@ -1,7 +1,7 @@
 # GoLLM-API
 
 Gateway de APIs de LLM escrito en Go sobre [Laravel Go](https://go.laravel.com)
-con panel de administración [Halogen](https://halogenhq.dev). Es una
+con panel de administración propio (páginas Go con un único shell, sin framework de frontend). Es una
 reimplementación de [FreeLLMAPI](https://github.com/freellmapi/freellmapi)
 pensada para ejecutarse como un único binario estático junto a un archivo
 `.env` y un directorio `storage/` persistente.
@@ -87,7 +87,7 @@ vuelta en el panel.
 
 ## Panel y playground
 
-El panel (Halogen, en `/admin`) gestiona claves, modelos, perfiles, orden
+El panel (en `/panel`) gestiona claves, modelos, perfiles, orden
 de fallback, modelos media y motores de búsqueda. Las páginas propias
 comparten el mismo sidebar: playground (`/playground`), uso (`/uso`), datos
 (`/datos`: exportar/importar, backups manuales y programados, sincronización
@@ -157,7 +157,7 @@ curl http://localhost:8099/v1/chat/completions \
 ## Estructura
 
 ```
-admin/       Panel Halogen: recursos, dashboard, traducciones
+handlers/panel/  Panel propio: dashboard, modelos, perfiles, orden auto
 bootstrap/   Arranque de la aplicación
 commands/    Comandos CLI (gollm:create-admin, freellm:migrate, ...)
 handlers/    Páginas propias: login, playground, datos, uso, cuenta
@@ -187,7 +187,7 @@ go test ./...
 go run . serve --host 127.0.0.1 --port 8099
 ```
 
-Las versiones de Laravel Go y Halogen están fijadas en `go.mod` como
+La versión de Laravel Go está fijada en `go.mod` como
 pseudo-versiones; no se actualiza una sin la otra.
 
 ## Estado

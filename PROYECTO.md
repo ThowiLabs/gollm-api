@@ -3601,3 +3601,77 @@ API» preseleccionado y la ayuda de pegar la key de AI Studio.
   3.1-flash-lite-preview, 3.1-pro-preview) aunque el feed los
   traiga enabled. Nada se borra. `auto` ya no intenta modelos
   muertos de Google.
+
+## 43. Sidebar único, port a páginas propias y fuera Halogen; providers free, custom editables y reintentos 429 (2026-12-19)
+
+Orden del dueño: el sidebar cambiaba de apariencia entre páginas;
+portar todo a páginas propias con diseño fijo único y eliminar
+Halogen. Hecho por tramos con commit por tramo verificado
+(`b9279dd` vistas, `e0bdafe` providers, `9145f27` custom+429 y el
+retiro de Halogen en el commit de esta sección):
+
+- **Vistas propias con shell único** (`handlers/panel`): Panel
+  `/panel` (stats, mejores modelos, cards TokenHarbor/Google,
+  endpoints con copiar), Modelos `/modelos` (filtros, favoritos,
+  paginación acotada, edición), Perfiles `/perfiles` (CRUD con
+  las reglas del original), Orden auto `/orden-auto` y Modelos
+  de perfil `/modelos-perfil` (subir/bajar, toggles, edición de
+  prioridad, alta buscable). Mismo sidebar en todas las páginas
+  (248px, fondo, logo, entradas, orden, iconos, activo, logout;
+  el Playground genera su nav desde `shell.Items`). Test de
+  markup de entradas/orden en `internal/shell`. Sin estilos
+  inline, JS verificado, `Cache-Control: no-store`.
+- **Halogen fuera del binario y de las dependencias**: paquete
+  `admin/` borrado (orden explícita del dueño), middleware
+  Inertia retirado, login sin `accounts.RecordLogin`,
+  `go mod tidy` sin `halogenhq.dev/halogen` en go.mod/go.sum.
+  Redirects de las rutas viejas: `/admin`→`/panel`,
+  `/admin/models`→`/modelos`, `/admin/profiles`→`/perfiles`,
+  `/admin/fallback`→`/orden-auto`,
+  `/admin/profile-models`→`/modelos-perfil`,
+  `/admin/api-keys`→`/claves-api`; `/` y el login aterrizan en
+  `/panel`. API, BD y routing intactos. Las vistas ocultas de
+  media/búsqueda/decisiones/especialistas no se portaron (ya
+  estaban fuera del sidebar por orden del dueño; sus endpoints
+  /v1 siguen vivos).
+- **Providers free del original que faltaban**: 33 plataformas
+  OpenAI-compat nuevas con la base URL de la referencia (aclide,
+  aihorde, apinex, beatapi, blaze, blockrun, electronhub,
+  freeinference, freemodel, gizmo, inferbase, iteracompute,
+  jamai, kenari, kiosapi, llmkiwi, llmtr, meldport, modelscope,
+  moondream, nabh, novai, onomeo, plugsky, router9, simplellm,
+  speka, typhoon, zro, meganova, voidai, munito, kado), semilla
+  idempotente de 52 modelos free (top 3 por plataforma del
+  catálogo firmado 2026.12.19, límites y contexto del feed), el
+  sync de catálogo incluye ahora todas las plataformas
+  enrutables, 26 favicons nuevos del dominio oficial embebidos
+  (53 total; electronhub, freeinference, iteracompute, onomeo,
+  typhoon, voidai y kado usan el fallback). Fuera de chat por no
+  ser OpenAI-compat: sail, puter, apify, hfspaces y roboflow
+  (adaptadores dedicados del original) y freeai/varosity
+  (media). En Claves API cada plataforma lleva enlace «Crear
+  cuenta / Obtener clave» a su página oficial de registro/API
+  keys (URLs de la lista PLATFORMS del original).
+- **Providers custom editables y descubrimiento de modelos**:
+  cada clave custom es un provider distinto con su tarjeta;
+  nombre visible editable en `api_keys.group_label` (vacío =
+  host de la URL base; api.numes.ai deja de ser «Custom OpenAI
+  provider»). Botón Editar provider solo en custom (nombre
+  visible, URL base, etiqueta). «Verificar modelos» hace
+  GET {base_url}/models con la clave guardada, cruza los ids
+  reales con el catálogo conocido (contexto/límites/vision/
+  tools de deepseek y demás), detecta patrones free en el
+  nombre (:free, -free, free-, etc.) marcados y
+  preseleccionados con «Importar free detectados» de un clic, y
+  el contexto es editable por modelo antes de importar. Los
+  importados quedan platform='custom' con key_id y
+  endpoint_scope=URL base, enrutables en auto. Mock-verificado;
+  no se gastó cuota real.
+- **Reintentos ante 429**: «Demasiadas solicitudes» reintenta la
+  misma key hasta 10 veces con espera (Retry-After del provider
+  o backoff 1s, 2s, 4s… con tope 30s por espera) antes de pasar
+  a la otra key, en todos los providers de chat. Solo 429
+  transitorio (el provider rechazó sin generar: no quema cuota
+  de generación), la espera nunca cruza el presupuesto total de
+  routing y es configurable en Ajustes (`gollm_429_retries`,
+  vacío = 10, 0 = apagado, máximo 10).

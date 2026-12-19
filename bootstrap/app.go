@@ -13,15 +13,11 @@ import (
 	"go.laravel.com/db/sqlite"
 	"go.laravel.com/middleware"
 
-	"halogenhq.dev/halogen/console"
-
-	"app/admin"
 	"app/commands"
 	"app/internal/freellmdb"
 	"app/internal/gollmauth"
 	"app/internal/llmapi"
 	"app/internal/portability"
-	"app/internal/shell"
 	"app/jobs"
 	"app/listeners"
 	"app/models"
@@ -43,12 +39,6 @@ func Options() laravel.Options {
 			// middleware right after it keeps that guard honest against
 			// the original sessions table (revocation and expiry are
 			// real, and a valid 30-day cookie bridges back in).
-			// Primero: una visita Inertia del panel a una página
-			// propia (Uso, Datos, Cuenta, Playground, login) se
-			// convierte en navegación completa (409 +
-			// X-Inertia-Location); si no, el cliente inyecta el HTML
-			// sin su CSS y la página se ve sin estilo.
-			m.Web.Append(shell.FullPageMiddleware{})
 			m.Web.Append(auth.Session[models.User]{})
 			m.Web.Append(gollmauth.Middleware{})
 			// The gollm_session cookie carries the raw original
@@ -74,7 +64,8 @@ func Options() laravel.Options {
 		// migrations), applied on boot and by freellm:migrate /
 		// gollm:setup. The skeleton files stay on disk unused.
 
-		Packages: []laravel.Package{console.New[models.User](), admin.Panel()},
+		// Sin Halogen (§43): todas las vistas son páginas propias
+		// con el shell único; el binario ya no lo incluye.
 
 		Commands:  commands.All,
 		Schedule:  commands.Schedule,

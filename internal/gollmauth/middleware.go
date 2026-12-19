@@ -88,7 +88,7 @@ func forceLogout(r *web.Request) *web.Response {
 	})
 	// Only GETs get a friendly redirect; a POST that lost its session
 	// (expired mid-work) should not silently replay against /login.
-	if r.Method != http.MethodGet && !strings.HasPrefix(r.URL.Path, "/admin") {
+	if r.Method != http.MethodGet {
 		res.WithStatus(http.StatusUnauthorized)
 	}
 	return res

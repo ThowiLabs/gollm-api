@@ -82,6 +82,20 @@ func Web(route *routing.Router, cfg *config.Config) {
 	// plain link and navigates full-page. Chat streams through the
 	// llmapi engine in-process; the unified key never reaches the
 	// browser.
+	// Rutas viejas del panel Halogen (§43): redirigen a las
+	// páginas propias equivalentes para que marcadores y enlaces
+	// guardados sigan funcionando.
+	for old, nuevo := range map[string]string{
+		"/admin":                "/panel",
+		"/admin/models":         "/modelos",
+		"/admin/profiles":       "/perfiles",
+		"/admin/fallback":       "/orden-auto",
+		"/admin/profile-models": "/modelos-perfil",
+		"/admin/api-keys":       "/claves-api",
+	} {
+		destino := nuevo
+		route.Get(old, func(*web.Request) *web.Response { return web.Redirect(destino) })
+	}
 	route.Get("/admin/playground", func(*web.Request) *web.Response {
 		return web.Redirect("/playground")
 	})
