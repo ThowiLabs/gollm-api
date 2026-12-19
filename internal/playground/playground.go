@@ -205,7 +205,7 @@ func (s *Service) now() time.Time {
 	return time.Now()
 }
 
-var ErrNotFound = errors.New("playground: conversation not found")
+var ErrNotFound = errors.New("playground: conversación no encontrada")
 
 // Models lists the picker: auto first, then enabled catalog models
 // deduplicated by model_id (the id chat resolves), preferring a
@@ -502,11 +502,14 @@ type TextFile struct {
 }
 
 type SendRequest struct {
-	ConversationID int64    `json:"conversationId"`
-	Model          string   `json:"model"`
-	Content        string   `json:"content"`
-	SystemPrompt   string   `json:"systemPrompt"`
-	Temperature    *float64 `json:"temperature"`
+	ConversationID int64  `json:"conversationId"`
+	Model          string `json:"model"`
+	Content        string `json:"content"`
+	// SystemPrompt is a pointer: omitted (nil) keeps the stored
+	// prompt, an explicit empty string clears it. The page always
+	// sends it, so clearing it in the settings modal now sticks.
+	SystemPrompt *string  `json:"systemPrompt"`
+	Temperature  *float64 `json:"temperature"`
 	// Images are base64 data URIs from the composer, externalised
 	// into playground_attachments exactly like the original:
 	// png/jpeg/webp/gif, at most MaxAttachmentBytes decoded each,
@@ -670,7 +673,7 @@ func (s *Service) Send(ctx context.Context, req SendRequest, emit func(Event) er
 		return fmt.Errorf("playground: editar y regenerar a la vez no tiene sentido")
 	}
 	if !req.Regenerate && strings.TrimSpace(req.Content) == "" && len(req.Images) == 0 && len(req.Files) == 0 && len(req.PDFs) == 0 && req.EditIndex == nil {
-		return fmt.Errorf("playground: empty message")
+		return fmt.Errorf("playground: el mensaje está vacío")
 	}
 	if req.Regenerate {
 		// Same history, new answer: composer attachments and text
@@ -680,11 +683,15 @@ func (s *Service) Send(ctx context.Context, req SendRequest, emit func(Event) er
 	if (req.EditIndex != nil || req.Regenerate) && req.ConversationID <= 0 {
 		return fmt.Errorf("playground: editar/regenerar necesita una conversación guardada")
 	}
-	if len(req.Content) > 200_000 || len(req.SystemPrompt) > 32_000 || len(req.Model) > 200 {
-		return fmt.Errorf("playground: message, system prompt or model too long")
+	systemLen := 0
+	if req.SystemPrompt != nil {
+		systemLen = len(*req.SystemPrompt)
+	}
+	if len(req.Content) > 200_000 || systemLen > 32_000 || len(req.Model) > 200 {
+		return fmt.Errorf("playground: el mensaje, el prompt de sistema o el modelo es demasiado largo")
 	}
 	if req.Temperature != nil && (*req.Temperature < 0 || *req.Temperature > 2) {
-		return fmt.Errorf("playground: temperature must be between 0 and 2")
+		return fmt.Errorf("playground: la temperatura debe estar entre 0 y 2")
 	}
 	model := req.Model
 	if model == "" {
@@ -714,7 +721,7 @@ func (s *Service) Send(ctx context.Context, req SendRequest, emit func(Event) er
 		preservedImages = conv.Messages[idx].Images
 		if strings.TrimSpace(req.Content) == "" && len(preservedImages) == 0 &&
 			len(req.Images) == 0 && len(req.Files) == 0 && len(req.PDFs) == 0 {
-			return fmt.Errorf("playground: empty message")
+			return fmt.Errorf("playground: el mensaje está vacío")
 		}
 		conv.Messages = conv.Messages[:idx]
 	}
@@ -726,10 +733,12 @@ func (s *Service) Send(ctx context.Context, req SendRequest, emit func(Event) er
 		conv.Messages = conv.Messages[:last]
 	}
 	conv.Model = &model
-	if req.SystemPrompt != "" {
-		conv.SystemPrompt = &req.SystemPrompt
-	} else if req.ConversationID == 0 {
-		conv.SystemPrompt = nil
+	if req.SystemPrompt != nil {
+		if strings.TrimSpace(*req.SystemPrompt) == "" {
+			conv.SystemPrompt = nil
+		} else {
+			conv.SystemPrompt = req.SystemPrompt
+		}
 	}
 	content := req.Content
 	if req.Regenerate {
@@ -803,8 +812,24 @@ func (s *Service) Send(ctx context.Context, req SendRequest, emit func(Event) er
 		result.Finish(inTok, outTok, streamErr)
 	}
 	meta := &Meta{Platform: result.Platform, Model: result.ServedModel, Latency: latency(), KeyLabel: keyLabel(result), InputTokens: inTok, OutputTokens: outTok}
-	if streamErr != nil && content == "" {
+	if streamErr != nil {
+		// A cut stream is an error even when some text arrived:
+		// saving the partial answer as a normal reply made a
+		// truncated response look complete (and replayed it as
+		// history). Keep the partial text visible inside the
+		// error bubble; error bubbles never replay.
 		msg := "La respuesta se cortó: " + streamErr.Error()
+		bubble := msg
+		if content != "" {
+			bubble = content + "\n\n[" + msg + "]"
+		}
+		conv.Messages = append(conv.Messages, Message{Role: "assistant", Content: bubble, Reasoning: reasoning, IsError: true, Meta: meta})
+		_ = s.save(ctx, conv)
+		return emit(Event{Type: "error", ConversationID: conv.ID, Message: msg,
+			Platform: result.Platform, Model: result.ServedModel, KeyLabel: meta.KeyLabel, LatencyMs: meta.Latency})
+	}
+	if content == "" && reasoning == "" {
+		msg := "El modelo devolvió una respuesta vacía. Prueba de nuevo o elige otro modelo."
 		conv.Messages = append(conv.Messages, Message{Role: "assistant", Content: msg, IsError: true, Meta: meta})
 		_ = s.save(ctx, conv)
 		return emit(Event{Type: "error", ConversationID: conv.ID, Message: msg,
@@ -904,6 +929,9 @@ func pumpStream(src io.Reader, emit func(Event) error) (content, reasoning strin
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "data:") {
 			data := strings.TrimSpace(strings.TrimPrefix(trimmed, "data:"))
+			if msg, isErr := llmapi.StreamErrorMessage(data); isErr {
+				return content, reasoning, inTok, outTok, fmt.Errorf("%s", msg)
+			}
 			if data != "" && data != "[DONE]" {
 				c, r, in, out := parseChunk(data)
 				if in > 0 || out > 0 {

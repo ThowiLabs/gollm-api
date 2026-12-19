@@ -472,8 +472,11 @@ func (DBStore) RecordUsage(ctx context.Context, model Model, key Key, tokens int
 		VALUES (?, ?, ?, 'request', 0, ?), (?, ?, ?, 'tokens', ?, ?)`,
 		model.Platform, model.ModelID, key.ID, nowMs,
 		model.Platform, model.ModelID, key.ID, tokens, nowMs)
+	// 48h, not 24h: google's daily window starts at Pacific
+	// midnight, which on the autumn DST day is 25 hours before
+	// the next one; pruning at 24h undercounted rpd/tpd then.
 	_, _ = q.ExecContext(ctx,
-		"DELETE FROM rate_limit_usage WHERE created_at_ms <= ?", nowMs-24*60*60*1000)
+		"DELETE FROM rate_limit_usage WHERE created_at_ms <= ?", nowMs-48*60*60*1000)
 }
 
 // ProfileChain returns a profile's chain with its routing rule

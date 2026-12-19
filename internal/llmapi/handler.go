@@ -124,10 +124,31 @@ func resultResponse(result Result) *web.Response {
 	return res
 }
 
+const maxBodyBytes = 32 << 20
+
 func readBody(r *web.Request) ([]byte, *web.Response) {
-	raw, err := io.ReadAll(io.LimitReader(r.Body, 32<<20))
+	return readBodyShape(r, false)
+}
+
+// readBodyShape reads the request body with a hard cap. One byte
+// past the cap proves overflow and answers 413 in the surface's
+// error shape, instead of silently truncating into a confusing
+// invalid-JSON 400 (images ride base64, so the cap is generous).
+func readBodyShape(r *web.Request, anthropic bool) ([]byte, *web.Response) {
+	raw, err := io.ReadAll(io.LimitReader(r.Body, maxBodyBytes+1))
 	if err != nil {
 		return nil, web.Fail(err)
+	}
+	if len(raw) > maxBodyBytes {
+		msg := "el cuerpo de la petición supera los 32 MB"
+		var res *web.Response
+		if anthropic {
+			res = web.JSON(rawJSON(AnthropicErrorBody(msg, "request_too_large", "request_too_large")))
+		} else {
+			res = web.JSON(rawJSON(ErrorBody(msg, "invalid_request_error", "request_too_large")))
+		}
+		res.WithStatus(http.StatusRequestEntityTooLarge)
+		return nil, res
 	}
 	return raw, nil
 }
@@ -205,7 +226,7 @@ func Messages(r *web.Request) *web.Response {
 	if denied != nil {
 		return denied
 	}
-	raw, failRes := readBody(r)
+	raw, failRes := readBodyShape(r, true)
 	if failRes != nil {
 		return failRes
 	}
@@ -218,7 +239,7 @@ func CountTokens(r *web.Request) *web.Response {
 	if denied != nil {
 		return denied
 	}
-	raw, failRes := readBody(r)
+	raw, failRes := readBodyShape(r, true)
 	if failRes != nil {
 		return failRes
 	}

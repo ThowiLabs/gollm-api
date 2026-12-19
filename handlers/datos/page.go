@@ -307,7 +307,7 @@ $("catSyncBtn").onclick = async () => {
   const btn = $("catSyncBtn"); btn.disabled = true;
   try {
     const data = await apiJSON("/datos/catalog/sync", {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"});
-    if (!data.ok) throw new Error(data.detail || "sync failed");
+    if (!data.ok) throw new Error(data.detail || "la sincronización falló");
     let text = data.action + (data.version ? " · " + data.version + " (" + (data.tier || "") + ")" : "");
     if (data.counts) text += "\n" + data.counts.updated + " actualizados, " + data.counts.inserted + " nuevos, " +
       data.counts.removed + " retirados, " + data.counts.quirks + " quirks, " + data.counts.skippedUnknownPlatform + " omitidos";

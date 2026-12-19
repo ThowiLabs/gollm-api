@@ -2826,3 +2826,105 @@ VPS como los favicons de plataformas (§30).
   exchange ni logout contra el IdP: aparcado por orden del dueño. La
   herramienta MCP `web_search` del original no se portó. El playground
   no gana toggle de `web_search` en esta ronda.
+
+## 35. Auditoría y pulido de LLM de texto (2026-12-19)
+
+Auditoría completa del camino de texto (chat `/v1`, routing auto y
+perfiles, Responses, Messages, embeddings, playground y panel de
+texto), comparando la semántica con el original solo donde aplica
+(`fallback-loop.ts`, `provider-timeout.ts`, lectura de texto plano).
+Sin features nuevas de media/decision/search/OIDC. Hallazgos por
+severidad, todos con test de regresión
+(`internal/llmapi/audit_texto_test.go`,
+`internal/playground/audit_texto_test.go`):
+
+- **Alta — failover que no ocurría**: un 402 (sin créditos) no era
+  reintentable y `auto` moría en el primer proveedor sin saldo; un
+  401/403 no bencheaba la key, así que una key muerta se reintentaba
+  en cada petición; el 429 imponía 60 s fijos ignorando
+  `Retry-After`. Ahora: 402/408 reintentan, y la key se benchea como
+  en el original (401/403 → 1 h, 402 → 12 h con fuente `credit`,
+  429 → `Retry-After` con tope de 24 h o 60 s). Embeddings gana el
+  mismo bench (antes solo 429 fijo).
+- **Alta — sin timeout por intento en chat**: un proveedor colgado
+  comía los 10 min de timeout de ruta y el failover nunca llegaba.
+  Ahora hay timeout por intento (300 s no-stream, 180 s hasta las
+  cabeceras en stream) y watchdog de stall de 90 s sin datos en
+  stream, en la línea del original. Embeddings ya tenía 60 s.
+- **Alta — desconexión del cliente castigaba al modelo**: cerrar el
+  stream a mitad registraba `error` y penalizaba el routing. Ahora
+  registra `canceled` (vocabulario del original; el trigger de caps
+  mensuales solo cuenta `success`, verificado en la BD) sin
+  penalización.
+- **Alta — error del proveedor a mitad de stream se tragaba**: un
+  chunk `{"error":...}` tras deltas cerraba Responses/Messages y el
+  playground como éxito corto. Ahora es error en las tres
+  superficies; en el playground el texto parcial queda visible en la
+  burbuja de error y no se reproduce como historial. Un stream vacío
+  sin error también es burbuja de error, no respuesta vacía.
+- **Media — Messages**: `tool_result.is_error` se perdía (el modelo
+  leía un fallo como éxito; ahora viaja prefijado `[tool error]`);
+  `max_tokens<=0` se convertía en silencio a 4096 (ahora 400;
+  4096 solo si se omite); temperature/top_p fuera de 0–1 dan 400;
+  los bloques `tool_use` en streaming se entrelazaban y un nombre
+  tardío abría bloque sin nombre — ahora el protocolo es secuencial
+  (un bloque abierto a la vez, apertura diferida hasta nombre o
+  argumentos, reapertura secuencial si el proveedor entrelaza).
+- **Media — Responses**: `function_call` consecutivos se partían en
+  un mensaje assistant por llamada (proveedores estrictos rechazan
+  el historial); ahora se agrupan. Validación temperature 0–2 y
+  top_p 0–1. `output_item.added` ya no sale con nombre vacío.
+- **Media — embeddings**: `dimensions` se ignoraba en silencio si el
+  proveedor devolvía otro ancho, mezclando espacios vectoriales en
+  el almacén del cliente; ahora es error de intento con failover y
+  mensaje claro. Cohere recibe `output_dimension`.
+- **Media — cuotas**: la estimación de tokens ignoraba definiciones
+  de tools, `tool_calls` reproducidos e imágenes (~1000 tokens por
+  imagen) y un `max_tokens` negativo restaba. La poda de
+  `rate_limit_usage` pasa de 24 h a 48 h (la ventana diaria de
+  Google dura 25 h el día del cambio de hora de otoño).
+- **Media — playground**: borrar el system prompt en ajustes no se
+  guardaba (la página siempre lo envía; `""` explícito ahora borra,
+  omitirlo conserva).
+- **Baja — forma y textos**: `ErrorBody` sin `"param":null`; cuerpo
+  de petición truncado en silencio a 32 MB (ahora 413 en la forma
+  de cada superficie); lectura no-stream con tope de 64 MB;
+  detección de imágenes también por `input_image`/`image`; errores
+  generados por el gateway en español donde los ve el dueño
+  (modelo/perfil inexistente, todos los proveedores fallaron,
+  errores del playground, «la sincronización falló» en Datos,
+  «inicia sesión primero»); en Orden auto / Modelos de perfil,
+  Subir/Bajar saltaba filas con igual prioridad (el vecino se busca
+  ahora por orden `(priority,id)`).
+- **Verificación**: `go vet ./...` limpio; `go test ./...` verde
+  salvo el `TestTheWelcomePageRenders` heredado. En vivo con copia
+  de la BD real + mock local (sin cuota real), **40/40 checks**:
+  chat no-stream/stream SSE con `[DONE]` y usage, tools en stream y
+  no-stream, imagen en mensajes, json mode, `auto` y
+  `auto:auditoria` (perfil creado en la copia), modelo inexistente
+  404 en español, 401 sin auth, `/v1/models`, Responses
+  no-stream/stream/tools, Messages `claude-*` y `claude/<id>`,
+  `tool_result.is_error`, `count_tokens`, embeddings
+  float/base64/dimensions, login, `/admin` y recursos, playground
+  (sidebar, iconos SVG, JS inline parsea con `vm.Script`, chat con
+  meta, render markdown con highlight y tabla), `/uso`, `/datos`,
+  `/cuenta`, favicon SVG y favicon de plataforma como imagen real.
+  Sin navegador headless en la ThinkPad: verificación de
+  markup/props/JS-parse, no visual. La BD real no cambió durante la
+  verificación (usuarios 1, modelos 116, keys 3, requests 11).
+- **Pendientes sin implementar** (mejora opinable o fuera del foco;
+  esperan orden): `stream_options.include_usage` forzado puede
+  hacer que algún proveedor rechace con 400 sin failover;
+  `max_tokens` vs `max_completion_tokens` por proveedor; delta
+  `refusal` se pierde en superficies/playground; tool deltas sin
+  `index` pueden colisionar en llamadas paralelas; Responses ignora
+  `text.format.verbosity` y `reasoning.summary`; Messages no
+  devuelve cache tokens, `thinking.signature` vacío, detección de
+  stop_sequence solo por sufijo, `count_tokens` no cuenta imágenes
+  (estimación documentada); embeddings rechaza arrays de tokens
+  (documentado), la salida 3D por token de HF daría malformed,
+  campo `user` ignorado; cuota con límite 0 en catálogo bloquearía
+  todo (nil = ilimitado); swap de prioridades no transaccional; el
+  formulario de Modelos solo permite el toggle Habilitado (límites
+  y contexto de solo lectura); Modelos de perfil pide IDs numéricos
+  crudos que el dueño no conoce.

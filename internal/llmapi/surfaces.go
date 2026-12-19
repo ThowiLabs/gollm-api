@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -277,7 +278,15 @@ func (t *sseTransform) Read(p []byte) (int, error) {
 		line, err := t.reader.ReadString('\n')
 		if trimmed := strings.TrimSpace(line); strings.HasPrefix(trimmed, "data:") {
 			payload := strings.TrimSpace(strings.TrimPrefix(trimmed, "data:"))
-			if chunk, _ := parseChatChunk(payload); chunk != nil {
+			if msg, isErr := StreamErrorMessage(payload); isErr {
+				// A provider error chunk mid-stream ({"error":...}
+				// after some deltas) is a failed stream, not a
+				// short successful one: surface it through
+				// onDone so Responses emits response.failed and
+				// Messages an error event, and Finish records
+				// the attempt as error.
+				err = errors.New(msg)
+			} else if chunk, _ := parseChatChunk(payload); chunk != nil {
 				if chunk.HasUsage {
 					t.InputTokens, t.OutputTokens = chunk.InputTokens, chunk.OutputTokens
 				}
@@ -328,6 +337,35 @@ func wrapStreamResult(result Result, transform *sseTransform) Result {
 func sseEvent(event string, payload any) []byte {
 	body, _ := json.Marshal(payload)
 	return []byte(fmt.Sprintf("event: %s\ndata: %s\n\n", event, body))
+}
+
+// StreamErrorMessage reports a mid-stream provider error chunk:
+// {"error":{"message":...}} (or a bare string error) with no
+// choices. Chat passthrough forwards it untouched; the translated
+// surfaces and the playground must not read it as success.
+func StreamErrorMessage(payload string) (string, bool) {
+	if payload == "" || payload == "[DONE]" {
+		return "", false
+	}
+	var parsed struct {
+		Error   json.RawMessage   `json:"error"`
+		Choices []json.RawMessage `json:"choices"`
+	}
+	if json.Unmarshal([]byte(payload), &parsed) != nil || len(parsed.Error) == 0 ||
+		string(parsed.Error) == "null" || len(parsed.Choices) > 0 {
+		return "", false
+	}
+	var obj struct {
+		Message string `json:"message"`
+	}
+	if json.Unmarshal(parsed.Error, &obj) == nil && obj.Message != "" {
+		return obj.Message, true
+	}
+	var str string
+	if json.Unmarshal(parsed.Error, &str) == nil && str != "" {
+		return str, true
+	}
+	return "el proveedor devolvió un error a mitad del stream", true
 }
 
 // openAIErrorParts extracts message/code from an OpenAI error body

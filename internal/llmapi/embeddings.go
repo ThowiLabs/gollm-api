@@ -364,10 +364,14 @@ func (s *Service) embedAttempt(ctx context.Context, row EmbeddingModel, key Key,
 			cohereType = "search_query"
 		}
 		url = host + "/v2/embed"
-		body, _ = json.Marshal(map[string]any{
+		payload := map[string]any{
 			"model": row.ModelID, "texts": inputs,
 			"input_type": cohereType, "embedding_types": []string{"float"},
-		})
+		}
+		if dimensions != nil {
+			payload["output_dimension"] = *dimensions
+		}
+		body, _ = json.Marshal(payload)
 	case "google":
 		if err := googleKeyError(plain); err != nil {
 			record("error", 0, err.Error())
@@ -451,9 +455,8 @@ func (s *Service) embedAttempt(ctx context.Context, row EmbeddingModel, key Key,
 	}
 	defer resp.Body.Close()
 	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
-	if resp.StatusCode == http.StatusTooManyRequests {
-		s.Store.Cooldown(ctx, row.Platform, row.ModelID, key.ID, s.now().Add(time.Minute).UnixMilli())
-	}
+	s.benchKey(ctx, Model{Platform: row.Platform, ModelID: row.ModelID}, key.ID,
+		resp.StatusCode, parseRetryAfterSec(resp.Header.Get("Retry-After"), respBody, s.now()))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		msg := upstreamMessage(respBody, resp.StatusCode)
 		record("error", 0, msg)
@@ -463,6 +466,15 @@ func (s *Service) embedAttempt(ctx context.Context, row EmbeddingModel, key Key,
 	if err != nil {
 		record("error", 0, err.Error())
 		return nil, 0, 502, err.Error(), true
+	}
+	if dimensions != nil && int64(len(vectors[0])) != *dimensions {
+		// Providers that ignore dimensions (Workers AI, HF) must
+		// not silently return a different width than asked: the
+		// caller's store would mix vector spaces. Fail over; if
+		// every provider does it, the client gets the reason.
+		msg := fmt.Sprintf("%s devolvió vectores de %d dimensiones y se pidieron %d", row.Platform, len(vectors[0]), *dimensions)
+		record("error", 0, msg)
+		return nil, 0, 502, msg, true
 	}
 	if inputTokens <= 0 {
 		inputTokens = estimated

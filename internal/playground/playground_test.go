@@ -87,8 +87,9 @@ func TestSendStreamsAndPersistsOriginalFormat(t *testing.T) {
 	}}
 	var events []Event
 	temp := 0.5
+	systemPrompt := "Sé breve."
 	err := svc.Send(context.Background(), SendRequest{
-		Model: "auto", Content: "Hola, ¿qué tal?", SystemPrompt: "Sé breve.", Temperature: &temp,
+		Model: "auto", Content: "Hola, ¿qué tal?", SystemPrompt: &systemPrompt, Temperature: &temp,
 	}, func(ev Event) error { events = append(events, ev); return nil })
 	if err != nil {
 		t.Fatal(err)

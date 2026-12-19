@@ -56,35 +56,47 @@ type ProfileStore interface {
 func EstimateTokens(raw []byte) int64 {
 	var req struct {
 		Messages []struct {
-			Content json.RawMessage `json:"content"`
+			Content   json.RawMessage `json:"content"`
+			ToolCalls json.RawMessage `json:"tool_calls"`
 		} `json:"messages"`
-		MaxTokens           int64 `json:"max_tokens"`
-		MaxCompletionTokens int64 `json:"max_completion_tokens"`
+		Tools               json.RawMessage `json:"tools"`
+		MaxTokens           int64           `json:"max_tokens"`
+		MaxCompletionTokens int64           `json:"max_completion_tokens"`
 	}
 	if json.Unmarshal(raw, &req) != nil {
 		return int64(len(raw) / 4)
 	}
 	var chars int64
+	// Tool definitions and replayed tool calls are prompt too;
+	// ignoring them under-admits agent traffic against tpm/tpd.
+	chars += int64(len(req.Tools))
 	for _, m := range req.Messages {
+		chars += int64(len(m.ToolCalls))
 		var text string
 		if json.Unmarshal(m.Content, &text) == nil {
 			chars += int64(len(text))
 			continue
 		}
 		var parts []struct {
+			Type string `json:"type"`
 			Text string `json:"text"`
 		}
 		if json.Unmarshal(m.Content, &parts) == nil {
 			for _, p := range parts {
 				chars += int64(len(p.Text))
+				if p.Type == "image_url" || p.Type == "input_image" || p.Type == "image" {
+					chars += 4000 // ~1000 tokens per image
+				}
 			}
 		}
 	}
 	est := chars / 4
-	if req.MaxCompletionTokens > req.MaxTokens {
-		est += req.MaxCompletionTokens
-	} else {
-		est += req.MaxTokens
+	maxOut := req.MaxTokens
+	if req.MaxCompletionTokens > maxOut {
+		maxOut = req.MaxCompletionTokens
+	}
+	if maxOut > 0 {
+		est += maxOut
 	}
 	if est < 1 {
 		est = 1

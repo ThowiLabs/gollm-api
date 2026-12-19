@@ -144,13 +144,24 @@ func responsesToChat(req *responsesRequest) ([]byte, *Result) {
 				if callID == "" {
 					callID = newID("call_")
 				}
+				call := map[string]any{
+					"id": callID, "type": "function",
+					"function": map[string]any{"name": name, "arguments": argsText(item["arguments"])},
+				}
+				// Consecutive function_call items are one assistant
+				// turn with parallel calls; splitting them into one
+				// message each makes strict providers reject the
+				// history (tool results must follow their calls).
+				if n := len(messages); n > 0 && messages[n-1]["role"] == "assistant" {
+					if calls, ok := messages[n-1]["tool_calls"].([]map[string]any); ok {
+						messages[n-1]["tool_calls"] = append(calls, call)
+						continue
+					}
+				}
 				messages = append(messages, map[string]any{
-					"role":    "assistant",
-					"content": "",
-					"tool_calls": []map[string]any{{
-						"id": callID, "type": "function",
-						"function": map[string]any{"name": name, "arguments": argsText(item["arguments"])},
-					}},
+					"role":       "assistant",
+					"content":    "",
+					"tool_calls": []map[string]any{call},
 				})
 			case itemType == "function_call_output":
 				var callID string
@@ -189,6 +200,12 @@ func responsesToChat(req *responsesRequest) ([]byte, *Result) {
 	flushSearchNote()
 	if len(messages) == 0 {
 		return fail("Invalid request: `input` must contain at least one message", "invalid_request")
+	}
+	if req.Temperature != nil && (*req.Temperature < 0 || *req.Temperature > 2) {
+		return fail("Invalid request: `temperature` must be between 0 and 2", "invalid_request")
+	}
+	if req.TopP != nil && (*req.TopP < 0 || *req.TopP > 1) {
+		return fail("Invalid request: `top_p` must be between 0 and 1", "invalid_request")
 	}
 	chat := map[string]any{"model": req.Model, "messages": messages, "stream": req.Stream}
 	if req.Temperature != nil {
@@ -526,11 +543,12 @@ type responsesSegment struct {
 }
 
 type responsesToolState struct {
-	itemID string
-	index  int
-	callID string
-	name   string
-	args   strings.Builder
+	itemID  string
+	index   int
+	callID  string
+	name    string
+	args    strings.Builder
+	started bool
 }
 
 func (st *responsesStreamState) event(name string, payload map[string]any) []byte {
@@ -684,6 +702,21 @@ func newResponsesStream(result Result, req *responsesRequest, id string, now tim
 				}
 				st.tools[frag.Index] = tool
 				st.toolOrder = append(st.toolOrder, frag.Index)
+			}
+			if frag.ID != "" {
+				tool.callID = frag.ID
+			}
+			if frag.Name != "" {
+				tool.name = frag.Name
+			}
+			if !tool.started {
+				// Wait for the name (some providers send it after
+				// the first fragment) or for arguments, instead of
+				// announcing a nameless function_call.
+				if tool.name == "" && frag.Args == "" {
+					continue
+				}
+				tool.started = true
 				out = append(out, st.event("response.output_item.added", map[string]any{
 					"output_index": tool.index,
 					"item": map[string]any{
@@ -691,12 +724,6 @@ func newResponsesStream(result Result, req *responsesRequest, id string, now tim
 						"call_id": tool.callID, "name": tool.name, "arguments": "",
 					},
 				})...)
-			}
-			if frag.ID != "" {
-				tool.callID = frag.ID
-			}
-			if frag.Name != "" {
-				tool.name = frag.Name
 			}
 			if frag.Args != "" {
 				tool.args.WriteString(frag.Args)
@@ -742,6 +769,16 @@ func newResponsesStream(result Result, req *responsesRequest, id string, now tim
 		}
 		for _, idx := range st.toolOrder {
 			tool := st.tools[idx]
+			if !tool.started {
+				tool.started = true
+				out = append(out, st.event("response.output_item.added", map[string]any{
+					"output_index": tool.index,
+					"item": map[string]any{
+						"id": tool.itemID, "type": "function_call", "status": "in_progress",
+						"call_id": tool.callID, "name": tool.name, "arguments": "",
+					},
+				})...)
+			}
 			args := tool.args.String()
 			if strings.TrimSpace(args) == "" {
 				args = "{}"

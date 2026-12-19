@@ -12,6 +12,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -170,6 +171,80 @@ type Service struct {
 	// loop (websearch.go): the surface runs plain, without
 	// re-entering the loop.
 	webSearchInner bool
+	// ChatTimeout bounds one non-streaming attempt end to end;
+	// StreamHeaderTimeout bounds time to response headers on a
+	// streaming attempt; StreamStallTimeout bounds silence between
+	// stream bytes. Zero means the defaults below (tests shrink
+	// them). Without these a hung provider ate the whole 10-minute
+	// route timeout and failover never happened.
+	ChatTimeout         time.Duration
+	StreamHeaderTimeout time.Duration
+	StreamStallTimeout  time.Duration
+}
+
+const (
+	defaultChatTimeout         = 300 * time.Second
+	defaultStreamHeaderTimeout = 180 * time.Second
+	defaultStreamStallTimeout  = 90 * time.Second
+)
+
+func (s *Service) chatTimeout() time.Duration {
+	if s.ChatTimeout > 0 {
+		return s.ChatTimeout
+	}
+	return defaultChatTimeout
+}
+
+func (s *Service) streamHeaderTimeout() time.Duration {
+	if s.StreamHeaderTimeout > 0 {
+		return s.StreamHeaderTimeout
+	}
+	return defaultStreamHeaderTimeout
+}
+
+func (s *Service) streamStallTimeout() time.Duration {
+	if s.StreamStallTimeout > 0 {
+		return s.StreamStallTimeout
+	}
+	return defaultStreamStallTimeout
+}
+
+// benchKey cools one key down for this model after an
+// account-scoped or rate-limit failure, with the same durations
+// decision/search already used: 401/403 (dead key) 1h, 402 (out
+// of credits) 12h, 429 the provider's Retry-After (capped at a
+// day) or 60s. Before this, chat only benched 429 for a fixed
+// minute: a dead or empty key was retried on every request and a
+// 402 was not even retryable, so auto died on the first
+// out-of-credits provider instead of failing over.
+func (s *Service) benchKey(ctx context.Context, model Model, keyID int64, status int, retryAfterSec int64) {
+	var dur time.Duration
+	source := "heuristic"
+	switch status {
+	case 401, 403:
+		dur = time.Hour
+	case 402:
+		dur = 12 * time.Hour
+		source = "credit"
+	case 429:
+		dur = time.Minute
+		if retryAfterSec > 0 {
+			if retryAfterSec > 86400 {
+				retryAfterSec = 86400
+			}
+			dur = time.Duration(retryAfterSec) * time.Second
+		}
+	default:
+		return
+	}
+	until := s.now().Add(dur).UnixMilli()
+	if cs, ok := s.Store.(interface {
+		CooldownSource(ctx context.Context, platform, modelID string, keyID int64, untilMs int64, source string)
+	}); ok {
+		cs.CooldownSource(ctx, model.Platform, model.ModelID, keyID, until, source)
+		return
+	}
+	s.Store.Cooldown(ctx, model.Platform, model.ModelID, keyID, until)
 }
 
 func (s *Service) decrypt(k Key) (string, error) {
@@ -210,7 +285,7 @@ func (s *Service) Authorized(ctx context.Context, bearer string) (bool, error) {
 // ErrorBody is the OpenAI error envelope.
 func ErrorBody(message, typ, code string) []byte {
 	body, _ := json.Marshal(map[string]any{
-		"error": map[string]any{"message": message, "type": typ, "code": code},
+		"error": map[string]any{"message": message, "type": typ, "code": code, "param": nil},
 	})
 	return body
 }
@@ -347,7 +422,7 @@ func (s *Service) usableKeys(keys []Key) []Key {
 func (s *Service) chatOnce(ctx context.Context, raw []byte) Result {
 	var req chatRequest
 	if err := json.Unmarshal(raw, &req); err != nil || req.Model == "" {
-		return Result{Status: 400, Body: ErrorBody("model is required and the body must be JSON", "invalid_request_error", "invalid_model")}
+		return Result{Status: 400, Body: ErrorBody("falta el campo model o el cuerpo no es JSON válido", "invalid_request_error", "invalid_model")}
 	}
 
 	var candidates []Model
@@ -379,7 +454,7 @@ func (s *Service) chatOnce(ctx context.Context, raw []byte) Result {
 					return Result{Status: 500, Body: ErrorBody(err.Error(), "server_error", "store_error")}
 				}
 				if !found {
-					return Result{Status: 404, Body: ErrorBody(fmt.Sprintf("profile %q not found; create it in the panel (Perfiles)", profileName), "invalid_request_error", "profile_not_found")}
+					return Result{Status: 404, Body: ErrorBody(fmt.Sprintf("el perfil %q no existe; créalo en el panel (Perfiles)", profileName), "invalid_request_error", "profile_not_found")}
 				}
 				candidates = FilterByKeywords(chain.Models, chain.IncludeKeywords, chain.ExcludeKeywords)
 				if len(chain.Models) > 0 && len(candidates) == 0 {
@@ -402,7 +477,7 @@ func (s *Service) chatOnce(ctx context.Context, raw []byte) Result {
 					return Result{Status: 500, Body: ErrorBody(err.Error(), "server_error", "store_error")}
 				}
 				if !found {
-					return Result{Status: 404, Body: ErrorBody(fmt.Sprintf("profile %q not found; create it in the panel (Perfiles)", profileName), "invalid_request_error", "profile_not_found")}
+					return Result{Status: 404, Body: ErrorBody(fmt.Sprintf("el perfil %q no existe; créalo en el panel (Perfiles)", profileName), "invalid_request_error", "profile_not_found")}
 				}
 				candidates = chain
 			}
@@ -464,12 +539,12 @@ func (s *Service) chatOnce(ctx context.Context, raw []byte) Result {
 			return Result{Status: 500, Body: ErrorBody(err.Error(), "server_error", "store_error")}
 		}
 		if model == nil {
-			return Result{Status: 404, Body: ErrorBody(fmt.Sprintf("model %q not found or disabled", req.Model), "invalid_request_error", "model_not_found")}
+			return Result{Status: 404, Body: ErrorBody(fmt.Sprintf("el modelo %q no existe en el catálogo o está deshabilitado; revisa Modelos en el panel", req.Model), "invalid_request_error", "model_not_found")}
 		}
 		candidates = []Model{*model}
 	}
 	if len(candidates) == 0 {
-		return Result{Status: 503, Body: ErrorBody("no enabled model can serve this request", "server_error", "no_model_available")}
+		return Result{Status: 503, Body: ErrorBody("ningún modelo habilitado puede servir esta petición", "server_error", "no_model_available")}
 	}
 
 	var lastErr string
@@ -564,7 +639,7 @@ func (s *Service) chatOnce(ctx context.Context, raw []byte) Result {
 	if quotaNote != "" {
 		lastErr += "; además se saltó por cuota: " + quotaNote
 	}
-	return Result{Status: 502, Body: ErrorBody("all provider attempts failed: "+lastErr, "server_error", "upstream_error")}
+	return Result{Status: 502, Body: ErrorBody("todos los proveedores fallaron: "+lastErr, "server_error", "upstream_error")}
 }
 
 type attemptResult struct {
@@ -645,7 +720,22 @@ func (s *Service) attempt(ctx context.Context, raw []byte, req chatRequest, mode
 		return attemptResult{status: 400, body: ErrorBody("invalid JSON body", "invalid_request_error", "invalid_json"), message: "invalid JSON"}, false, false
 	}
 	url := strings.TrimRight(base, "/") + "/chat/completions"
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	// Per-attempt timeouts: a hung provider must fail over, not eat
+	// the whole route budget. Non-streaming bounds the whole
+	// attempt; streaming bounds time to headers here and silence
+	// between bytes in stallReader below (a long generation that
+	// keeps sending is never cut).
+	reqCtx, cancel := context.WithCancel(ctx)
+	var headerTimer *time.Timer
+	if req.Stream {
+		headerTimer = time.AfterFunc(s.streamHeaderTimeout(), cancel)
+	} else {
+		var timeoutCancel context.CancelFunc
+		reqCtx, timeoutCancel = context.WithTimeout(ctx, s.chatTimeout())
+		defer timeoutCancel()
+		defer cancel()
+	}
+	httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
 		record("error", 0, 0, err.Error())
 		return attemptResult{status: 502, body: ErrorBody(err.Error(), "server_error", "upstream_error"), message: err.Error()}, true, false
@@ -659,14 +749,19 @@ func (s *Service) attempt(ctx context.Context, raw []byte, req chatRequest, mode
 	}
 
 	resp, err := s.client().Do(httpReq)
+	if headerTimer != nil {
+		headerTimer.Stop()
+	}
 	if err != nil {
+		if req.Stream {
+			cancel()
+		}
 		RecordModelFailure(model.DBID, penaltyPerFail, s.now())
 		record("error", 0, 0, err.Error())
-		return attemptResult{status: 502, body: ErrorBody("upstream unreachable: "+err.Error(), "server_error", "upstream_error"), message: err.Error()}, true, false
+		return attemptResult{status: 502, body: ErrorBody("proveedor inalcanzable: "+err.Error(), "server_error", "upstream_error"), message: err.Error()}, true, false
 	}
 	if resp.StatusCode == http.StatusTooManyRequests {
 		RecordModelFailure(model.DBID, penaltyPer429, s.now())
-		s.Store.Cooldown(ctx, model.Platform, model.ModelID, key.ID, s.now().Add(time.Minute).UnixMilli())
 	} else if resp.StatusCode >= 500 {
 		RecordModelFailure(model.DBID, penaltyPerFail, s.now())
 	}
@@ -674,8 +769,14 @@ func (s *Service) attempt(ctx context.Context, raw []byte, req chatRequest, mode
 		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 		msg := upstreamMessage(errBody, resp.StatusCode)
 		resp.Body.Close()
+		if req.Stream {
+			cancel()
+		}
 		record("error", 0, 0, msg)
-		retryable := resp.StatusCode == 429 || resp.StatusCode == 401 || resp.StatusCode == 403 || resp.StatusCode >= 500
+		s.benchKey(ctx, model, key.ID, resp.StatusCode,
+			parseRetryAfterSec(resp.Header.Get("Retry-After"), errBody, s.now()))
+		retryable := resp.StatusCode == 429 || resp.StatusCode == 401 || resp.StatusCode == 403 ||
+			resp.StatusCode == 402 || resp.StatusCode == 408 || resp.StatusCode >= 500
 		if !retryable {
 			if len(errBody) == 0 || !json.Valid(errBody) {
 				errBody = ErrorBody(msg, "invalid_request_error", "upstream_rejected")
@@ -686,11 +787,20 @@ func (s *Service) attempt(ctx context.Context, raw []byte, req chatRequest, mode
 	}
 
 	if req.Stream {
-		streamBody := resp.Body
+		var streamBody io.ReadCloser = &stallReader{src: resp.Body, timeout: s.streamStallTimeout(), cancel: cancel}
 		if model.Platform == "cloudflare" {
-			streamBody = newTextifyStream(resp.Body)
+			streamBody = newTextifyStream(streamBody)
 		}
 		finish := func(in, out int64, copyErr error) {
+			cancel()
+			if errors.Is(copyErr, ErrClientDisconnected) {
+				// The client left, not the provider: no model
+				// penalty, and the row reads canceled (the
+				// original's vocabulary; routing stats already
+				// exclude canceled rows).
+				record("canceled", in, out, "cliente desconectado")
+				return
+			}
 			if copyErr != nil {
 				RecordModelFailure(model.DBID, penaltyPerFail, s.now())
 				record("error", in, out, copyErr.Error())
@@ -702,7 +812,7 @@ func (s *Service) attempt(ctx context.Context, raw []byte, req chatRequest, mode
 		return attemptResult{status: 200, stream: streamBody, finish: finish}, false, true
 	}
 
-	respBody, err := io.ReadAll(resp.Body)
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
 	resp.Body.Close()
 	if err != nil {
 		record("error", 0, 0, err.Error())
@@ -767,6 +877,51 @@ func upstreamMessage(body []byte, status int) string {
 	return text
 }
 
+// ErrClientDisconnected marks a stream copy that failed writing
+// to the client (it went away), as opposed to reading from the
+// provider. Finish handlers record it as canceled, never as a
+// provider failure.
+var ErrClientDisconnected = errors.New("cliente desconectado")
+
+// stallReader fails a stream that goes silent: if no byte arrives
+// within timeout, the attempt context is canceled (which unblocks
+// the underlying read) and Read reports the stall. A stream that
+// keeps sending, however long, is never cut.
+type stallReader struct {
+	src     io.ReadCloser
+	timeout time.Duration
+	cancel  context.CancelFunc
+}
+
+type stallResult struct {
+	n   int
+	err error
+}
+
+func (r *stallReader) Read(p []byte) (int, error) {
+	if r.timeout <= 0 {
+		return r.src.Read(p)
+	}
+	ch := make(chan stallResult, 1)
+	go func() {
+		n, err := r.src.Read(p)
+		ch <- stallResult{n, err}
+	}()
+	timer := time.NewTimer(r.timeout)
+	defer timer.Stop()
+	select {
+	case res := <-ch:
+		return res.n, res.err
+	case <-timer.C:
+		if r.cancel != nil {
+			r.cancel()
+		}
+		return 0, fmt.Errorf("el proveedor dejó de enviar datos durante %s", r.timeout)
+	}
+}
+
+func (r *stallReader) Close() error { return r.src.Close() }
+
 // CopyStream forwards SSE chunks as they arrive, harvesting usage
 // from the final chunk when the provider sends it.
 func CopyStream(src io.Reader, w io.Writer) (in, out int64, err error) {
@@ -777,7 +932,7 @@ func CopyStream(src io.Reader, w io.Writer) (in, out int64, err error) {
 		if n > 0 {
 			chunk := buf[:n]
 			if _, writeErr := w.Write(chunk); writeErr != nil {
-				return in, out, writeErr
+				return in, out, fmt.Errorf("%w: %v", ErrClientDisconnected, writeErr)
 			}
 			if flusher, ok := w.(interface{ Flush() }); ok {
 				flusher.Flush()
@@ -826,7 +981,7 @@ func requestHasImages(raw []byte) bool {
 			continue
 		}
 		for _, p := range parts {
-			if p.Type == "image_url" {
+			if p.Type == "image_url" || p.Type == "input_image" || p.Type == "image" {
 				return true
 			}
 		}

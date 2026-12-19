@@ -163,8 +163,17 @@ func messagesToChat(req *messagesRequest) (chatBody []byte, plainText string, fa
 		messages = append(messages, converted...)
 		texts = append(texts, msgTexts...)
 	}
+	if req.MaxTokens != nil && *req.MaxTokens <= 0 {
+		return fail("Invalid request: `max_tokens` must be positive", "invalid_request")
+	}
+	if req.Temperature != nil && (*req.Temperature < 0 || *req.Temperature > 1) {
+		return fail("Invalid request: `temperature` must be between 0 and 1", "invalid_request")
+	}
+	if req.TopP != nil && (*req.TopP < 0 || *req.TopP > 1) {
+		return fail("Invalid request: `top_p` must be between 0 and 1", "invalid_request")
+	}
 	maxTokens := int64(4096)
-	if req.MaxTokens != nil && *req.MaxTokens > 0 {
+	if req.MaxTokens != nil {
 		maxTokens = *req.MaxTokens
 	}
 	chat := map[string]any{
@@ -393,10 +402,22 @@ func anthropicMessageToChat(msg anthropicMsg) ([]map[string]any, []string, *Resu
 		case "tool_result":
 			flush()
 			var toolUseID string
+			var isError bool
 			_ = json.Unmarshal(block["tool_use_id"], &toolUseID)
+			_ = json.Unmarshal(block["is_error"], &isError)
 			contentText, images, res := anthropicToolResultContent(block["content"])
 			if res != nil {
 				return nil, nil, res
+			}
+			if isError {
+				// Chat tool messages have no is_error flag: say it
+				// in the content, or the model reads a failed tool
+				// as a successful one and builds on it.
+				if contentText == "" {
+					contentText = "[tool error]"
+				} else {
+					contentText = "[tool error] " + contentText
+				}
 			}
 			texts = append(texts, contentText)
 			out = append(out, map[string]any{"role": "tool", "tool_call_id": toolUseID, "content": contentText})
@@ -623,6 +644,7 @@ type messagesStreamState struct {
 	textBuf       strings.Builder
 	tools         map[int]*messagesToolState
 	toolOrder     []int
+	openTool      *messagesToolState
 	finishReason  string
 	usageIn       int64
 	usageOut      int64
@@ -631,10 +653,11 @@ type messagesStreamState struct {
 }
 
 type messagesToolState struct {
-	index int
-	id    string
-	name  string
-	args  strings.Builder
+	index   int
+	id      string
+	name    string
+	args    strings.Builder
+	started bool
 }
 
 func (st *messagesStreamState) closeBlock() []byte {
@@ -666,6 +689,35 @@ func (st *messagesStreamState) ensureBlock(kind string) []byte {
 	return out
 }
 
+// closeTool stops the open tool_use block, if any. Anthropic
+// content blocks are sequential: a new block (text, thinking or
+// another tool) must not start while a tool block is still open,
+// which parallel tool deltas used to do.
+func (st *messagesStreamState) closeTool() []byte {
+	if st.openTool == nil {
+		return nil
+	}
+	index := st.openTool.index
+	st.openTool = nil
+	return sseEvent("content_block_stop", map[string]any{
+		"type": "content_block_stop", "index": index,
+	})
+}
+
+func (st *messagesStreamState) startTool(tool *messagesToolState) []byte {
+	out := st.closeBlock()
+	out = append(out, st.closeTool()...)
+	tool.started = true
+	st.openTool = tool
+	out = append(out, sseEvent("content_block_start", map[string]any{
+		"type": "content_block_start", "index": tool.index,
+		"content_block": map[string]any{
+			"type": "tool_use", "id": tool.id, "name": tool.name, "input": map[string]any{},
+		},
+	})...)
+	return out
+}
+
 func newMessagesStream(result Result, req *messagesRequest, estimatedIn int64) *sseTransform {
 	st := &messagesStreamState{
 		id: newID("msg_"), servedModel: result.ServedModel,
@@ -691,6 +743,7 @@ func newMessagesStream(result Result, req *messagesRequest, estimatedIn int64) *
 			st.finishReason = chunk.FinishReason
 		}
 		if chunk.Reasoning != "" {
+			out = append(out, st.closeTool()...)
 			out = append(out, st.ensureBlock("thinking")...)
 			st.outputChars += int64(len(chunk.Reasoning))
 			out = append(out, sseEvent("content_block_delta", map[string]any{
@@ -699,6 +752,7 @@ func newMessagesStream(result Result, req *messagesRequest, estimatedIn int64) *
 			})...)
 		}
 		if chunk.Text != "" {
+			out = append(out, st.closeTool()...)
 			out = append(out, st.ensureBlock("text")...)
 			st.textBuf.WriteString(chunk.Text)
 			st.outputChars += int64(len(chunk.Text))
@@ -711,7 +765,6 @@ func newMessagesStream(result Result, req *messagesRequest, estimatedIn int64) *
 			st.hasTool = true
 			tool, ok := st.tools[frag.Index]
 			if !ok {
-				out = append(out, st.closeBlock()...)
 				tool = &messagesToolState{index: st.nextIndex, id: frag.ID, name: frag.Name}
 				st.nextIndex++
 				if tool.id == "" {
@@ -719,18 +772,28 @@ func newMessagesStream(result Result, req *messagesRequest, estimatedIn int64) *
 				}
 				st.tools[frag.Index] = tool
 				st.toolOrder = append(st.toolOrder, frag.Index)
-				out = append(out, sseEvent("content_block_start", map[string]any{
-					"type": "content_block_start", "index": tool.index,
-					"content_block": map[string]any{
-						"type": "tool_use", "id": tool.id, "name": tool.name, "input": map[string]any{},
-					},
-				})...)
 			}
 			if frag.ID != "" {
 				tool.id = frag.ID
 			}
 			if frag.Name != "" {
 				tool.name = frag.Name
+			}
+			if !tool.started {
+				// Some providers send the tool name in a later
+				// delta than the first fragment: wait for it (or
+				// for arguments) instead of opening a nameless
+				// tool_use block clients cannot dispatch.
+				if tool.name == "" && frag.Args == "" {
+					continue
+				}
+				out = append(out, st.startTool(tool)...)
+			} else if st.openTool != tool {
+				// Interleaved parallel calls: reopen this tool as
+				// a fresh sequential block.
+				tool.index = st.nextIndex
+				st.nextIndex++
+				out = append(out, st.startTool(tool)...)
 			}
 			if frag.Args != "" {
 				tool.args.WriteString(frag.Args)
@@ -748,6 +811,7 @@ func newMessagesStream(result Result, req *messagesRequest, estimatedIn int64) *
 		var out []byte
 		if readErr != nil {
 			out = append(out, st.closeBlock()...)
+			out = append(out, st.closeTool()...)
 			out = append(out, sseEvent("error", map[string]any{
 				"type":  "error",
 				"error": map[string]any{"type": "api_error", "message": "provider stream interrupted: " + readErr.Error()},
@@ -759,10 +823,15 @@ func newMessagesStream(result Result, req *messagesRequest, estimatedIn int64) *
 			out = append(out, st.ensureBlock("text")...)
 		}
 		out = append(out, st.closeBlock()...)
+		out = append(out, st.closeTool()...)
 		for _, idx := range st.toolOrder {
-			out = append(out, sseEvent("content_block_stop", map[string]any{
-				"type": "content_block_stop", "index": st.tools[idx].index,
-			})...)
+			tool := st.tools[idx]
+			if !tool.started {
+				// A call that never carried name or arguments
+				// still gets its block, sequentially.
+				out = append(out, st.startTool(tool)...)
+				out = append(out, st.closeTool()...)
+			}
 		}
 		ans := &chatAnswer{Text: st.textBuf.String(), FinishReason: st.finishReason}
 		if st.hasTool {

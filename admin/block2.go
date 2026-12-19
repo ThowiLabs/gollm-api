@@ -31,8 +31,13 @@ func swapPriority(ctx context.Context, table string, scopeProfile *int64, id, pr
 	if dir < 0 {
 		op, order = "<", "DESC"
 	}
-	query := "SELECT id, priority FROM " + table + " WHERE priority " + op + " ?"
-	args := []any{priority}
+	// The neighbour is the next row in (priority, id) order, equal
+	// priorities included: a strict priority comparison jumped
+	// over every equal-priority row, so Subir/Bajar skipped the
+	// rows seeded with the same priority.
+	query := "SELECT id, priority FROM " + table +
+		" WHERE (priority " + op + " ? OR (priority = ? AND id " + op + " ?))"
+	args := []any{priority, priority, id}
 	if scopeProfile != nil {
 		query += " AND profile_id = ?"
 		args = append(args, *scopeProfile)
@@ -62,7 +67,7 @@ func swapPriority(ctx context.Context, table string, scopeProfile *int64, id, pr
 
 func authorizeSignedIn(user *models.User) error {
 	if user == nil {
-		return fmt.Errorf("sign in first")
+		return fmt.Errorf("inicia sesión primero")
 	}
 	return nil
 }
