@@ -2513,3 +2513,6 @@ VPS sigue autónomo.
 - BD real relanzada con el binario nuevo en 127.0.0.1:8099 y
   conteos intactos (models 116, api_keys 3, media_models 0,
   embedding_models 10).
+
+
+**Corrección favicon TokenHarbor (2026-12-19):** se veía como imagen rota porque su SVG traía un comentario XML que mencionaba una variable CSS (`--background`); un `--` dentro de un comentario XML invalida todo el SVG y el navegador lo rechaza. Se quitaron los comentarios XML de los SVG embebidos y se añadió width/height a los que no tenían (exa, kilo, outcrawl, serpsearch, tokenharbor). Los otros 26 favicons estaban bien (formato real = extensión/content-type). El test de platformicons ahora decodifica cada PNG con image.DecodeConfig, parsea cada SVG como XML estricto y rechaza `--` en comentarios.

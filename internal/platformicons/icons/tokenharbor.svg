@@ -1,20 +1,5 @@
 <?xml version="1.0" standalone="no"?>
-<!--
-  App Router file-system icon. Next.js auto-wires this as
-  <link rel="icon" href="/icon.svg" type="image/svg+xml">.
-
-  Unlike public/logo.svg (which stays the bare mark for generic
-  static-asset uses), this favicon flavour sits on a rounded
-  cream plate so the dark silhouette is legible in both light and
-  dark-theme browser tab bars — Chrome / Firefox / Safari all
-  render the tab chrome in whatever shade the OS theme picks, and
-  a transparent black mark disappears against a dark tab bar.
-
-  Plate colour matches --background (cream) so the favicon reads
-  as a miniature of our own UI rather than an arbitrary white
-  square.
--->
-<svg xmlns="http://www.w3.org/2000/svg"
+<svg width="64" height="64" xmlns="http://www.w3.org/2000/svg"
      viewBox="0 0 2048 2048"
      preserveAspectRatio="xMidYMid meet">
   <rect x="0" y="0" width="2048" height="2048" rx="320" ry="320" fill="#F8F6F2" />
