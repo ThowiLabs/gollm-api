@@ -3689,3 +3689,17 @@ retiro de Halogen en el commit de esta sección):
 - Corrección editar provider custom: botón «Editar provider» visible en la tarjeta del provider y en la cabecera de su drill-down (antes solo Editar por clave dentro de la tabla), con el nombre visible actual precargado (group_label u host, p. ej. api.numes.ai), URL base y etiqueta editables; al guardar vuelve al drill-down del provider renombrado y, si cambia la URL base, los modelos importados mueven su endpoint_scope con él sin cambiar key_id. Test TestEditarProviderCustomVisible.
 
 - Picker del playground: solo modelos realmente enrutables (key habilitada que descifra); fuera modelos de providers no configurados. Agrupa por nombre visible del provider: custom con group_label u host (api.numes.ai), auto primero. Test TestModelsPicker actualizado.
+
+- Agregar clave API con provider fijo: desde la card de un
+  provider (también custom) «Agregar clave API» abre un modal
+  del kit (backdrop/dialog) que solo pide clave y etiqueta,
+  con el provider preseleccionado y fijo (en custom viajan
+  URL base y group_label existentes, sin pedirlos). En el
+  drill-down `/claves-api/custom?provider=...` el modal pide
+  todo menos el nombre del provider: clave, etiqueta, URL
+  base (precargada si el provider ya tiene claves),
+  habilitada y caps opcionales; el nombre viaja fijo en
+  group_label y nunca se vuelve a preguntar. El formulario
+  completo queda para crear sin provider (botón general,
+  custom genérico) y para editar. Guardado verificado en
+  copia de la BD, sin gastar cuota real.

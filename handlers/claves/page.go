@@ -41,6 +41,7 @@ func page(csrfToken string, groups []group, keys []keyRow, platform, crear, prov
 		b.WriteString(drillView(platform, groups, keys, provider))
 	}
 	b.WriteString(formView(crear, platform))
+	b.WriteString(modalView())
 	b.WriteString(`<section class="card oculto" id="modelosBox"></section>
 <div class="out" id="out" role="status"></div>
 </main></div>` + shell.Script + `
@@ -170,6 +171,67 @@ function abrirEditar(btn) {
 // burbujeaba hasta la sección, reabría «Crear» y el foco volvía
 // a «Buscar proveedor». La preselección viaja ahora en
 // data-crear-inicial, que ningún handler escucha.
+// Agregar clave desde la card de un provider o su drill-down:
+// modal con el provider preseleccionado y fijo. Desde la card
+// solo se pide clave y etiqueta, sin más datos; en el drill-down
+// custom se pide todo menos el nombre del provider (ya se sabe:
+// viaja fijo en groupLabel, nunca se vuelve a preguntar).
+let agregar = null;
+function abrirAgregarCon(datos) {
+  agregar = datos;
+  $("agregarTitle").textContent = "Agregar clave API";
+  $("agregarSub").textContent = datos.nombre + " · provider fijo, no se puede cambiar aquí.";
+  $("mKey").value = "";
+  $("mLabel").value = "";
+  $("mBase").value = datos.base || "";
+  $("mEnabled").checked = true;
+  $("mCapReq").value = "";
+  $("mCapTok").value = "";
+  $("mCustomExtra").classList.toggle("oculto", !datos.customDrill);
+  $("mAyuda").textContent = ayudas[datos.platform] || "Se cifra al guardar (AES-256-GCM, formato del original) y nunca se muestra de vuelta.";
+  $("agregarModal").classList.add("open");
+  $("mKey").focus({preventScroll: true});
+}
+function cerrarAgregar() { $("agregarModal").classList.remove("open"); agregar = null; }
+document.querySelectorAll("button[data-agregar]").forEach(el => {
+  el.addEventListener("click", ev => {
+    ev.preventDefault();
+    if (el.dataset.agregar === "custom" && !el.dataset.provider) { abrirCrear("custom"); return; }
+    abrirAgregarCon({platform: el.dataset.agregar, nombre: el.dataset.nombre || el.dataset.agregar,
+      provider: el.dataset.provider || "", group: el.dataset.group || "", base: el.dataset.base || "", customDrill: false});
+  });
+});
+document.querySelectorAll("button[data-agregar-custom]").forEach(el => {
+  el.addEventListener("click", ev => {
+    ev.preventDefault();
+    abrirAgregarCon({platform: "custom", nombre: el.dataset.provider,
+      provider: el.dataset.provider, group: el.dataset.group || el.dataset.provider,
+      base: el.dataset.base || "", customDrill: true});
+  });
+});
+$("agregarCancel").onclick = cerrarAgregar;
+$("agregarModal").addEventListener("click", ev => { if (ev.target === $("agregarModal")) cerrarAgregar(); });
+document.addEventListener("keydown", ev => { if (ev.key === "Escape") cerrarAgregar(); });
+$("agregarForm").addEventListener("submit", async ev => {
+  ev.preventDefault();
+  if (!agregar) return;
+  const cap = id => $(id).value === "" ? null : Number($(id).value);
+  const body = {
+    platform: agregar.platform,
+    label: $("mLabel").value,
+    groupLabel: agregar.group || "",
+    plainKey: $("mKey").value,
+    baseUrl: agregar.customDrill ? $("mBase").value : (agregar.base || ""),
+    enabled: agregar.customDrill ? $("mEnabled").checked : true,
+    monthlyRequestCap: agregar.customDrill ? cap("mCapReq") : null,
+    monthlyTokenCap: agregar.customDrill ? cap("mCapTok") : null
+  };
+  try {
+    const data = await apiJSON("/claves-api/keys", {method: "POST", body: JSON.stringify(body)});
+    show("Clave creada para " + (data.provider || data.platform) + ".");
+    location.href = "/claves-api/" + encodeURIComponent(data.platform) + (data.provider ? "?provider=" + encodeURIComponent(data.provider) : "");
+  } catch (e) { show(e.message, true); }
+});
 $("crearBtn").onclick = () => abrirCrear("");
 document.querySelectorAll("button[data-crear]").forEach(el => {
   el.addEventListener("click", ev => { ev.preventDefault(); abrirCrear(el.dataset.crear); });
@@ -289,7 +351,11 @@ if (buscador) {
   });
 }
 const crearInicial = $("formCard").dataset.crearInicial;
-if (crearInicial) abrirCrear(crearInicial);
+if (crearInicial && crearInicial !== "custom") {
+  abrirAgregarCon({platform: crearInicial, nombre: crearInicial, provider: "", group: "", base: "", customDrill: false});
+} else if (crearInicial) {
+  abrirCrear(crearInicial);
+}
 </script>
 </body></html>`)
 	s := strings.Replace(b.String(), "__CSRF__", html.EscapeString(csrfToken), 1)
@@ -353,20 +419,25 @@ func cardHTML(g group, compact bool) string {
 		link = "/claves-api/custom?provider=" + url.QueryEscape(g.Provider)
 	}
 	edit := ""
+	agregarAttrs := fmt.Sprintf(`data-agregar="%s" data-nombre="%s"`,
+		html.EscapeString(g.Platform), html.EscapeString(g.Name))
 	if g.Provider != "" && g.EditKey != nil {
 		edit = editButton(*g.EditKey, "Editar provider")
+		agregarAttrs = fmt.Sprintf(`data-agregar="custom" data-nombre="%s" data-provider="%s" data-base="%s" data-group="%s"`,
+			html.EscapeString(g.Name), html.EscapeString(g.Provider),
+			html.EscapeString(g.EditKey.BaseURL), html.EscapeString(g.EditKey.GroupLabel))
 	}
 	return fmt.Sprintf(`<article class="%s" data-buscar="%s">
 <div class="card-head"><img class="fav" src="%s" alt="" width="28" height="28">
 <div><h3><a href="%s">%s</a></h3><span class="muted mono">%s · %s</span></div></div>
 <p class="counts">%s</p>
 <div class="row"><a class="btn-ghost" href="%s">Ver claves</a>
-<button type="button" class="btn-ghost" data-crear="%s"><i data-lucide="plus"></i>Crear clave API</button>%s%s</div>
+<button type="button" class="btn-ghost" %s><i data-lucide="plus"></i>Agregar clave API</button>%s%s</div>
 </article>`,
 		cls, html.EscapeString(search), platformicons.URL(g.Platform),
 		link, html.EscapeString(g.Name),
 		html.EscapeString(g.Platform), html.EscapeString(g.Kind),
-		countsLine(g), link, html.EscapeString(g.Platform), edit, signupLink(g.Platform))
+		countsLine(g), link, agregarAttrs, edit, signupLink(g.Platform))
 }
 
 func mainView(groups []group) string {
@@ -468,14 +539,26 @@ func drillView(platform string, groups []group, keys []keyRow, provider string) 
 		drillName = provider
 	}
 	var b strings.Builder
+	agregarBtn := fmt.Sprintf(`<button type="button" class="btn" data-agregar="%s" data-nombre="%s"><i data-lucide="plus"></i>Agregar clave API</button>`,
+		html.EscapeString(platform), html.EscapeString(drillName))
+	if platform == "custom" && provider != "" {
+		base, group := "", provider
+		if len(mine) > 0 {
+			base, group = mine[0].BaseURL, mine[0].GroupLabel
+		}
+		agregarBtn = fmt.Sprintf(`<button type="button" class="btn" data-agregar-custom="1" data-provider="%s" data-base="%s" data-group="%s"><i data-lucide="plus"></i>Agregar clave API</button>`,
+			html.EscapeString(provider), html.EscapeString(base), html.EscapeString(group))
+	} else if platform == "custom" {
+		agregarBtn = `<button type="button" class="btn" data-crear="custom"><i data-lucide="plus"></i>Crear clave API</button>`
+	}
 	b.WriteString(fmt.Sprintf(`<p class="sub"><a href="/claves-api"><i data-lucide="chevron-left"></i>Todas las plataformas</a></p>
 <div class="card-head grande"><img class="fav" src="%s" alt="" width="36" height="36">
 <div><h2>%s</h2><span class="muted mono">%s · %s</span></div></div>
 <p class="counts">%s</p>
-<div class="row"><button type="button" class="btn" data-crear="%s"><i data-lucide="plus"></i>Crear clave API</button></div>
+<div class="row">%s</div>
 `, platformicons.URL(platform), html.EscapeString(drillName),
 		html.EscapeString(platform), html.EscapeString(g.Kind), countsLine(g),
-		html.EscapeString(platform)))
+		agregarBtn))
 	if platform == "custom" && len(mine) > 0 {
 		b.WriteString(editButton(mine[0], "Editar provider"))
 	}
@@ -587,6 +670,34 @@ func formView(crear, platform string) string {
 </form></section>`
 }
 
+// modalView es el modal «Agregar clave API» con provider fijo:
+// desde la card solo clave y etiqueta; en el drill-down custom
+// se muestran además URL base, habilitada y caps (todo menos el
+// nombre del provider, que nunca se vuelve a pedir).
+func modalView() string {
+	const noAutofill = ` autocomplete="off" data-bwignore="true" data-lpignore="true"`
+	return `<div class="agregar-back" id="agregarModal" role="dialog" aria-modal="true" aria-labelledby="agregarTitle">
+<div class="agregar-modal">
+<div class="agregar-icono"><i data-lucide="key-round"></i></div>
+<h3 id="agregarTitle">Agregar clave API</h3>
+<p class="muted" id="agregarSub"></p>
+<form id="agregarForm" autocomplete="off">
+<div class="field"><label for="mKey">Clave API</label><input type="password" id="mKey" required` + noAutofill + ` placeholder="Se cifra al guardar"></div>
+<div class="field"><label for="mLabel">Etiqueta</label><input type="text" id="mLabel" maxlength="120" placeholder="Opcional"` + noAutofill + `></div>
+<div id="mCustomExtra" class="oculto">
+<div class="field"><label for="mBase">URL base (custom)</label><input type="text" id="mBase" placeholder="http://127.0.0.1:8080/v1"` + noAutofill + `></div>
+<div class="checkrow"><input type="checkbox" id="mEnabled" checked` + noAutofill + `><label for="mEnabled">Habilitada</label></div>
+<div class="field"><label for="mCapReq">Cap mensual de peticiones (opcional)</label><input type="number" id="mCapReq" min="0" placeholder="Vacío = sin límite"` + noAutofill + `></div>
+<div class="field"><label for="mCapTok">Cap mensual de tokens (opcional)</label><input type="number" id="mCapTok" min="0" placeholder="Vacío = sin límite"` + noAutofill + `></div>
+</div>
+<p class="muted" id="mAyuda"></p>
+<div class="agregar-acciones"><button type="button" class="btn-ghost" id="agregarCancel">Cancelar</button>
+<button type="submit" class="btn"><i data-lucide="check"></i>Guardar</button></div>
+</form>
+</div>
+</div>`
+}
+
 const styleBlock = `<style>
 :root{--bg:#0c0f0a;--card:#141a10;--card2:#1a2113;--border:#2a331f;--text:#e8f0dc;--muted:#9db08a;--lime:#a3e635;--danger:#f87171;--warn:#fbbf24}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
@@ -637,6 +748,16 @@ th{color:var(--muted);font-weight:600}
 .checkrow{display:flex;align-items:center;gap:8px}
 .checkrow input{width:auto}
 .checkrow label{color:var(--text);font-size:14px}
+.agregar-back{display:none;position:fixed;inset:0;z-index:60;place-items:center;padding:18px;background:rgba(4,6,3,.72)}
+.agregar-back.open{display:grid}
+.agregar-modal{width:min(480px,100%);max-height:92vh;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:22px;box-shadow:0 24px 60px rgba(0,0,0,.55)}
+.agregar-modal h3{margin:10px 0 4px;font-size:19px}
+.agregar-icono{width:44px;height:44px;border-radius:13px;display:grid;place-items:center;background:var(--panel2);border:1px solid var(--user-line);color:var(--lime)}
+.agregar-acciones{display:flex;justify-content:flex-end;gap:10px;margin-top:4px}
+#agregarForm{display:grid;gap:12px;margin-top:16px}
+#mCustomExtra{display:grid;gap:12px}
+
+#agregarSub{margin:0;font-size:13px}
 .field{display:grid;gap:6px;font-size:13px;color:var(--muted)}
 .out{white-space:pre-wrap;font-size:14px;color:var(--lime)}
 .out.error{color:var(--danger)}

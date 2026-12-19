@@ -75,7 +75,7 @@ func TestPageGroupedMarkup(t *testing.T) {
 	html := page("tok", groupKeys(keys), keys, "", "", "")
 	for _, want := range []string{
 		"Claves API", "Crear clave API", "TokenHarbor", "1 en total",
-		"1 funciona", "Google AI Studio", `data-crear="google"`,
+		"1 funciona", "Google AI Studio", `data-agregar="google"`,
 		"Plataformas sin claves", "/assets/platforms/tokenharbor",
 		"/assets/platforms/google", `href="/claves-api"`,
 	} {
@@ -208,10 +208,11 @@ func TestPageGroupedMarkup(t *testing.T) {
 			t.Errorf("page still contains %q", banned)
 		}
 	}
-	// focus() solo al abrir el formulario (mostrarForm) y con
-	// Enter en el buscador de proveedor: 3 llamadas exactas.
-	if n := strings.Count(html, ".focus("); n != 3 {
-		t.Errorf(".focus( count = %d, want 3 (apertura + Enter)", n)
+	// focus() solo al abrir el formulario (mostrarForm), el
+	// modal de agregar y con Enter en el buscador de proveedor:
+	// 4 llamadas exactas.
+	if n := strings.Count(html, ".focus("); n != 4 {
+		t.Errorf(".focus( count = %d, want 4 (apertura + modal + Enter)", n)
 	}
 	drill := page("tok", groupKeys(keys), keys, "google", "google", "")
 	for _, want := range []string{
@@ -333,3 +334,55 @@ check('filtro sin resultados conserva el elegido', JSON.stringify(values()) === 
 console.log(fails === 0 ? 'TODO OK' : fails + ' FALLOS');
 process.exit(fails === 0 ? 0 : 1);
 `
+
+// TestAgregarClaveModal: desde la card de un provider, «Agregar
+// clave API» abre un modal con el provider fijo y solo clave y
+// etiqueta; en el drill-down custom pide todo menos el nombre
+// del provider (que viaja fijo, nunca se vuelve a preguntar).
+func TestAgregarClaveModal(t *testing.T) {
+	keys := []keyRow{
+		{ID: 1, Platform: "google", Label: "principal", Status: "healthy", Enabled: true, Decrypts: true, Masked: "AIza...abcd"},
+		{ID: 2, Platform: "custom", Label: "numes", GroupLabel: "numes.ai", BaseURL: "https://api.numes.ai/api/v1", Status: "healthy", Enabled: true, Decrypts: true, Masked: "sk-...wxyz"},
+	}
+	html := page("tok", groupKeys(keys), keys, "", "", "")
+	for _, want := range []string{
+		"Agregar clave API",
+		`data-agregar="google"`,
+		`data-agregar="custom" data-nombre="numes.ai" data-provider="numes.ai" data-base="https://api.numes.ai/api/v1" data-group="numes.ai"`,
+		`id="agregarModal"`, `id="agregarForm"`,
+		`<label for="mKey">Clave API</label>`,
+		`<label for="mLabel">Etiqueta</label>`,
+		`button[data-agregar]`, `button[data-agregar-custom]`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("page missing %q", want)
+		}
+	}
+	// El modal no pide proveedor ni nombre del provider.
+	modal := html[strings.Index(html, `id="agregarModal"`):]
+	modal = modal[:strings.Index(modal, "<script>")]
+	for _, banned := range []string{"fPlatform", "fGroup", "Nombre visible", "Proveedor</label>"} {
+		if strings.Contains(modal, banned) {
+			t.Errorf("modal de agregar pide %q y no debe", banned)
+		}
+	}
+	// Drill-down custom: todo menos el nombre (URL base,
+	// habilitada y caps en el extra; provider/base/grupo fijos).
+	drill := page("tok", groupKeys(keys), keys, "custom", "", "numes.ai")
+	for _, want := range []string{
+		`data-agregar-custom="1" data-provider="numes.ai" data-base="https://api.numes.ai/api/v1" data-group="numes.ai"`,
+		`<label for="mBase">URL base (custom)</label>`,
+		`<label for="mEnabled">Habilitada</label>`,
+		`<label for="mCapReq">`, `<label for="mCapTok">`,
+		"customDrill: true",
+	} {
+		if !strings.Contains(drill, want) {
+			t.Errorf("drill custom missing %q", want)
+		}
+	}
+	// Drill-down normal: modal solo clave y etiqueta.
+	drillGoogle := page("tok", groupKeys(keys), keys, "google", "", "")
+	if !strings.Contains(drillGoogle, `data-agregar="google"`) {
+		t.Errorf("drill google sin botón de agregar fijo")
+	}
+}
