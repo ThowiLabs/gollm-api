@@ -8,7 +8,7 @@ import (
 func TestSidebar(t *testing.T) {
 	s := Sidebar("datos", "tok123")
 	for _, want := range []string{
-		`href="/admin"`, `href="/playground"`, `href="/admin/api-keys"`,
+		`href="/admin"`, `href="/playground"`, `href="/claves-api"`,
 		`href="/admin/models"`, `href="/admin/profiles"`, `href="/admin/fallback"`,
 		`href="/admin/profile-models"`, `href="/uso"`, `href="/datos"`, `href="/cuenta"`,
 		`action="/logout"`, `value="tok123"`, "Cerrar sesión",

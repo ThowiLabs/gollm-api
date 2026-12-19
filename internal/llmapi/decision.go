@@ -67,7 +67,7 @@ var DecisionPlatforms = []struct {
 	{"nutrient", "Nutrient", false},
 	{"tanod", "Tanod", true},
 	{"silvr", "SilvR AI", false},
-	{"google", "Google Gemini", false},
+	{"google", "Google AI Studio (Gemini)", false},
 	{"classifierdev", "classifier.dev", true},
 	{"halx", "HAL-X", true},
 	{"aisense", "AI SENSE", true},

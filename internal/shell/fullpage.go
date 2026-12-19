@@ -2,6 +2,7 @@ package shell
 
 import (
 	"net/http"
+	"strings"
 
 	"go.laravel.com/web"
 )
@@ -32,6 +33,7 @@ type FullPageMiddleware struct{}
 // ownPages son las páginas propias HTML (fuera de /admin) que
 // nunca deben servirse dentro de una visita Inertia.
 var ownPages = map[string]bool{
+	"/claves-api":       true,
 	"/uso":              true,
 	"/datos":            true,
 	"/cuenta":           true,
@@ -41,7 +43,8 @@ var ownPages = map[string]bool{
 }
 
 func (FullPageMiddleware) Handle(r *web.Request, next web.Next) *web.Response {
-	if r.Method != http.MethodGet || r.Header.Get("X-Inertia") == "" || !ownPages[r.URL.Path] {
+	own := ownPages[r.URL.Path] || strings.HasPrefix(r.URL.Path, "/claves-api/")
+	if r.Method != http.MethodGet || r.Header.Get("X-Inertia") == "" || !own {
 		return next(r)
 	}
 	res := web.HTML("")

@@ -73,6 +73,13 @@ func Panel() *halogen.Panel[models.User] {
 		// treat it as an Inertia visit and show the plain HTML
 		// page broken in a sheet instead of navigating to it.
 		NavigationItems(
+			// Claves API agrupadas: página propia top-level
+			// (/claves-api, handlers/claves); el recurso Halogen
+			// queda sin navegación como CRUD plano de respaldo.
+			navigation.NewItem("Claves API").
+				URL("/claves-api").
+				Icon(schema.IconKeyRound).
+				Sort(2),
 			navigation.NewItem("Playground").
 				URL("/playground").
 				Icon(schema.IconMessagesSquare).

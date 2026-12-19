@@ -13,6 +13,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/handlers/ajustes"
+	"app/handlers/claves"
 	"app/handlers/cuenta"
 	"app/handlers/datos"
 	"app/handlers/login"
@@ -116,6 +117,17 @@ func Web(route *routing.Router, cfg *config.Config) {
 	dt.Get("/catalog", datos.CatalogState)
 	dt.Post("/catalog/sync", datos.CatalogSync)
 	dt.Post("/declarative", datos.DeclarativeImport)
+
+	// Claves API agrupadas por plataforma (handlers/claves):
+	// página propia top-level como Datos; el recurso Halogen
+	// /admin/api-keys queda sin navegación como CRUD plano.
+	cl := route.Prefix("/claves-api").Middleware(auth.Authenticate{}).Timeout(2 * time.Minute)
+	cl.Get("", claves.Show).Name("claves-api")
+	cl.Get("/{platform}", claves.Show)
+	cl.Post("/keys", claves.Create)
+	cl.Put("/keys/{id}", claves.Update)
+	cl.Delete("/keys/{id}", claves.Delete)
+	cl.Post("/keys/{id}/probar", claves.Probe)
 
 	// Uso: read-only analytics over requests. Cuenta: own
 	// password change. Both top-level own pages like Datos.

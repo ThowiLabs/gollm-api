@@ -3348,3 +3348,97 @@ silenciosa), `lib/provider-timeout.ts` + registros de
   cubre ventanas rpm/rpd/tpm/tpd locales, no el probe de
   cuota del proveedor; el p95 TTFB se agrupa por plataforma
   (el original separa endpoints custom).
+
+## 41. Claves API agrupadas por plataforma + Google AI Studio (2026-12-19)
+
+### Decisión: página propia, no Halogen
+
+Un recurso Halogen es una tabla plana de registros: no renderiza
+tarjetas agregadas por plataforma, ni drill-down, ni un formulario
+de creación con la plataforma preseleccionada desde la tarjeta.
+Como Datos/Uso/Playground, la vista principal es página propia
+top-level (`/claves-api`, `handlers/claves`) con el shell y el
+sidebar compartidos, enlazada desde el sidebar del panel (item
+«Claves API», sort 2). El recurso Halogen `/admin/api-keys` sigue
+registrado con `WithoutNavigation()` como CRUD plano de respaldo;
+export/import (Datos), health check y caps opcionales no cambian.
+
+### Qué entró
+
+- **Vista agrupada** (`GET /claves-api`): tarjeta por plataforma
+  con favicon embebido, nombre, total de claves, cuántas funcionan
+  (healthy + habilitada + descifra), cuántas sin probar (unknown
+  utilizable) y cuántas no funcionan con motivo corto (no
+  descifra / inválida / error / deshabilitada). Con claves primero
+  (más claves primero); sin claves agrupadas al final en un
+  bloque plegado, con buscador de plataformas. Botón «Crear clave
+  API» en la cabecera y en cada tarjeta.
+- **Drill-down** (`GET /claves-api/{platform}`): claves de la
+  plataforma con etiqueta, clave enmascarada, estado, caps
+  mensuales («sin límite» si vacío/0), última prueba y error de
+  salud; acciones Probar (el health check existente,
+  `llmapi.ProbeKey`, persistido igual que la acción del panel),
+  Editar y Borrar; botón «Crear clave API» con la plataforma
+  preseleccionada (también vía `?crear={platform}`).
+- **CRUD** (`POST/PUT/DELETE /claves-api/keys[/{id}]`,
+  `POST /claves-api/keys/{id}/probar`): mismas reglas que el
+  formulario Halogen — cifrado AES-256-GCM del original, custom
+  exige URL base, Cloudflare `account_id:api_token`, Google ASCII,
+  caps opcionales (vacío = sin límite, guardado 0), edición con
+  clave vacía conserva la guardada. La clave en claro nunca se
+  muestra de vuelta. Diseño Material oscuro lima como Datos/Uso,
+  iconos Lucide embebidos (nuevos: pencil, trash-2, chevron-left,
+  chevron-right, x), sin CDN ni estilos inline.
+- El sidebar propio y el middleware de página completa conocen
+  `/claves-api` (y su drill-down).
+
+### Google AI Studio: ya estaba, ahora visible
+
+Verificado contra la BD real (solo lectura) y la referencia
+(`freellmapi-referencia`, solo lectura): la plataforma `google`
+ya existía con sus modelos free de AI Studio sembrados por las
+migraciones del original, con el estado final de la referencia —
+no faltaba sembrar nada y no se añadió ninguna fila:
+
+| Modelo | Habilitado | rpm | rpd | tpm |
+|---|---|---|---|---|
+| gemini-2.5-pro | no (fuera del free) | 5 | 50 | 250000 |
+| gemini-2.5-flash | sí | 10 | 20 | 250000 |
+| gemini-2.5-flash-lite | sí | 15 | 20 | 250000 |
+| gemini-3.1-flash-lite-preview | sí | 15 | 20 | 250000 |
+| gemini-3-flash-preview | sí | 10 | 20 | 250000 |
+| gemini-3.1-pro-preview | no | 5 | 20 | 250000 |
+| gemini-3.5-flash | sí | 10 | 20 | 250000 |
+| gemma-4-31b-it | sí | 15 | 1000 | 250000 |
+| gemma-4-26b-a4b-it | sí | 15 | 1000 | 250000 |
+
+9 modelos (7 habilitados), todos en `fallback_config`, ventana
+diaria de Pacífico en el router (§21) y adaptador por el endpoint
+OpenAI-compatible oficial de Gemini (§18). Lo que faltaba era
+visibilidad: el nombre de la plataforma pasa a «Google AI Studio
+(Gemini)» (registro y decisión) y su tarjeta queda visible en la
+vista agrupada aunque no tenga claves, con su botón «Crear clave
+API» preseleccionado y la ayuda de pegar la key de AI Studio.
+
+### Verificación
+
+- `go vet ./...` limpio; `go test ./... -count=1`: 13 paquetes
+  ok, único FAIL el heredado `TestTheWelcomePageRenders`. Tests
+  nuevos en `handlers/claves` (conteos/orden/motivos, validación,
+  markup agrupado y drill Google, sin estilos inline); el test
+  permanente de JS inline cubre la página nueva.
+- En vivo con **copia** de la BD real + mock local (sin cuota;
+  scheduler de salud apagado en la copia): 27/27 — login demo,
+  `/admin` y `/claves-api` 200, conteos correctos con mezcla
+  healthy/error/inválida/deshabilitada/no-descifra/sin-probar
+  (TokenHarbor 3 funcionan; custom 4 = 1 funciona + 3 no con
+  motivos; groq 2 = 1 sin probar + 1 no descifra), drill-down,
+  crear Google preseleccionada guarda cifrado y se ve
+  enmascarada, editar (caps y clave conservada), Probar buena
+  healthy / mala invalid contra el mock, export de Datos sigue
+  (200, incluye la key mock), borrar, y `/admin/api-keys` 200.
+- BD real relanzada en 127.0.0.1:8099 y dejada corriendo: login
+  demo, `/admin`, `/claves-api`, drill Google y TokenHarbor 200
+  con las 3 claves TokenHarbor intactas, sin gastar cuota.
+- Sin navegador headless en la ThinkPad: verificación de
+  markup/props por HTTP, no visual.

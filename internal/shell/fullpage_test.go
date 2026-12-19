@@ -23,6 +23,8 @@ func TestFullPageMiddleware(t *testing.T) {
 		inertia  bool
 		conflict bool
 	}{
+		{"claves inertia", http.MethodGet, "/claves-api", true, true},
+		{"claves drill inertia", http.MethodGet, "/claves-api/google", true, true},
 		{"uso inertia", http.MethodGet, "/uso", true, true},
 		{"datos inertia", http.MethodGet, "/datos", true, true},
 		{"cuenta inertia", http.MethodGet, "/cuenta", true, true},

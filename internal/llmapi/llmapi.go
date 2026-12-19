@@ -53,7 +53,7 @@ var Platforms = map[string]Platform{
 	"cohere":       {Name: "Cohere", BaseURL: "https://api.cohere.ai/compatibility/v1"},
 	"zhipu":        {Name: "Zhipu", BaseURL: "https://open.bigmodel.cn/api/paas/v4"},
 	"pollinations": {Name: "Pollinations", BaseURL: "https://gen.pollinations.ai/v1"},
-	"google":       {Name: "Google Gemini", BaseURL: "https://generativelanguage.googleapis.com/v1beta/openai"},
+	"google":       {Name: "Google AI Studio (Gemini)", BaseURL: "https://generativelanguage.googleapis.com/v1beta/openai"},
 	// BaseURL is a template: {account} comes from the stored key.
 	"cloudflare": {Name: "Cloudflare Workers AI", BaseURL: "https://api.cloudflare.com/client/v4/accounts/{account}/ai/v1"},
 	// TokenHarbor is not in the original; its free models are

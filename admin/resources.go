@@ -262,6 +262,9 @@ func APIKeys() *Resource[models.APIKey] {
 		ModelLabel("clave API").PluralModelLabel("claves API").
 		NavigationIcon(schema.IconKeyRound).
 		NavigationSort(2).
+		// La vista principal es la página agrupada /claves-api;
+		// este recurso queda como CRUD plano sin item de sidebar.
+		WithoutNavigation().
 		Policy(Policy[models.APIKey]{
 			ViewAny: allowAny,
 			Create:  allowAny,
