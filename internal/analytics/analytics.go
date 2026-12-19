@@ -65,6 +65,15 @@ type Report struct {
 	ByPlatform  []Group
 	TopModels   []Group
 	RecentError []RecentError
+	// Search (ronda C): search_requests aggregates for the window,
+	// like the original's searchAnalytics (total = ok searches,
+	// success rate and latency over every attempt).
+	SearchTotal       int64
+	SearchToday       int64
+	SearchAttempts    int64
+	SearchSuccessRate float64
+	SearchAvgLatency  float64
+	SearchByEngine    []Group
 }
 
 // SuccessRate is 0..100, or -1 with no requests.
@@ -196,13 +205,53 @@ func Load(ctx context.Context, q Querier, days int, now time.Time) (*Report, err
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	for rows.Next() {
 		var e RecentError
 		if err := rows.Scan(&e.CreatedAt, &e.Platform, &e.ModelID, &e.Error); err != nil {
+			rows.Close()
 			return nil, err
 		}
 		rep.RecentError = append(rep.RecentError, e)
 	}
-	return rep, rows.Err()
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+
+	// Search aggregates; a missing table (pre-search DB copy) is
+	// not fatal for the rest of Uso.
+	var searchOK int64
+	if err := q.QueryRowContext(ctx, `
+		SELECT COUNT(*),
+		       COALESCE(SUM(CASE WHEN status = 'ok' THEN 1 ELSE 0 END), 0),
+		       COALESCE(AVG(latency_ms), 0)
+		FROM search_requests WHERE date(created_at) >= date('now', ?)`, since).
+		Scan(&rep.SearchAttempts, &searchOK, &rep.SearchAvgLatency); err == nil {
+		rep.SearchTotal = searchOK
+		if rep.SearchAttempts > 0 {
+			rep.SearchSuccessRate = math.Round(1000*float64(searchOK)/float64(rep.SearchAttempts)) / 10
+		}
+		_ = q.QueryRowContext(ctx, `
+			SELECT COUNT(*) FROM search_requests
+			WHERE status = 'ok' AND created_at >= datetime('now', 'start of day')`).
+			Scan(&rep.SearchToday)
+		engineRows, err := q.QueryContext(ctx, `
+			SELECT engine_id, COUNT(*),
+			       COALESCE(SUM(CASE WHEN status = 'ok' THEN 1 ELSE 0 END), 0),
+			       0, COALESCE(AVG(latency_ms), 0)
+			FROM search_requests
+			WHERE date(created_at) >= date('now', ?)
+			GROUP BY engine_id ORDER BY COUNT(*) DESC, engine_id`, since)
+		if err == nil {
+			defer engineRows.Close()
+			for engineRows.Next() {
+				var g Group
+				if engineRows.Scan(&g.Name, &g.Requests, &g.Success, &g.Tokens, &g.AvgLatency) == nil {
+					rep.SearchByEngine = append(rep.SearchByEngine, g)
+				}
+			}
+		}
+	}
+	return rep, nil
 }

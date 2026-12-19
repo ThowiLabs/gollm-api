@@ -100,6 +100,10 @@ type Key struct {
 	IV           string
 	AuthTag      string
 	BaseURL      *string
+	// Status is api_keys.status (healthy|unknown|error|invalid).
+	// Search routing only tries healthy/unknown, like the original;
+	// empty (test fakes) counts as unknown.
+	Status string
 	// Monthly caps; 0 = unlimited (see quota.go).
 	MonthlyRequestCap int64
 	MonthlyTokenCap   int64

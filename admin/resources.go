@@ -143,15 +143,34 @@ type apiKeyInput struct {
 // APIKeys manages provider keys. Listings show the key masked by
 // decrypting in memory; the clear key only ever travels in the
 // create/edit form submission.
-func APIKeys() *Resource[models.APIKey] {
-	platformOptions := make([]form.SelectOption, 0, len(llmapi.PlatformNames()))
+// apiKeyPlatformOptions: chat platforms + search-only platforms
+// (ronda C; their keys serve POST /v1/search, never chat) + custom
+// (already last in PlatformNames).
+func apiKeyPlatformOptions() []form.SelectOption {
+	options := make([]form.SelectOption, 0, len(llmapi.PlatformNames())+len(llmapi.SearchPlatforms))
 	for _, name := range llmapi.PlatformNames() {
+		if name == "custom" {
+			continue
+		}
 		label := name
 		if p, ok := llmapi.Platforms[name]; ok {
 			label = p.Name + " (" + name + ")"
 		}
-		platformOptions = append(platformOptions, form.Option(name, label))
+		options = append(options, form.Option(name, label))
 	}
+	for _, p := range llmapi.SearchPlatforms {
+		label := p.Name + " (" + p.Platform + ") · búsqueda"
+		if p.Keyless {
+			label += " · sin key"
+		}
+		options = append(options, form.Option(p.Platform, label))
+	}
+	options = append(options, form.Option("custom", "Custom (OpenAI-compatible) (custom)"))
+	return options
+}
+
+func APIKeys() *Resource[models.APIKey] {
+	platformOptions := apiKeyPlatformOptions()
 	return panels.NewResource[models.APIKey]().
 		Slug("api-keys").
 		NavigationLabel("API Keys").
@@ -170,7 +189,7 @@ func APIKeys() *Resource[models.APIKey] {
 				form.NewTextInput(&k.Label).Label("Etiqueta").MaxLength(120),
 				form.NewTextInput(&in.PlainKey).Label("API key").
 					Password().RequiredOn(schema.OperationCreate).
-					HelperText("Se cifra al guardar (AES-256-GCM, formato del original) y nunca se muestra de vuelta. En edición, déjala vacía para conservar la actual. Google: pega la API key de AI Studio tal cual. Cloudflare: pega account_id:api_token (tu Account ID, dos puntos, y el token de Workers AI). Para un llama.cpp local sin key, pon cualquier texto, p. ej. local."),
+					HelperText("Se cifra al guardar (AES-256-GCM, formato del original) y nunca se muestra de vuelta. En edición, déjala vacía para conservar la actual. Google: pega la API key de AI Studio tal cual. Cloudflare: pega account_id:api_token (tu Account ID, dos puntos, y el token de Workers AI). Para un llama.cpp local sin key, pon cualquier texto, p. ej. local. Búsqueda: Parallel y Keenable funcionan sin key — guarda no-key como key; el resto pega la key del proveedor."),
 				form.NewTextInput(&k.BaseURL).Label("Base URL (custom)").
 					HelperText("Obligatoria para la plataforma custom, p. ej. http://127.0.0.1:8080/v1 para tu llama.cpp."),
 				form.NewToggle(&k.Enabled).Label("Habilitada").Default(true),
@@ -248,7 +267,7 @@ func APIKeys() *Resource[models.APIKey] {
 				table.NewToggleColumn(&k.Enabled).Label("Habilitada"),
 				table.NewTextColumn(&k.BaseURL).Label("Base URL"),
 				table.NewTextColumn(&k.CreatedAt).Label("Creada").Sortable(),
-			).Filters(table.NewSelectFilter(&k.Platform).Label("Plataforma").Options(platformFilterOptions()...)).
+			).Filters(table.NewSelectFilter(&k.Platform).Label("Plataforma").Options(platformOptions...)).
 				// Pagination window: Halogen does not expose OnEachSide;
 				// SimplePaginate = prev/next + first link, no number run.
 				SimplePaginate().ExtremePaginationLinks()

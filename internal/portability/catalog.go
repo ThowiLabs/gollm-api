@@ -23,9 +23,9 @@ import (
 // same settings keys, same apply rules for the registries gollm-api
 // serves (chat models, embeddings, quirks, and since ronda B the
 // image/audio/transcription media rows the generic media adapter
-// can route). Search/video/decision/specialist registries are not
-// applied: search is parked by the owner; those rows are counted
-// as skipped in the result detail. Platforms gollm-api cannot
+// can route, and since ronda C the searchEngines registry).
+// Video/decision/specialist registries are not applied; those rows
+// are counted as skipped in the result detail. Platforms gollm-api cannot
 // route are skipped like the original's hasProvider gate (with
 // gollm-api's smaller provider set), and source='gollm'
 // TokenHarbor rows, source='user' rows, favorites and fallback
@@ -108,6 +108,22 @@ type catalogQuirk struct {
 	} `json:"targets"`
 }
 
+type catalogSearchEngine struct {
+	Platform        string   `json:"platform"`
+	EngineID        string   `json:"engineId"`
+	DisplayName     string   `json:"displayName"`
+	Priority        int      `json:"priority"`
+	Enabled         bool     `json:"enabled"`
+	QuotaLabel      string   `json:"quotaLabel"`
+	CreditsPerQuery *float64 `json:"creditsPerQuery"`
+	Features        *struct {
+		News        *bool `json:"news"`
+		Answer      *bool `json:"answer"`
+		FullContent *bool `json:"fullContent"`
+	} `json:"features"`
+	PremiumSince string `json:"premiumSince"`
+}
+
 type catalogDocument struct {
 	Version             string                 `json:"version"`
 	GeneratedAt         string                 `json:"generatedAt"`
@@ -116,9 +132,12 @@ type catalogDocument struct {
 	Embeddings          []catalogEmbedding     `json:"embeddings"`
 	Quirks              []catalogQuirk         `json:"quirks"`
 	TranscriptionModels []catalogTranscription `json:"transcriptionModels"`
+	// Search engines (ronda C): nil when the catalog carries no
+	// searchEngines snapshot (existing rows stay alone), non-nil
+	// (possibly empty) when it does (prune applies).
+	SearchEngines []catalogSearchEngine `json:"searchEngines"`
 	// Registries gollm-api does not apply (counted for the report).
 	VideoModels          []json.RawMessage `json:"videoModels"`
-	SearchEngines        []json.RawMessage `json:"searchEngines"`
 	DecisionModels       []json.RawMessage `json:"decisionModels"`
 	SpecialistTextModels []json.RawMessage `json:"specialistTextModels"`
 }
@@ -221,6 +240,7 @@ func applyCatalog(ctx context.Context, q Querier, catalog catalogDocument) (Cata
 	inCatalog := map[string]bool{}
 	inEmbeddingCatalog := map[string]bool{}
 	inMediaCatalog := map[string]bool{}
+	inSearchCatalog := map[string]bool{}
 	// Dedicated transcription rows are authoritative over legacy
 	// audio listings of the same platform:model (original rule).
 	dedicatedTranscriptions := map[string]bool{}
@@ -392,6 +412,80 @@ func applyCatalog(ctx context.Context, q Querier, catalog catalogDocument) (Cata
 		if err := applyMedia(m.Platform, m.ModelID, m.DisplayName, "transcription",
 			m.Priority, m.Enabled, m.QuotaLabel, meta); err != nil {
 			return counts, err
+		}
+	}
+	// Search engines (#1174): their own optional full snapshot,
+	// like the original. A catalog without the key leaves engine
+	// rows alone; local disable survives; the dashboard order lives
+	// in settings, not priority. Meta mirrors the original exactly
+	// (creditsPerQuery/features/premiumSince, always a JSON object).
+	if catalog.SearchEngines != nil {
+		for _, e := range catalog.SearchEngines {
+			if !llmapi.IsSearchPlatform(e.Platform) {
+				counts.SkippedUnknownPlatform++
+				continue
+			}
+			if isTombstoned(ctx, q, "media", e.Platform, e.EngineID) {
+				continue
+			}
+			inSearchCatalog[e.Platform+":"+e.EngineID] = true
+			meta := map[string]any{}
+			if e.CreditsPerQuery != nil {
+				meta["creditsPerQuery"] = *e.CreditsPerQuery
+			}
+			if e.Features != nil {
+				features := map[string]any{}
+				if e.Features.News != nil {
+					features["news"] = *e.Features.News
+				}
+				if e.Features.Answer != nil {
+					features["answer"] = *e.Features.Answer
+				}
+				if e.Features.FullContent != nil {
+					features["fullContent"] = *e.Features.FullContent
+				}
+				meta["features"] = features
+			}
+			if e.PremiumSince != "" {
+				meta["premiumSince"] = e.PremiumSince
+			}
+			metaJSON, _ := json.Marshal(meta)
+			var rowID int64
+			var rowEnabled int
+			var rowSource string
+			err := q.QueryRowContext(ctx,
+				`SELECT id, enabled, source FROM media_models WHERE platform = ? AND model_id = ? AND endpoint_scope = ''`,
+				e.Platform, e.EngineID).Scan(&rowID, &rowEnabled, &rowSource)
+			if err != nil && err != sql.ErrNoRows {
+				return counts, err
+			}
+			if err == nil && rowSource == "user" {
+				continue
+			}
+			if err == nil {
+				enabledInt := rowEnabled
+				if !e.Enabled {
+					enabledInt = 0
+				}
+				if _, err := q.ExecContext(ctx, `
+					UPDATE media_models SET display_name = ?, modality = 'search', priority = ?,
+						quota_label = ?, enabled = ?, meta_json = ?
+					WHERE id = ?`,
+					e.DisplayName, e.Priority, e.QuotaLabel, enabledInt, string(metaJSON), rowID); err != nil {
+					return counts, err
+				}
+				counts.Updated++
+			} else {
+				if _, err := q.ExecContext(ctx, `
+					INSERT INTO media_models
+						(platform, model_id, display_name, modality, priority, enabled, quota_label, meta_json, source)
+					VALUES (?, ?, ?, 'search', ?, ?, ?, ?, 'catalog')`,
+					e.Platform, e.EngineID, e.DisplayName, e.Priority, boolArg(e.Enabled),
+					e.QuotaLabel, string(metaJSON)); err != nil {
+					return counts, err
+				}
+				counts.Inserted++
+			}
 		}
 	}
 	if catalog.Embeddings != nil {
@@ -575,6 +669,38 @@ func applyCatalog(ctx context.Context, q Querier, catalog catalogDocument) (Cata
 		}
 		counts.Removed++
 	}
+	// Prune search engines only when the catalog carries the
+	// searchEngines snapshot; custom relays are the user's own and
+	// never pruned (platform gate covers that).
+	if catalog.SearchEngines != nil {
+		searchCandidates, err := q.QueryContext(ctx, `
+			SELECT id, platform, model_id FROM media_models
+			WHERE modality = 'search' AND source = 'catalog'`)
+		if err != nil {
+			return counts, err
+		}
+		var searchPrune []candidate
+		for searchCandidates.Next() {
+			var c candidate
+			if err := searchCandidates.Scan(&c.id, &c.platform, &c.modelID); err != nil {
+				searchCandidates.Close()
+				return counts, err
+			}
+			if llmapi.IsSearchPlatform(c.platform) && !inSearchCatalog[c.platform+":"+c.modelID] {
+				searchPrune = append(searchPrune, c)
+			}
+		}
+		searchCandidates.Close()
+		if err := searchCandidates.Err(); err != nil {
+			return counts, err
+		}
+		for _, c := range searchPrune {
+			if _, err := q.ExecContext(ctx, `DELETE FROM media_models WHERE id = ?`, c.id); err != nil {
+				return counts, err
+			}
+			counts.Removed++
+		}
+	}
 	// Quirks replace wholesale.
 	if _, err := q.ExecContext(ctx, `DELETE FROM quirk_targets`); err != nil {
 		return counts, err
@@ -736,10 +862,10 @@ func SyncCatalog(ctx context.Context, pool *sql.DB, force bool) CatalogSyncResul
 	_ = setSetting(ctx, pool, "catalog_last_sync_ms", fmt.Sprint(time.Now().UnixMilli()))
 	_ = setSetting(ctx, pool, "catalog_last_error", "")
 	skippedRegistries := len(catalog.VideoModels) +
-		len(catalog.SearchEngines) + len(catalog.DecisionModels) + len(catalog.SpecialistTextModels)
+		len(catalog.DecisionModels) + len(catalog.SpecialistTextModels)
 	detail := ""
 	if skippedRegistries > 0 {
-		detail = fmt.Sprintf("%d video/search/decision/specialist rows not applied (surfaces not built in gollm-api; image/audio/transcription media applied)", skippedRegistries)
+		detail = fmt.Sprintf("%d video/decision/specialist rows not applied (surfaces not built in gollm-api; image/audio/transcription media and search engines applied)", skippedRegistries)
 	}
 	return CatalogSyncResult{OK: true, Action: "applied", Version: catalog.Version, Tier: catalog.Tier, Counts: &counts, Detail: detail}
 }

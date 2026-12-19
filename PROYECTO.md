@@ -2146,3 +2146,205 @@ contraseñas en ningún log.
   declarativa en boot avisa en vez de detener. Sin captura
   visual: no hay navegador headless en la ThinkPad; verificación
   en markup servido + JS parseado como en rondas previas.
+
+## 28. Ronda C — providers de búsqueda + correcciones UI del playground (2026-12-19)
+
+### Diseño (del original, reimplementado en Go)
+
+- Endpoints públicos con la key unificada (mismo auth Bearer de
+  `/v1`): `POST /v1/search` y `GET /v1/search/engines`.
+  Request: `query` obligatorio no vacío; `max_results` opcional
+  (default 5, clamp 1..20), `topic` `general|news`,
+  `include_answer` bool, `engine` opcional (omitido/`auto` recorre
+  la cadena; otro valor fija ese engine id). Respuesta:
+  `{query, answer?, results:[{title,url,content,score}], provider,
+  engine}`; contenido recortado a 1500 caracteres, entidades HTML
+  decodificadas, motores sin score reciben score por rango
+  (1.0 descendente). Engines: `{object:"list", data:[{id,
+  object:"search_engine", provider, name, available}]}` solo
+  habilitados; `available` = hay key sana. Errores con el sobre
+  del original `{error:{message:"search error: ...", type,
+  code?}}`: validación `invalid_request_error`, sin setup usable
+  503 `no_search_keys` (con guía según estado local: keys rotas,
+  key guardada sin motor instalado, motores apagados, catálogo
+  vacío, remedio keyless), todo en cooldown 429
+  `search_keys_cooling_down`, presupuesto mensual agotado 429
+  `quota_exceeded`, fallo de cadena 502 (429 se conserva).
+- Motores = filas `media_models` con `modality='search'`
+  (`model_id` = engine id, p. ej. `tavily-search`); las keys viven
+  en el pool normal `api_keys`. Plataformas del original, en su
+  orden: tavily, exa, firecrawl, linkup, parallel, serpsearch,
+  keenable, brave, outcrawl, tinyfish. Parallel y Keenable son
+  keyless: la key centinela `no-key` usa el endpoint anónimo
+  (Parallel por MCP `tools/call web_search` con unwrap SSE;
+  Keenable `POST /search/public`) y una key real cambia a la API
+  con key. Relays custom hablan la forma Tavily en
+  `POST {base_url}/search`, atados por `media_models.key_id`.
+- Adaptadores nativos por plataforma (forma exacta del original):
+  Tavily/custom Bearer; SerpSearch GET `/search|/news` con
+  validación estricta; Brave GET con `X-Subscription-Token`
+  (422 `SUBSCRIPTION_TOKEN_INVALID` → 401, cuota 429 → 402,
+  burst 429 reintento 1 s, plan no-Search 200 sin resultados →
+  key inválida con mensaje de plan); Exa `x-api-key`; Firecrawl
+  v2 agrupado y v1 plano tolerados; Linkup con modo respuesta
+  citada; Parallel keyed `x-api-key`; Keenable keyed `X-API-Key`;
+  Outcrawl `hits`; TinyFish GET con `domain_type`.
+- Routing: relays custom primero, luego motores del catálogo en
+  orden efectivo (override local
+  `settings.search_engine_priority`, mapa JSON
+  `"platform:engineId" -> prioridad`, sobre `media_models.priority`),
+  luego keys habilitadas sanas/desconocidas de la plataforma.
+  Failover entre keys y motores; gana el primer motor con hits;
+  lista vacía = fallo upstream; HTTP 400 de un motor salta al
+  siguiente motor sin quemar sus keys. Cooldowns por
+  plataforma/motor/key: 401/403 → 1 h; 402/432/433 → 12 h con
+  fuente `credit`; 429 → Retry-After o 60 s; custom solo 429.
+  Caps mensuales por key se respetan antes de intentar.
+- Logging en formato original: fila en `search_requests`
+  (`engine_id, platform, key_id, status ok|error, latency_ms,
+  result_count, client_agent, error`) más fila en `requests` con
+  `request_type='search'` y tokens de entrada estimados
+  `ceil(len(query)/4)`, para que caps mensuales y Uso vean el
+  gasto. Búsqueda servida marca la key `healthy` /
+  `inference_verified`.
+- Probes de key (botón Probar de API Keys) espejan el original
+  sin gastar créditos donde se puede: Tavily `GET /usage`, Exa
+  search vacío, Firecrawl `GET /team/credit-usage`, Linkup
+  `GET /credits/balance`, Parallel MCP initialize / search vacío,
+  Keenable search vacío público/con key, Brave búsqueda de 1 hit
+  (mismatch de plan = inválida), Outcrawl `GET /credits`,
+  TinyFish fetch con lista vacía; SerpSearch nunca se prueba
+  (pedido del mantenedor original). Contrato: 2xx u otro 4xx
+  prueba auth; 401/403 inválida; 5xx/transporte inconcluso.
+- Catalog sync aplica ahora `searchEngines` a `media_models`
+  (meta JSON como el original: `creditsPerQuery`,
+  `features{news,answer,fullContent}`, `premiumSince`): filas del
+  usuario no se pisan, el apagado local gana, tombstones se
+  respetan, poda solo de filas de catálogo cuando el snapshot
+  trae la sección (ausente = no tocar), relays custom nunca se
+  podan. El detalle de registros no aplicados queda en
+  video/decision/specialist.
+- Panel: recurso Halogen «Búsqueda» (`/admin/search-engines`,
+  icono search, en sidebar y en el sidebar del playground) con
+  crear/editar/borrar/habilitar, plataformas de búsqueda + custom
+  (custom exige key custom atada con `base_url`), columnas motor,
+  engine id, plataforma, keys, búsquedas del mes, prioridad,
+  nota/cuota, origen, habilitado; acciones «Probar (1 búsqueda)»
+  fijada por fila con `client_agent=dashboard`, ↑ Subir / ↓ Bajar
+  (escriben el override de settings). API Keys ofrece las
+  plataformas de búsqueda etiquetadas «· búsqueda» (keyless
+  «· sin key») con ayuda del centinela `no-key`. Uso suma tarjeta
+  «Búsqueda web» agregando `search_requests` (OK total/hoy,
+  intentos, tasa de éxito, latencia media, por motor).
+
+### Correcciones UI del playground (pedido del dueño, mismo commit)
+
+- Sidebar reestructurado: 264 px, alto `100dvh`, navegación con
+  scroll sin scrollbar visible (también en el shell compartido),
+  «Nueva conversación» integrada bajo la marca a ancho completo,
+  footer solo con salir; espaciados limpios.
+- Temp y System prompt fuera de la barra superior: botón
+  «Ajustes» (icono Lucide sliders-horizontal embebido, punto lima
+  si hay valores) abre modal con temperatura (vacío = default
+  del provider) y system prompt; Guardar aplica, Cancelar
+  descarta, clic fuera/Escape cierra; el payload del chat usa
+  esos valores igual que antes y cargar conversación restaura el
+  system prompt guardado.
+- Eliminado el mensaje «La conversación actual se guarda en la
+  misma tabla que usa el FreeLLMAPI original; Nueva la borra y
+  empieza limpia.»
+
+### Desviaciones exactas
+
+- **Decision y specialist NO implementados** (subsistema grande
+  aparte, no fingido): el original expone `POST /v1/decisions`,
+  `POST /v1/systemone`, `GET /v1/decisions/models` y gestión en
+  dashboard sobre `media_models.modality='decision'` con log
+  `decision_requests` y muchos adaptadores nativos (60db, Nyckel,
+  Munito, MegaNova, Kilo/OpenRouter por tool-call, Nutrient,
+  Tanod, Cloudflare Clairic/Clef, custom `decide`/`systemone`,
+  etc.); specialist son modalidades de traducción/resumen del
+  catálogo `specialistTextModels`. El catalog sync sigue contando
+  video/decision/specialist como no aplicados.
+- El dashboard original `/api/search/*` (status/engines/test/
+  patch) no se replica como API: el recurso Halogen «Búsqueda»
+  cubre listar/crear/editar/borrar/habilitar/reordenar/probar;
+  los diagnósticos de status y la analítica del original no son
+  exactos (Uso agrega `search_requests`).
+- `searchAvailable` aproximado: sin intentos y con key sana se
+  trata como cooldown; el original inspecciona el estado de
+  cooldown directamente. El bloqueo solo por cap mensual va
+  aparte como 429 `quota_exceeded`.
+- Retry-After simplificado: segundos/fecha del header, campo
+  `retryDelay` y prosa simple; el original parsea más formas y
+  sigue hints entre intentos. El error de cadena usa el último
+  valor 429.
+- Contexto de cliente: solo la prueba del panel pone
+  `client_agent=dashboard`; `/v1/search` público no registra IP,
+  user-agent ni detección de agente como el original. La fila
+  `requests` de búsqueda no lleva `media_model_db_id`,
+  `model_db_id`, modelo pedido/servido, IP, UA ni caller (el
+  original tampoco pone los ids de modelo en búsqueda).
+- Sello de key sana en cada búsqueda servida; el original lo
+  limita en memoria.
+- Extensión deliberada: el `base_url` guardado en una key de
+  plataforma de búsqueda se respeta (relay/mock), no solo en
+  custom; el panel solo lo pide para custom. Parallel keyless
+  con `base_url` añade `/mcp`; TinyFish con `base_url` reemplaza
+  la raíz del host de búsqueda.
+- Catalog sync sigue manual desde Datos (el original sincroniza
+  solo): los motores aparecen tras sync manual o registro manual
+  en el panel. La tabla del panel ordena por prioridad/id; el
+  orden efectivo de settings manda en routing y reordenar, pero
+  la tabla puede no reflejar visualmente el override.
+- La acción Probar usa query fija `GoLLM-API` con 1 resultado
+  (el original acepta query del operador); gasta una búsqueda
+  del provider y loguea como dashboard.
+- Sin integración de herramienta `web_search` en chat/Anthropic/
+  Responses en esta ronda: solo `/v1/search`, lista de motores,
+  panel, catálogo y Uso.
+- Sin captura visual: no hay navegador headless en la ThinkPad;
+  verificación en markup servido + JS parseado como en rondas
+  previas.
+
+### Verificación
+
+- `gofmt` sobre archivos tocados, `go vet ./...` limpio.
+- Tests de paquetes tocados (`internal/llmapi`,
+  `internal/portability`, `internal/analytics`, `admin`,
+  `handlers/playground`, `internal/shell`, `tests/feature`):
+  **76 PASS, 1 FAIL** — el único FAIL es el preexistente
+  `TestTheWelcomePageRenders` (welcome/Inertia). Incluye tests
+  nuevos de búsqueda con mocks (forma Tavily con answer/entidades/
+  score/logging, failover entre keys con cooldown y score por
+  rango, relay custom primero con cooldown `credit`, sin key 503,
+  catálogo vacío, validación, pin desconocido/apagado, formas de
+  firecrawl/linkup/outcrawl/serpsearch/brave/tinyfish/keenable/
+  parallel, keyless Parallel MCP y Keenable público, Brave key
+  mala y mismatch de plan, lista de motores y probes), de catálogo
+  `searchEngines` (aplicar/podar/meta/fila de usuario/apagado
+  local/snapshot ausente) y el test existente de JS inline
+  (`node --check`).
+- Binario estático `CGO_ENABLED=0`, `-ldflags "-s -w"`:
+  **74.398.720 bytes**.
+- En vivo sobre **copia** de la BD real (puerto 8101, keys reales
+  deshabilitadas en la copia, mock en 8199; sin gastar cuota
+  real): **26 checks OK, 0 FAIL** — búsqueda sin auth 401;
+  failover Tavily key mala (401) → Exa 200 con formato de hit y
+  score correctos; `GET /v1/search/engines` con 2 motores;
+  `search_requests` 2 filas error+ok con `result_count` 1;
+  `requests` 2 filas `request_type='search'` con tokens estimados;
+  cooldown Tavily de 1 h; key Exa `healthy` tras servir; keys
+  apagadas → 503 `no_search_keys`; login demo 302, `/admin`,
+  `/admin/search-engines` (Búsqueda, tavily-search), `/uso`
+  (tarjeta Búsqueda web) y `/playground` 200; playground sin el
+  mensaje de la tabla original, sin Temp ni systemWrap en la
+  barra, modal de ajustes y botón Ajustes con icono presentes,
+  sidebar con side-actions y sin scrollbar, nav Búsqueda, JS
+  inline servido parsea (1 script); chat del playground 200 en
+  stream y el mock vio temperatura 0.7 y system prompt
+  «Sé breve» aplicados desde los ajustes.
+- BD real: solo lecturas de conteo (media_models 0,
+  search_requests 0, api_keys 3 tokenharbor) y relanzamiento con
+  el binario nuevo en 127.0.0.1:8099, dejada corriendo; sin
+  sincronizar el catálogo real ni gastar cuota de providers.

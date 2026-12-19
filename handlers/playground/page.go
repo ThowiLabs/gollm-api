@@ -47,7 +47,8 @@ button:disabled{opacity:.45; cursor:wait}
 
 /* ---------- sidebar ---------- */
 aside{
-  width:300px; flex:none; display:flex; flex-direction:column;
+  width:264px; flex:none; display:flex; flex-direction:column;
+  height:100dvh; min-height:0;
   background:var(--panel); border-right:1px solid var(--line);
 }
 .brand{padding:18px 18px 12px; display:flex; align-items:center; gap:10px}
@@ -58,7 +59,11 @@ aside{
 }
 .brand .name{font-weight:700; letter-spacing:.01em}
 .brand .sub{color:var(--muted); font-size:12.5px}
-.nav{padding:2px 12px 10px; display:flex; flex-direction:column; gap:2px; overflow-y:auto; max-height:46vh; scrollbar-width:thin}
+.nav{padding:6px 12px 12px; display:flex; flex-direction:column; gap:2px;
+  flex:1; min-height:0; overflow-y:auto; scrollbar-width:none}
+.nav::-webkit-scrollbar{display:none}
+.side-actions{padding:4px 12px 10px}
+.side-actions #newBtn{width:100%; margin:0}
 .nav a{
   color:var(--muted); text-decoration:none; padding:8px 10px; border-radius:9px;
   font-size:14px; display:flex; gap:9px; align-items:center;
@@ -68,7 +73,7 @@ aside{
 .side-head{padding:10px 18px 8px; display:flex; align-items:center; justify-content:space-between}
 .side-head span{font-size:12px; text-transform:uppercase; letter-spacing:.08em; color:var(--faint); font-weight:700}
 #newBtn{
-  margin:0 14px 12px; padding:10px 12px; border:0; border-radius:11px;
+  padding:10px 12px; border:0; border-radius:11px;
   background:var(--lime); color:var(--lime-ink); font-weight:700; font-size:14px;
 }
 #newBtn:hover{background:#b6f04d}
@@ -88,7 +93,7 @@ aside{
 .conv .ren:hover{color:var(--lime); background:var(--panel)}
 .conv .ren .lucide,.conv .del .lucide{width:15px;height:15px}
 .empty{color:var(--muted); font-size:13.5px; padding:12px 10px; line-height:1.6}
-.side-foot{margin-top:auto; padding:12px 18px; border-top:1px solid var(--line); color:var(--faint); font-size:12.5px}
+.side-foot{padding:12px; border-top:1px solid var(--line)}
 #backdrop{display:none}
 
 /* ---------- main ---------- */
@@ -114,14 +119,32 @@ select,input[type=number]{
 select:hover,input[type=number]:hover{border-color:#33402c}
 #model{max-width:30rem; flex:1; min-width:12rem}
 label{font-size:13px; color:var(--muted); display:flex; gap:7px; align-items:center}
-#temp{width:5rem}
-#systemWrap{display:none; padding:12px 20px; border-bottom:1px solid var(--line); background:var(--panel)}
-#systemWrap.open{display:block}
-#system{
-  width:100%; max-width:56rem; margin:0 auto; display:block;
-  background:var(--panel2); color:var(--text); border:1px solid var(--line);
-  border-radius:12px; padding:11px 13px; min-height:3.4rem; resize:vertical; font:inherit;
+#settingsBtn{flex:none}
+#settingsBtn .dot{display:none; width:7px; height:7px; border-radius:50%; background:var(--lime)}
+#settingsBtn.on .dot{display:inline-block}
+#settingsOverlay{display:none; position:fixed; inset:0; z-index:50;
+  background:rgba(5,7,5,.66); backdrop-filter:blur(3px);
+  align-items:center; justify-content:center; padding:18px}
+#settingsOverlay.open{display:flex}
+.settings-card{width:min(30rem,100%); background:var(--panel);
+  border:1px solid var(--line); border-radius:16px; padding:20px;
+  box-shadow:0 24px 70px rgba(0,0,0,.55)}
+.settings-card h2{margin:0 0 4px; font-size:17px}
+.settings-card .sub{color:var(--muted); font-size:13.5px; margin:0 0 16px}
+.settings-card label{display:block; font-size:13px; color:var(--muted);
+  font-weight:600; margin:0 0 6px}
+.settings-card .field{margin-bottom:16px}
+.settings-card input[type=number]{width:8rem}
+.settings-card textarea{
+  width:100%; display:block; background:var(--panel2); color:var(--text);
+  border:1px solid var(--line); border-radius:12px; padding:11px 13px;
+  min-height:6rem; resize:vertical; font:inherit;
 }
+.settings-card .hint{color:var(--faint); font-size:12.5px; margin-top:6px}
+.settings-actions{display:flex; gap:10px; justify-content:flex-end; margin-top:4px}
+.settings-actions .save{background:var(--lime); color:var(--lime-ink);
+  border:0; border-radius:10px; padding:9px 18px; font-weight:700}
+.settings-actions .save:hover{background:#b6f04d}
 
 /* ---------- messages ---------- */
 #chat{flex:1; overflow-y:auto; scroll-behavior:smooth; scrollbar-width:thin; padding:28px 20px 18px}
@@ -280,6 +303,7 @@ label{font-size:13px; color:var(--muted); display:flex; gap:7px; align-items:cen
       <div class="sub">gateway de providers free</div>
     </div>
   </div>
+  <div class="side-actions"><button id="newBtn"><svg class="lucide lucide-square-pen" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"/></svg> Nueva conversación</button></div>
   <nav class="nav" aria-label="Principal">
     <a href="/admin"><svg class="lucide lucide-layout-dashboard" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></svg> Panel</a>
     <a href="/playground" class="active" aria-current="page"><svg class="lucide lucide-messages-square" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 10a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 14.286V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/><path d="M20 9a2 2 0 0 1 2 2v10.286a.71.71 0 0 1-1.212.502l-2.202-2.202A2 2 0 0 0 17.172 19H10a2 2 0 0 1-2-2v-1"/></svg> Playground</a>
@@ -289,12 +313,12 @@ label{font-size:13px; color:var(--muted); display:flex; gap:7px; align-items:cen
     <a href="/admin/fallback"><svg class="lucide lucide-route" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5h8.5a1 1 0 0 1 0 7h-11a1 1 0 0 0 0 7H15"/><circle cx="18" cy="19" r="3"/><circle cx="6" cy="5" r="3"/></svg> Orden auto</a>
     <a href="/admin/profile-models"><svg class="lucide lucide-list-ordered" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5h10"/><path d="M11 12h10"/><path d="M11 19h10"/><path d="M4 4h1v5"/><path d="M4 9h2"/><path d="M6.5 20H3.4c0-1 2.6-1.925 2.6-3.5a1.5 1.5 0 0 0-2.6-1.02"/></svg> Modelos de perfil</a>
     <a href="/admin/media-models"><svg class="lucide lucide-images" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m22 11-1.296-1.296a2.4 2.4 0 0 0-3.408 0L11 16"/><path d="M4 8a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2"/><circle cx="13" cy="7" r="1" fill="currentColor"/><rect x="8" y="2" width="14" height="14" rx="2"/></svg> Modelos media</a>
+    <a href="/admin/search-engines"><svg class="lucide lucide-search" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg> Búsqueda</a>
     <a href="/uso"><svg class="lucide lucide-activity" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg> Uso</a>
     <a href="/datos"><svg class="lucide lucide-database" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></svg> Datos</a>
     <a href="/cuenta"><svg class="lucide lucide-circle-user-round" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.925 20.056a6 6 0 0 0-11.851.001"/><circle cx="12" cy="11" r="4"/><circle cx="12" cy="12" r="10"/></svg> Cuenta</a>
   </nav>
-  <button id="newBtn"><svg class="lucide lucide-square-pen" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"/></svg> Nueva conversación</button>
-  <div class="side-foot">La conversación actual se guarda en la misma tabla que usa el FreeLLMAPI original; Nueva la borra y empieza limpia.<form method="post" action="/logout" style="margin-top:10px"><input type="hidden" name="_token" value="__CSRF__"><button type="submit" class="ghost" style="width:100%;justify-content:center"><svg class="lucide lucide-log-out" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/></svg> Cerrar sesión</button></form></div>
+  <div class="side-foot"><form method="post" action="/logout"><input type="hidden" name="_token" value="__CSRF__"><button type="submit" class="ghost" style="width:100%;justify-content:center"><svg class="lucide lucide-log-out" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/></svg> Cerrar sesión</button></form></div>
 </aside>
 <div id="backdrop"></div>
 <main>
@@ -302,10 +326,27 @@ label{font-size:13px; color:var(--muted); display:flex; gap:7px; align-items:cen
     <button class="ghost" id="sideBtn" title="Menú"><svg class="lucide lucide-panel-left" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></svg></button>
     <span class="title">Playground</span>
     <select id="model" title="Modelo"></select>
-    <label>Temp. <input id="temp" type="number" min="0" max="2" step="0.1" placeholder="def."></label>
-    <button class="ghost" id="systemBtn" type="button"><svg class="lucide lucide-sliders-horizontal" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 5H3"/><path d="M12 19H3"/><path d="M14 3v4"/><path d="M16 17v4"/><path d="M21 12h-9"/><path d="M21 19h-5"/><path d="M21 5h-7"/><path d="M8 10v4"/><path d="M8 12H3"/></svg> System prompt</button>
+    <button class="ghost" id="settingsBtn" type="button" title="Ajustes de la conversación"><svg class="lucide lucide-sliders-horizontal" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 5H3"/><path d="M12 19H3"/><path d="M14 3v4"/><path d="M16 17v4"/><path d="M21 12h-9"/><path d="M21 19h-5"/><path d="M21 5h-7"/><path d="M8 10v4"/><path d="M8 12H3"/></svg> Ajustes<span class="dot" aria-hidden="true"></span></button>
   </div>
-  <div id="systemWrap"><textarea id="system" placeholder="System prompt opcional para esta conversación"></textarea></div>
+  <div id="settingsOverlay" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <div class="settings-card">
+      <h2 id="settingsTitle">Ajustes</h2>
+      <p class="sub">Se aplican a esta conversación.</p>
+      <div class="field">
+        <label for="tempInput">Temperatura</label>
+        <input id="tempInput" type="number" min="0" max="2" step="0.1" placeholder="def.">
+        <div class="hint">Vacío = la del proveedor. 0 es determinista; 2, muy creativo.</div>
+      </div>
+      <div class="field">
+        <label for="systemInput">System prompt</label>
+        <textarea id="systemInput" placeholder="System prompt opcional para esta conversación"></textarea>
+      </div>
+      <div class="settings-actions">
+        <button class="ghost" id="settingsCancel" type="button">Cancelar</button>
+        <button class="save" id="settingsSave" type="button">Guardar</button>
+      </div>
+    </div>
+  </div>
   <div id="chat"><div class="thread" id="thread">
     <div class="hero" id="hero">
       <div class="mark">g</div>
@@ -354,7 +395,12 @@ const $ = id => document.getElementById(id);
 let conversationId = Number(localStorage.getItem("playground.conversationId") || 0) || 0;
 let sending = false;
 let messages = []; // transcript guardado, para editar/regenerar por índice
-let attachments = []; // {kind:"image",name,size,dataUrl} | {kind:"file",name,size,text} | {kind:"pdf",name,size,data}
+let attachments = [];
+let settingsTemp = ""; // temperatura guardada ("" = defecto del proveedor)
+let settingsSystem = ""; // system prompt guardado
+function refreshSettingsDot(){
+  $("settingsBtn").classList.toggle("on", settingsTemp !== "" || settingsSystem.trim() !== "");
+} // {kind:"image",name,size,dataUrl} | {kind:"file",name,size,text} | {kind:"pdf",name,size,data}
 const modelVision = new Map();
 const MAX_IMAGE_BYTES = 1200000, MAX_TEXT_BYTES = 100000, MAX_PDF_BYTES = 10485760;
 
@@ -538,7 +584,7 @@ async function openConversation(id) {
   conversationId = c.id;
   localStorage.setItem("playground.conversationId", String(c.id));
   if (c.model) $("model").value = c.model;
-  $("system").value = c.systemPrompt || "";
+  settingsSystem = c.systemPrompt || ""; refreshSettingsDot();
   $("thread").innerHTML = "";
   messages = c.messages || [];
   messages.forEach((m, i) => {
@@ -583,9 +629,25 @@ $("sideBtn").onclick = () => {
   $("backdrop").classList.toggle("open");
 };
 $("backdrop").onclick = closeSide;
-$("systemBtn").onclick = () => {
-  $("systemWrap").classList.toggle("open");
-  $("systemBtn").classList.toggle("on");
+$("settingsBtn").onclick = () => {
+  $("tempInput").value = settingsTemp;
+  $("systemInput").value = settingsSystem;
+  $("settingsOverlay").classList.add("open");
+  $("tempInput").focus();
+};
+function closeSettings(){ $("settingsOverlay").classList.remove("open"); }
+$("settingsCancel").onclick = closeSettings;
+$("settingsOverlay").addEventListener("click", ev => {
+  if (ev.target === $("settingsOverlay")) closeSettings();
+});
+document.addEventListener("keydown", ev => {
+  if (ev.key === "Escape") closeSettings();
+});
+$("settingsSave").onclick = () => {
+  settingsTemp = $("tempInput").value;
+  settingsSystem = $("systemInput").value;
+  refreshSettingsDot();
+  closeSettings();
 };
 $("model").onchange = () => localStorage.setItem("playground.model", $("model").value);
 $("input").addEventListener("input", growInput);
@@ -749,8 +811,8 @@ function basePayload() {
   return {
     conversationId: conversationId,
     model: $("model").value,
-    systemPrompt: $("system").value,
-    temperature: $("temp").value === "" ? null : Number($("temp").value)
+    systemPrompt: settingsSystem,
+    temperature: settingsTemp === "" ? null : Number(settingsTemp)
   };
 }
 

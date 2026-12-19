@@ -108,6 +108,21 @@ func page(rep *analytics.Report, csrfToken string) string {
 		}
 		errTable = `<table><tr><th>Fecha (UTC)</th><th>Plataforma</th><th>Modelo</th><th>Error</th></tr>` + errs.String() + `</table>`
 	}
+	var maxEngine int64
+	for _, g := range rep.SearchByEngine {
+		if g.Requests > maxEngine {
+			maxEngine = g.Requests
+		}
+	}
+	searchRate := "—"
+	if rep.SearchAttempts > 0 {
+		searchRate = pct(rep.SearchSuccessRate)
+	}
+	searchCard := fmt.Sprintf(`<div class="card"><h2>Búsqueda web</h2>
+<p class="sub">%d búsquedas OK en la ventana (%d hoy) · %d intentos · éxito %s · latencia media %.0f ms. Detalle por motor en <code>search_requests</code>.</p>
+<table><tr><th>Motor</th><th class="n">Intentos</th><th></th><th class="n">Éxito</th><th class="n">Tokens</th><th class="n">Latencia media</th></tr>%s</table></div>
+`, rep.SearchTotal, rep.SearchToday, rep.SearchAttempts, searchRate,
+		rep.SearchAvgLatency, groupRows(rep.SearchByEngine, maxEngine))
 	on7, on30 := " on", ""
 	if rep.Days == 30 {
 		on7, on30 = "", " on"
@@ -134,9 +149,9 @@ func page(rep *analytics.Report, csrfToken string) string {
 <div class="card"><h2>Top modelos</h2>
 <table><tr><th>Modelo servido</th><th class="n">Peticiones</th><th></th><th class="n">Éxito</th><th class="n">Tokens</th><th class="n">Latencia media</th></tr>%s</table></div>
 <div class="card"><h2>Errores recientes</h2>%s</div>
-</main></div>`+shell.Script+`</body></html>`,
+%s</main></div>`+shell.Script+`</body></html>`,
 		rep.Days, on7, on30, rep.Requests, pct(rep.SuccessRate()), rep.Tokens,
 		rep.AvgLatency, rep.P95Latency, daily.String(),
-		groupRows(rep.ByPlatform, maxPlatform), groupRows(rep.TopModels, maxModel), errTable)
+		groupRows(rep.ByPlatform, maxPlatform), groupRows(rep.TopModels, maxModel), errTable, searchCard)
 	return head + body
 }

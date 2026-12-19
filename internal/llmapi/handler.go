@@ -238,6 +238,34 @@ func Images(r *web.Request) *web.Response {
 	return resultResponse(svc.Images(r, raw))
 }
 
+// Search serves POST /v1/search (web search over the key pool,
+// ronda C). Error envelope and codes mirror the original.
+func Search(r *web.Request) *web.Response {
+	svc, denied := authorizeOpenAI(r)
+	if denied != nil {
+		return denied
+	}
+	raw, failRes := readBody(r)
+	if failRes != nil {
+		return failRes
+	}
+	return resultResponse(svc.Search(r, raw))
+}
+
+// SearchEngines serves GET /v1/search/engines: the enabled engines
+// a caller can pin with `engine`, with availability.
+func SearchEngines(r *web.Request) *web.Response {
+	svc, denied := authorizeOpenAI(r)
+	if denied != nil {
+		return denied
+	}
+	body, err := svc.SearchEnginesBody(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	return web.JSON(rawJSON(body))
+}
+
 // Speech serves POST /v1/audio/speech: raw audio bytes out, like
 // OpenAI; errors keep the JSON envelope.
 func Speech(r *web.Request) *web.Response {

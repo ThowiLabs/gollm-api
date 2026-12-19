@@ -106,26 +106,26 @@ func (DBStore) FavoriteIDs(ctx context.Context) ([]int64, error) {
 // keys, oldest first, skipping keys in cooldown for this model.
 func (DBStore) KeysFor(ctx context.Context, model Model) ([]Key, error) {
 	nowMs := time.Now().UnixMilli()
-	query := `
-		SELECT k.id, k.platform, k.label, k.encrypted_key, k.iv, k.auth_tag, k.base_url, k.monthly_request_cap, k.monthly_token_cap
-		FROM api_keys k
-		WHERE k.enabled = 1 AND k.platform = ?
+	cols := "k.id, k.platform, k.label, k.encrypted_key, k.iv, k.auth_tag, k.base_url, k.monthly_request_cap, k.monthly_token_cap, k.status"
+	cooldown := `
 		  AND NOT EXISTS (
 			SELECT 1 FROM rate_limit_cooldowns c
 			WHERE c.platform = k.platform AND c.model_id = ? AND c.key_id = k.id
 			  AND c.expires_at_ms > ?)
 		ORDER BY k.id ASC`
+	query := "SELECT " + cols + " FROM api_keys k WHERE k.enabled = 1 AND k.platform = ?" + cooldown
 	args := []any{model.Platform, model.ModelID, nowMs}
-	if model.KeyID != nil {
-		query = `
-		SELECT k.id, k.platform, k.label, k.encrypted_key, k.iv, k.auth_tag, k.base_url, k.monthly_request_cap, k.monthly_token_cap
-		FROM api_keys k
-		WHERE k.enabled = 1 AND k.id = ?
-		  AND NOT EXISTS (
-			SELECT 1 FROM rate_limit_cooldowns c
-			WHERE c.platform = k.platform AND c.model_id = ? AND c.key_id = k.id
-			  AND c.expires_at_ms > ?)
-		ORDER BY k.id ASC`
+	if model.KeyID != nil && model.Platform == "custom" {
+		// Custom pool, like the original's reserveProviderCredential:
+		// the bound key plus every custom key sharing its base_url
+		// (several keys for one relay endpoint fail over together).
+		query = "SELECT " + cols + ` FROM api_keys k
+			WHERE k.enabled = 1 AND (k.id = ? OR (k.platform = 'custom'
+			  AND k.base_url IS NOT NULL AND k.base_url <> ''
+			  AND k.base_url = (SELECT base_url FROM api_keys WHERE id = ? AND platform = 'custom')))` + cooldown
+		args = []any{*model.KeyID, *model.KeyID, model.ModelID, nowMs}
+	} else if model.KeyID != nil {
+		query = "SELECT " + cols + " FROM api_keys k WHERE k.enabled = 1 AND k.id = ?" + cooldown
 		args = []any{*model.KeyID, model.ModelID, nowMs}
 	}
 	rows, err := db.From(ctx).QueryContext(ctx, query, args...)
@@ -137,7 +137,7 @@ func (DBStore) KeysFor(ctx context.Context, model Model) ([]Key, error) {
 	for rows.Next() {
 		var k Key
 		var baseURL sql.NullString
-		if err := rows.Scan(&k.ID, &k.Platform, &k.Label, &k.EncryptedKey, &k.IV, &k.AuthTag, &baseURL, &k.MonthlyRequestCap, &k.MonthlyTokenCap); err != nil {
+		if err := rows.Scan(&k.ID, &k.Platform, &k.Label, &k.EncryptedKey, &k.IV, &k.AuthTag, &baseURL, &k.MonthlyRequestCap, &k.MonthlyTokenCap, &k.Status); err != nil {
 			return nil, err
 		}
 		if baseURL.Valid {

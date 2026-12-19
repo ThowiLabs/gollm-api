@@ -29,6 +29,7 @@ var Items = []Item{
 	{"fallback", "Orden auto", "/admin/fallback", "route"},
 	{"profile-models", "Modelos de perfil", "/admin/profile-models", "list-ordered"},
 	{"media-models", "Modelos media", "/admin/media-models", "images"},
+	{"search-engines", "Búsqueda", "/admin/search-engines", "search"},
 	{"uso", "Uso", "/uso", "activity"},
 	{"datos", "Datos", "/datos", "database"},
 	{"cuenta", "Cuenta", "/cuenta", "circle-user-round"},
@@ -40,12 +41,13 @@ var Items = []Item{
 // off-canvas drawer (MenuButton + backdrop) on mobile.
 const Style = `<style>
 body.gshell{display:flex;margin:0;min-height:100vh}
-.g-side{width:248px;flex:none;position:sticky;top:0;height:100vh;display:flex;flex-direction:column;background:#10130f;border-right:1px solid #232a20;color:#e8ede4;font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Inter,Arial,sans-serif;z-index:30}
+.g-side{width:248px;flex:none;position:sticky;top:0;height:100dvh;display:flex;flex-direction:column;background:#10130f;border-right:1px solid #232a20;color:#e8ede4;font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Inter,Arial,sans-serif;z-index:30}
 .g-brand{padding:18px 18px 12px;display:flex;align-items:center;gap:10px}
 .g-brand .g-mark{width:30px;height:30px;border-radius:9px;flex:none;background:linear-gradient(135deg,#a3e635,#65a30d);color:#16210a;font-weight:800;display:grid;place-items:center;font-size:15px}
 .g-brand .g-name{font-weight:700;letter-spacing:.01em}
 .g-brand .g-sub{color:#9aa695;font-size:12.5px}
-.g-nav{padding:2px 12px 10px;display:flex;flex-direction:column;gap:2px;overflow-y:auto;flex:1}
+.g-nav{padding:6px 12px 12px;display:flex;flex-direction:column;gap:2px;overflow-y:auto;flex:1;min-height:0;scrollbar-width:none}
+.g-nav::-webkit-scrollbar{display:none}
 .g-nav a{color:#9aa695;text-decoration:none;padding:8px 10px;border-radius:9px;font-size:14px;display:flex;gap:9px;align-items:center}
 .g-nav a:hover{background:#151a14;color:#e8ede4}
 .g-nav a.active{background:#151a14;color:#a3e635;font-weight:600}

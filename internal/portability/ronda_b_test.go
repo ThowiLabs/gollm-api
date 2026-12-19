@@ -298,7 +298,7 @@ func TestCatalogMediaApply(t *testing.T) {
 			{Platform: "groq", ModelID: "whisper-x", DisplayName: "Whisper X", Priority: 1, Enabled: true, QuotaLabel: "q"},
 		},
 		VideoModels:   []json.RawMessage{json.RawMessage(`{"platform":"groq","modelId":"v1"}`)},
-		SearchEngines: []json.RawMessage{json.RawMessage(`{"id":"s1"}`)},
+		SearchEngines: []catalogSearchEngine{{Platform: "tavily", EngineID: "tavily-search", DisplayName: "Tavily Search", Priority: 1, Enabled: true}},
 	}
 	counts, err := applyCatalog(ctx, db, doc)
 	if err != nil {

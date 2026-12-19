@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"go.laravel.com/db"
+	"go.laravel.com/model"
 
 	"halogenhq.dev/halogen/action"
 	"halogenhq.dev/halogen/form"
@@ -33,7 +34,12 @@ func MediaModels() *Resource[models.MediaModel] {
 		NavigationLabel("Modelos media").
 		NavigationIcon(schema.IconImages).
 		NavigationSort(7).
+		QueryFunc(func(_ context.Context, query *model.Builder[models.MediaModel], _ *models.User) *model.Builder[models.MediaModel] {
+			// Search engines have their own Búsqueda resource.
+			return query.WhereNe("modality", "search")
+		}).
 		Policy(Policy[models.MediaModel]{
+			Owner:   "MediaModelPolicy",
 			ViewAny: allowAny,
 			Create:  allowAny,
 			Update:  allowRecord[models.MediaModel],
