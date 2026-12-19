@@ -650,20 +650,22 @@ function bubble(role, content, meta, reasoning, isError, images, index, metaPlat
       btn.type = "button";
       btn.title = title;
       btn.setAttribute("aria-label", title);
-      btn.innerHTML = '<i data-lucide="' + icon + '"></i>';
+      // SVG directo, sin placeholder: refreshIcons() busca en el
+      // documento y la fila aún no está insertada cuando se crea
+      // el botón, así que el <i data-lucide> quedaba vacío e
+      // invisible (causa raíz 2026-12-19).
+      btn.innerHTML = ICON_SVG[icon] || "";
       btn.onclick = onclick;
       return btn;
     };
     actions.appendChild(iconBtn("copy", "Copiar mensaje", async ev => {
       const btn = ev.currentTarget;
       try { await navigator.clipboard.writeText(content); } catch (e) { return; }
-      btn.innerHTML = '<i data-lucide="check"></i>';
+      btn.innerHTML = ICON_SVG["check"];
       btn.title = "Copiado";
-      refreshIcons();
       setTimeout(() => {
-        btn.innerHTML = '<i data-lucide="copy"></i>';
+        btn.innerHTML = ICON_SVG["copy"];
         btn.title = "Copiar mensaje";
-        refreshIcons();
       }, 1400);
     }));
     if (role === "user") {
@@ -677,8 +679,8 @@ function bubble(role, content, meta, reasoning, isError, images, index, metaPlat
     col.appendChild(actions);
   }
   row.append(avatar, col);
-  refreshIcons();
   $("thread").appendChild(row);
+  refreshIcons();
   scrollChat();
   return {div, body};
 }

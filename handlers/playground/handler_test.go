@@ -172,4 +172,30 @@ func TestMsgActionsVisiblesEnReposo(t *testing.T) {
 			t.Fatalf("acciones tenues en reposo: %s", banned)
 		}
 	}
+	// Causa raíz real (2026-12-19): los botones se creaban con
+	// placeholder <i data-lucide> y refreshIcons() corría antes de
+	// insertar la fila en el documento, así que nunca los
+	// encontraba y quedaban vacíos. El SVG debe ir directo en el
+	// botón desde ICON_SVG, con path/rect no vacío por icono.
+	for _, want := range []string{
+		`btn.innerHTML = ICON_SVG[icon] || "";`,
+		`btn.innerHTML = ICON_SVG["check"];`,
+		`btn.innerHTML = ICON_SVG["copy"];`,
+		`"copy": "<svg class=\"lucide lucide-copy\"`,
+		`"pencil": "<svg class=\"lucide lucide-pencil\"`,
+		`"refresh-cw": "<svg class=\"lucide lucide-refresh-cw\"`,
+		`stroke=\"currentColor\"`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Fatalf("botón de acción sin SVG directo: %s", want)
+		}
+	}
+	if strings.Contains(html, `btn.innerHTML = '<i data-lucide="' + icon + '"></i>';`) {
+		t.Fatal("iconBtn volvió al placeholder que refreshIcons no alcanza")
+	}
+	appendAt := strings.Index(html, `$("thread").appendChild(row);`)
+	refreshAt := strings.Index(html[appendAt:], "refreshIcons();")
+	if appendAt < 0 || refreshAt < 0 {
+		t.Fatal("la fila debe insertarse antes de refreshIcons()")
+	}
 }

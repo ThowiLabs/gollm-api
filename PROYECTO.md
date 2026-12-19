@@ -3703,3 +3703,17 @@ retiro de Halogen en el commit de esta sección):
   completo queda para crear sin provider (botón general,
   custom genérico) y para editar. Guardado verificado en
   copia de la BD, sin gastar cuota real.
+
+- Iconos copiar/editar/regenerar del playground invisibles,
+  causa raíz real (2026-12-19): los iconos sí existen
+  (Lucide embebido en ICON_SVG: copy, pencil, refresh-cw,
+  check, con path/rect y stroke=currentColor), pero los
+  botones se creaban con placeholder <i data-lucide> y
+  refreshIcons() corría antes de insertar la fila en el
+  documento; querySelectorAll no encontraba los placeholders
+  de una fila aún no insertada y quedaban vacíos. Las
+  correcciones de opacidad/tamaño no tocaban eso. Ahora el
+  botón lleva el SVG directo (ICON_SVG[icon]), el swap
+  copiar/check también, y la fila se inserta antes de
+  refreshIcons(). Test TestMsgActionsVisiblesEnReposo exige
+  SVG directo y prohíbe el placeholder en iconBtn.
