@@ -3,6 +3,7 @@ package panel
 import (
 	"database/sql"
 	"fmt"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -217,26 +218,16 @@ func modelosHTML(r *web.Request, models []modelRow, q, platform, enabledFilter s
 			checked(m.Tools), checked(m.Vision), checked(m.Enabled))
 	}
 	b.WriteString(`</table>`)
-	// Paginación con números, acotada.
-	pages := int((total + int64(perPage) - 1) / int64(perPage))
-	if pages > 1 {
-		b.WriteString(`<nav class="pager" aria-label="Páginas">`)
-		for p := 1; p <= pages; p++ {
-			if p > 2 && p < pages-1 && (p < pageNum-1 || p > pageNum+1) {
-				if p == 3 || p == pages-2 {
-					b.WriteString(`<span class="muted">…</span>`)
-				}
-				continue
-			}
-			cls := ""
-			if p == pageNum {
-				cls = ` class="on"`
-			}
-			fmt.Fprintf(&b, `<a%s href="/modelos?q=%s&amp;platform=%s&amp;enabled=%s&amp;page=%d">%d</a>`,
-				cls, esc(q), esc(platform), esc(enabledFilter), p, p)
+	// Paginación con números acotada a 4 (pager.go), con los
+	// filtros vigentes en cada enlace.
+	b.WriteString(renderPager(pageNum, perPage, total, func(p int) string {
+		fav := ""
+		if onlyFav {
+			fav = "&amp;favoritos=1"
 		}
-		b.WriteString(`</nav>`)
-	}
+		return fmt.Sprintf("/modelos?q=%s&amp;platform=%s&amp;enabled=%s%s&amp;page=%d",
+			url.QueryEscape(q), url.QueryEscape(platform), url.QueryEscape(enabledFilter), fav, p)
+	}))
 	b.WriteString(`</div>`)
 	return b.String()
 }

@@ -3813,3 +3813,52 @@ retiro de Halogen en el commit de esta sección):
   BD reordenada y dejado corriendo (`/up` 200, login 302,
   `/orden-auto` y `/playground` 200, picker con 66
   modelos enrutables). Sin gastar cuota real.
+
+## 45. Pulido de texto: 429 verificado, limpieza y paginación acotada (2026-12-19)
+
+- **429, verificado que ya estaba** (§43): ante un 429
+  transitorio se reintenta la misma key hasta 10 veces con
+  espera `Retry-After` del provider (o backoff 1s, 2s, 4s…
+  con tope 30s por espera) antes de pasar a la otra
+  key/modelo, en todos los providers de chat porque el
+  reintento vive en el intento genérico
+  (`internal/llmapi/llmapi.go`), sin cruzar el presupuesto
+  total de routing (§40) y configurable en Ajustes
+  (`gollm_429_retries`, vacío = 10, 0 = sin reintentos,
+  tope duro 10). Tests mock existentes:
+  `Test429RetrySameKeyThenSuccess` (Retry-After respetado,
+  sin banquear la key) y `TestFailoverOn429ToSecondKey`
+  (1 + 10 reintentos en la primera key y recién entonces la
+  segunda: 12 llamadas).
+- **Limpieza autorizada**: `storage/` queda solo con
+  `gollm.db`, `.encryption-key`, `gollm-api.exe`,
+  `backups/`, `start-server.bat` y `.gitkeep` (fuera el
+  scratch de verificación acumulado de rondas anteriores).
+  Fuera también el frontend del esqueleto sin usar
+  (`resources/js`, `resources/css`); quedan
+  `resources/resources.go` y `resources/views`, que el
+  framework sigue registrando.
+- **Test heredado arreglado**: `TestTheWelcomePageRenders`
+  esperaba la página Inertia Welcome del esqueleto; ahora
+  afirma la realidad: `/` redirige a `/panel` y sin sesión
+  se llega al login de GoLLM-API. `go test ./...` queda
+  verde completo, sin excepciones documentadas.
+- **Paginación acotada a 4 números** en las tablas propias
+  (Modelos, Orden auto, Modelos de perfil): pager compartido
+  (`handlers/panel/pager.go`) con Anterior/Siguiente,
+  ventana de máximo 4 números alrededor de la página actual
+  y elipsis; antes la ventana llegaba a 7 números. Los
+  enlaces de Modelos conservan búsqueda, plataforma,
+  habilitados y favoritos (este último se perdía al
+  paginar). Tests nuevos `TestPageWindowAcotada` y
+  `TestRenderPagerCuatroNumeros`.
+- **No entra en esta ronda, con motivo**: compresión de
+  contexto y context handoff/replay de reasoning son
+  subsistemas grandes del original (§39/§40) que cambian
+  qué ve el modelo; meterlos en un pulido sin orden expresa
+  arriesga la fidelidad de las conversaciones de trabajo
+  del dueño. El probe de cuota del proveedor para headroom
+  solo existe donde el provider lo expone (TokenHarbor,
+  ya usado en el router y el dashboard; Google AI Studio
+  no expone endpoint de uso, §42): el resto sigue con
+  headroom local de ventanas rpm/rpd/tpm/tpd.

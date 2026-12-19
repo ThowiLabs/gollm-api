@@ -132,31 +132,13 @@ func deleteChainHTML(r *web.Request, basePath string, c chainRow, extra string) 
 }
 
 func pagerHTML(basePath, extra string, pageNum, perPage int, total int64) string {
-	pages := int((total + int64(perPage) - 1) / int64(perPage))
-	if pages <= 1 {
-		return ""
-	}
 	sep := "?"
 	if strings.Contains(extra, "?") {
 		sep = "&amp;"
 	}
-	var b strings.Builder
-	b.WriteString(`<nav class="pager" aria-label="Páginas">`)
-	for p := 1; p <= pages; p++ {
-		if p > 2 && p < pages-1 && (p < pageNum-1 || p > pageNum+1) {
-			if p == 3 || p == pages-2 {
-				b.WriteString(`<span class="muted">…</span>`)
-			}
-			continue
-		}
-		cls := ""
-		if p == pageNum {
-			cls = ` class="on"`
-		}
-		fmt.Fprintf(&b, `<a%s href="%s%s%spage=%d">%d</a>`, cls, basePath, extra, sep, p, p)
-	}
-	b.WriteString(`</nav>`)
-	return b.String()
+	return renderPager(pageNum, perPage, total, func(p int) string {
+		return fmt.Sprintf("%s%s%spage=%d", basePath, extra, sep, p)
+	})
 }
 
 // OrdenAuto es /orden-auto: fallback_config editable.

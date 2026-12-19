@@ -57,8 +57,8 @@ commitear, no después.
 - Cada cambio se verifica en vivo antes de entregarse: servidor levantado,
   rutas comprobadas y, cuando toca proveedores, mocks locales o copia de
   la base de datos. Nunca se gasta cuota real para verificar.
-- `go vet ./...` limpio y `go test ./...` verde, salvo el test heredado
-  del esqueleto que ya fallaba y está documentado.
+- `go vet ./...` limpio y `go test ./...` verde completo
+  (el test heredado del esqueleto se arregló en §45).
 - Commit después de cada cambio verificado, con mensaje en español. Sin
   push ni publicación sin orden explícita del dueño. Si una ronda
   entregada necesita corrección y su commit sigue local, la corrección
