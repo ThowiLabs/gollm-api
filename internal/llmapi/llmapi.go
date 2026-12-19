@@ -59,6 +59,10 @@ var Platforms = map[string]Platform{
 	// TokenHarbor is not in the original; its free models are
 	// seeded by EnsureTokenHarborModels (seed.go).
 	"tokenharbor": {Name: "TokenHarbor", BaseURL: "https://tokenharbor.ai/v1"},
+	// Providers del dueño promovidos a oficiales (§48): entraron
+	// como custom y al arrancar se transicionan (official_providers.go).
+	"numes": {Name: "Numes.ai", BaseURL: "https://api.numes.ai/api/v1"},
+	"naga":  {Name: "NagaAI", BaseURL: "https://api.naga.ac/v1"},
 	// OpenAI-compatible gateways registered by the original
 	// (providers/index.ts and per-provider files): catalog sync can
 	// seed models for them, and without an adapter auto skipped
@@ -140,7 +144,7 @@ var Platforms = map[string]Platform{
 func PlatformNames() []string {
 	return []string{
 		"groq", "cerebras", "mistral", "openrouter", "nvidia",
-		"huggingface", "cohere", "cloudflare", "google", "ollama",
+		"huggingface", "cohere", "cloudflare", "google", "ollama", "numes", "naga",
 		"kilo", "llm7", "opencode", "zhipu", "pollinations", "tokenharbor",
 		"openai", "agnes", "ainative", "aion", "airforce", "anyapi", "bai",
 		"bazaarlink", "cheapllm", "clod", "dreamprompting", "experiential",
@@ -269,6 +273,10 @@ type Service struct {
 	// AllowanceURL overrides the TokenHarbor free-tier endpoint
 	// (tests point it at a mock). Empty means the real one.
 	AllowanceURL string
+	// XKiroUsageURL / NumesKeyURL override the quota endpoints
+	// (tests point them at mocks). Empty means the real ones.
+	XKiroUsageURL string
+	NumesKeyURL   string
 	// SampleBeta draws profile-strategy reliability; nil means
 	// Thompson sampling (tests inject a deterministic draw).
 	SampleBeta func(alpha, beta float64) float64
@@ -836,6 +844,7 @@ func (s *Service) chatOnce(ctx context.Context, raw []byte) Result {
 	allSaturated := true // §47: todo fallo fue saturación transitoria
 	var trail []string
 	var allowanceNote string
+	allowanceCode := "tokenharbor_allowance_exhausted"
 	var quotaNote string
 	var quotaRetryAfter int64
 	estimatedTokens := EstimateTokens(raw)
@@ -911,6 +920,28 @@ loop:
 						}
 						if blocked, why := status.Allowance.FreeBlocked(); blocked {
 							allowanceNote = why
+							continue
+						}
+					}
+				}
+				// Cuota oficial XKiro/Numes (§48), misma idea:
+				// lectura cacheada 60s, error = desconocido, no
+				// bloquea. XKiro free agotado salta la key en
+				// modelos free; Numes salta key deshabilitada o
+				// sin límite de gasto en rutas de pago.
+				if model.Platform == "xkiro" &&
+					(strings.HasSuffix(model.ModelID, ":free") || strings.HasSuffix(model.ModelID, "-free")) {
+					if usage, errText := s.XKiroUsageFor(ctx, key); errText == "" && usage.FreeExhausted() {
+						allowanceNote = "cuota free diaria de XKiro agotada para esta key (reset 00:00 UTC)"
+						allowanceCode = "provider_allowance_exhausted"
+						continue
+					}
+				}
+				if model.Platform == "numes" {
+					if info, errText := s.NumesKeyFor(ctx, key); errText == "" {
+						if blocked, why := info.Blocked(model.ModelID); blocked {
+							allowanceNote = why
+							allowanceCode = "provider_allowance_exhausted"
 							continue
 						}
 					}
@@ -993,7 +1024,7 @@ loop:
 			return Result{Status: 429, Body: ErrorBody(quotaNote, "rate_limit_error", "quota_exceeded"), RetryAfterSec: quotaRetryAfter}
 		}
 		if allowanceNote != "" {
-			return Result{Status: 429, Body: ErrorBody(allowanceNote, "rate_limit_error", "tokenharbor_allowance_exhausted")}
+			return Result{Status: 429, Body: ErrorBody(allowanceNote, "rate_limit_error", allowanceCode)}
 		}
 		if lastErr != "" {
 			return Result{Status: 501, Body: ErrorBody(lastErr, "server_error", "platform_not_supported")}
@@ -1002,7 +1033,7 @@ loop:
 	}
 	lastErr += budgetNote
 	if allowanceNote != "" {
-		lastErr += "; además se saltó TokenHarbor: " + allowanceNote
+		lastErr += "; además se saltó por cuota del provider: " + allowanceNote
 	}
 	if quotaNote != "" {
 		lastErr += "; además se saltó por cuota: " + quotaNote

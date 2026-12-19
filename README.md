@@ -73,7 +73,8 @@ en la tabla `requests`.
 ## Proveedores
 
 Chat: Groq, Cerebras, NVIDIA, Mistral, OpenRouter, Hugging Face, Ollama,
-Kilo, LLM7, OpenCode, Cohere, Zhipu, Pollinations, TokenHarbor, Google
+Kilo, LLM7, OpenCode, Cohere, Zhipu, Pollinations, TokenHarbor, Numes.ai,
+XKiro, NagaAI, Google
 (Gemini por su endpoint compatible con OpenAI), Cloudflare Workers AI,
 OpenAI y una treintena de gateways compatibles con OpenAI (SiliconFlow,
 Requesty, OVH, VolcEngine, Qianfan, LongCat, entre otros), además de

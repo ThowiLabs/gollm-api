@@ -24,6 +24,8 @@ var SignupURLs = map[string]string{
 	"google":         "https://aistudio.google.com/apikey",
 	"cloudflare":     "https://dash.cloudflare.com",
 	"tokenharbor":    "https://tokenharbor.ai",
+	"numes":          "https://numes.ai/dashboard/keys",
+	"naga":           "https://naga.ac/dashboard/api-keys",
 	"agnes":          "https://platform.agnes-ai.com",
 	"ainative":       "https://ainative.studio",
 	"aion":           "https://www.aionlabs.ai",

@@ -3964,3 +3964,69 @@ retiro de Halogen en el commit de esta sección):
   `go vet ./...` limpio y `go test ./...` verde; BD real en
   8099 con rutas 200 y conteos intactos, sin gastar cuota
   real. Servidor real dejado corriendo en 127.0.0.1:8099.
+
+
+## 48. Providers configurados a oficiales: Numes, XKiro, Naga (2026-12-19)
+
+Orden del dueño: los providers que ya tenía configurados como
+custom pasan al catálogo oficialmente, con endpoint de cuota si
+lo tienen, y se transicionan para que salgan oficialmente.
+Inventario real: 5 keys custom (Numes.ai x2, XKiro x1, naga.ac
+x2) y 51 modelos importados; Google y TokenHarbor ya eran
+oficiales.
+
+- **Registro**: `numes` (Numes.ai, `https://api.numes.ai/api/v1`)
+  y `naga` (NagaAI, `https://api.naga.ac/v1`) entran en
+  `Platforms`/`PlatformNames` junto a `xkiro`, que ya estaba en
+  el registro del original pero su key seguía custom. Botón
+  «Crear cuenta / Obtener clave» a la página oficial de keys
+  (numes.ai/dashboard/keys, naga.ac/dashboard/api-keys,
+  xkiro.com), favicon oficial embebido de los tres (Numes SVG de
+  assets.numes.ai; Naga y XKiro ICO de su dominio), export/import
+  con prefijos `NUMES_`/`NAGA_` (XKiro ya tenía `XKIRO_`), y
+  rutas no-`:free` de los tres cuentan como probablemente de
+  pago en el orden auto (XKiro también marca `-free`).
+- **Semilla idempotente** (`ProviderSeedModels`): los free que ya
+  tenía importados con su contexto real: Numes
+  `deepseek/deepseek-v4.1-flash:free`; XKiro Qwen3.8/3.7 Max
+  `:free` y DeepSeek V4.1 Flash `-free`; Naga GLM 5.3, Gemma 4
+  31B y Nemotron 3 Ultra `:free` con rpm 10 / rpd 100, el límite
+  compartido de cuenta que documenta Naga para sus free.
+- **Transición al arrancar** (`EnsureOfficialProviders`, antes
+  de sembrar): keys custom cuyo base_url es exactamente el
+  endpoint oficial pasan a la plataforma (base_url y group_label
+  a NULL, key cifrada intacta); sus modelos pasan a la
+  plataforma sin `key_id` ni `endpoint_scope`, conservando id,
+  orden fallback/perfil y favoritos; si ya existía la fila
+  oficial sembrada del mismo modelo se fusiona (orden,
+  favoritos e historial apuntan a la superviviente). Historial,
+  contadores y uso de esas keys cambian de plataforma; los
+  cooldowns custom se descartan. Sin tablas ni columnas nuevas:
+  igualdad de BD intacta. Idempotente y con respaldo previo en
+  scratch antes de tocar la real.
+- **Cuota por API, verificada en docs oficiales**:
+  - XKiro sí: `GET /v1/usage` con la misma key, gratis y sin
+    consumir rate limit. Card por key en Panel con tokens free
+    hoy/mes y reset 00:00 UTC; el router salta la key en
+    modelos free si `remaining` es 0.
+  - Numes sí: `GET /api/v1/key` con key de inferencia (límite,
+    restante, reset y gasto día/semana/mes). Card por key; el
+    router salta key deshabilitada y rutas de pago con límite
+    agotado (`:free` sigue). El saldo de cuenta (`/credits`)
+    exige key de gestión y no se usa.
+  - Naga no con la key guardada: saldo/actividad
+    (`/v1/account/balance`, `/v1/account/activity`) exigen
+    provisioning key. Card de estimación local como Google:
+    uso free vía GoLLM-API hoy (UTC) contra 100/día y 10/min
+    compartidos, etiquetada como estimación.
+  Lecturas cacheadas 60 s por key como TokenHarbor; error de
+  lectura = desconocido, nunca bloquea.
+- **Verificación**: tests de transición/fusión/favoritos,
+  clientes de cuota con mock, estimación Naga y registro;
+  `go vet ./...` limpio y `go test ./...` verde. Sobre copia de
+  la BD real: 5 keys transicionadas, modelos 226 antes y
+  después, fallback/perfil 226, requests 30, custom 0; Panel con
+  cards XKiro/Numes con datos reales (sin gastar cuota de chat)
+  y Naga estimada, Claves API y drill-down de los tres 200,
+  playground lista los tres, iconos 200. Servidor real dejado
+  corriendo en 127.0.0.1:8099.

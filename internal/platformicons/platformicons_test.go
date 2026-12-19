@@ -12,8 +12,8 @@ import (
 )
 
 func TestEveryMappedIconIsEmbeddedAndAnImage(t *testing.T) {
-	if len(files) != 53 {
-		t.Fatalf("mapped platforms = %d, want 53", len(files))
+	if len(files) != 56 { // +numes/naga/xkiro (§48)
+		t.Fatalf("mapped platforms = %d, want 56", len(files))
 	}
 	for platform, name := range files {
 		data, ct := Serve(platform)

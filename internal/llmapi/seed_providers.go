@@ -76,6 +76,16 @@ var ProviderSeedModels = []providerSeedModel{
 	{"simplellm", "free-Llama-3.1-8B-Instruct", "Llama 3.1 8B Free (SimpleLLM)", "Gateway", 50, 10, 0, 0, 0, 0, 131072, false, false},
 	{"typhoon", "typhoon-v2.5-30b-a3b-instruct", "Typhoon 2.5 30B A3B Instruct", "Medium", 50, 20, 0, 0, 0, 0, 131072, false, true},
 	{"zro", "deepseek-v4.1-flash", "DeepSeek V4.1 Flash (Zro)", "Gateway", 50, 10, 0, 0, 0, 0, 1000000, false, true},
+	// Providers oficiales del dueño (§48): modelos free que ya
+	// tenía importados como custom, con su contexto real. Naga
+	// comparte 10/min y 100/día entre todos sus :free (cuenta).
+	{"numes", "deepseek/deepseek-v4.1-flash:free", "DeepSeek V4.1 Flash (Numes free)", "Frontier", 18, 4, 0, 0, 0, 0, 1048576, false, true},
+	{"xkiro", "qwen/qwen3.8-max:free", "Qwen3.8 Max (XKiro free)", "Frontier", 17, 9, 0, 0, 0, 0, 1000000, false, true},
+	{"xkiro", "qwen/qwen3.7-max:free", "Qwen3.7 Max (XKiro free)", "Large", 49, 9, 0, 0, 0, 0, 1000000, false, true},
+	{"xkiro", "deepseek/deepseek-v4.1-flash-free", "DeepSeek V4.1 Flash (XKiro free)", "Frontier", 18, 4, 0, 0, 0, 0, 1000000, false, true},
+	{"naga", "z-ai/glm-5.3:free", "GLM 5.3 (Naga free)", "Frontier", 35, 10, 10, 100, 0, 0, 1048576, false, true},
+	{"naga", "google/gemma-4-31b-it:free", "Gemma 4 31B IT (Naga free)", "Large", 60, 10, 10, 100, 0, 0, 262144, false, true},
+	{"naga", "nvidia/nemotron-3-ultra-550b-a55b:free", "Nemotron 3 Ultra 550B (Naga free)", "Large", 61, 10, 10, 100, 0, 0, 1000000, false, true},
 }
 
 // EnsureProviderModels seeds ProviderSeedModels. Returns rows

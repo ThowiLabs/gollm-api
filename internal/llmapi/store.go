@@ -488,11 +488,17 @@ func (DBStore) Cooldown(ctx context.Context, platform, modelID string, keyID int
 // TokenHarborKeys returns the enabled tokenharbor keys, oldest
 // first, for the dashboard allowance widget.
 func (DBStore) TokenHarborKeys(ctx context.Context) ([]Key, error) {
+	return DBStore{}.PlatformKeys(ctx, "tokenharbor")
+}
+
+// PlatformKeys returns the enabled keys of one platform, oldest
+// first, for the dashboard quota cards (§48).
+func (DBStore) PlatformKeys(ctx context.Context, platform string) ([]Key, error) {
 	rows, err := db.From(ctx).QueryContext(ctx, `
 		SELECT id, platform, label, encrypted_key, iv, auth_tag, base_url
 		FROM api_keys
-		WHERE enabled = 1 AND platform = 'tokenharbor'
-		ORDER BY id ASC`)
+		WHERE enabled = 1 AND platform = ?
+		ORDER BY id ASC`, platform)
 	if err != nil {
 		return nil, err
 	}

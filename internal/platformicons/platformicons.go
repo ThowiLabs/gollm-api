@@ -44,6 +44,10 @@ var files = map[string]string{
 	"google":       "google.png",
 	"cloudflare":   "cloudflare.svg",
 	"tokenharbor":  "tokenharbor.svg",
+	// Providers oficiales del dueño (§48), favicon oficial.
+	"numes": "numes.svg",
+	"naga":  "naga.ico",
+	"xkiro": "xkiro.ico",
 	// Providers free añadidos en §43 (favicon del dominio oficial;
 	// los que no se pudieron descargar usan el fallback).
 	"aclide":     "aclide.ico",

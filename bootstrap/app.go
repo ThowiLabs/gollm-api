@@ -119,6 +119,14 @@ func Options() laravel.Options {
 			// free models idempotently so a fresh database has them
 			// too. Cheap when already seeded.
 			if seedDB, err := freellmdb.Open(path); err == nil {
+				// Providers del dueño a oficiales (§48): antes de
+				// sembrar, para que sus modelos importados ocupen
+				// la fila oficial y no nazca un duplicado.
+				if moved, merr := llmapi.EnsureOfficialProviders(context.Background(), seedDB); merr != nil {
+					slog.Warn("official providers not transitioned", "db", path, "error", merr)
+				} else if moved > 0 {
+					slog.Info("custom keys transitioned to official providers", "db", path, "count", moved)
+				}
 				inserted, err := llmapi.EnsureTokenHarborModels(context.Background(), seedDB)
 				if err == nil {
 					// Google vigente para usuarios nuevos y

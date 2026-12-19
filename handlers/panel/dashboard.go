@@ -145,6 +145,154 @@ func googleCards(r *web.Request) []usageCard {
 		Value: fmt.Sprintf("%d%%", pct), Level: level, Pct: &pct, Detail: detail}}
 }
 
+// Cards de cuota de los providers oficiales del dueño (§48):
+// XKiro y Numes se leen de su API con la key guardada (cache
+// 60s); Naga no expone cuota a la key de inferencia, estimación
+// local como Google.
+func keyLabel(key llmapi.Key) string {
+	label := key.Label
+	if label == "" {
+		label = fmt.Sprintf("key #%d", key.ID)
+	}
+	if plain, err := freellmdb.DecryptSecret(key.EncryptedKey, key.IV, key.AuthTag); err == nil {
+		label += " (" + freellmdb.MaskKey(plain) + ")"
+	}
+	return label
+}
+
+func levelForPct(pct int) string {
+	switch {
+	case pct >= 90:
+		return "danger"
+	case pct >= 70:
+		return "warn"
+	}
+	return "ok"
+}
+
+func xkiroCards(r *web.Request) []usageCard {
+	keys, err := llmapi.DBStore{}.PlatformKeys(r, "xkiro")
+	if err != nil || len(keys) == 0 {
+		return nil
+	}
+	svc := llmapi.DBService()
+	var cards []usageCard
+	for _, key := range keys {
+		label := keyLabel(key)
+		usage, errText := svc.XKiroUsageFor(r, key)
+		if errText != "" || usage.FreeTokens == nil {
+			detail := "no se pudo leer la cuota: " + errText
+			if errText == "" {
+				detail = "la respuesta no trae free_tokens"
+			}
+			cards = append(cards, usageCard{Label: label, Value: "sin datos",
+				Level: "danger", Detail: detail})
+			continue
+		}
+		ft := usage.FreeTokens
+		pct := 0
+		if ft.LimitPerDay != nil && *ft.LimitPerDay > 0 && ft.UsedToday != nil {
+			pct = int(*ft.UsedToday * 100 / *ft.LimitPerDay)
+		}
+		value := fmt.Sprintf("%d%%", pct)
+		level := levelForPct(pct)
+		if usage.FreeExhausted() {
+			value = "agotado"
+			level = "danger"
+		}
+		var parts []string
+		if ft.UsedToday != nil && ft.LimitPerDay != nil {
+			parts = append(parts, fmt.Sprintf("tokens free hoy %d/%d", *ft.UsedToday, *ft.LimitPerDay))
+		}
+		if ft.Remaining != nil {
+			parts = append(parts, fmt.Sprintf("quedan %d", *ft.Remaining))
+		}
+		if ft.BonusRemaining != nil && *ft.BonusRemaining > 0 {
+			parts = append(parts, fmt.Sprintf("bonus %d", *ft.BonusRemaining))
+		}
+		if ft.UsedThisMonth != nil && ft.LimitPerMonth != nil {
+			parts = append(parts, fmt.Sprintf("mes %d/%d", *ft.UsedThisMonth, *ft.LimitPerMonth))
+		}
+		parts = append(parts, "se reinicia 00:00 UTC")
+		cards = append(cards, usageCard{Label: label, Value: value, Level: level,
+			Pct: &pct, Detail: strings.Join(parts, " · ")})
+	}
+	return cards
+}
+
+func numesCards(r *web.Request) []usageCard {
+	keys, err := llmapi.DBStore{}.PlatformKeys(r, "numes")
+	if err != nil || len(keys) == 0 {
+		return nil
+	}
+	svc := llmapi.DBService()
+	var cards []usageCard
+	for _, key := range keys {
+		label := keyLabel(key)
+		info, errText := svc.NumesKeyFor(r, key)
+		if errText != "" {
+			cards = append(cards, usageCard{Label: label, Value: "sin datos",
+				Level: "danger", Detail: "no se pudo leer la key: " + errText})
+			continue
+		}
+		d := info.Data
+		money := func(v float64) string {
+			if d.BillingCurrency == "BTC" {
+				return fmt.Sprintf("%.8f BTC", v)
+			}
+			return fmt.Sprintf("$%.4f", v)
+		}
+		parts := []string{
+			"hoy " + money(d.UsageDaily),
+			"semana " + money(d.UsageWeekly),
+			"mes " + money(d.UsageMonthly),
+			"total " + money(d.Usage),
+		}
+		card := usageCard{Label: label, Value: "sin límite", Level: "gray"}
+		if d.Disabled {
+			card.Value = "deshabilitada"
+			card.Level = "danger"
+		} else if d.Limit != nil && *d.Limit > 0 && d.LimitRemaining != nil {
+			pct := int((*d.Limit - *d.LimitRemaining) * 100 / *d.Limit)
+			if pct < 0 {
+				pct = 0
+			}
+			if pct > 100 {
+				pct = 100
+			}
+			card.Value = fmt.Sprintf("%d%%", pct)
+			card.Level = levelForPct(pct)
+			card.Pct = &pct
+			reset := ""
+			if d.LimitReset != nil && *d.LimitReset != "" {
+				reset = " (" + *d.LimitReset + ")"
+			}
+			parts = append([]string{fmt.Sprintf("límite %s%s, quedan %s",
+				money(*d.Limit), reset, money(*d.LimitRemaining))}, parts...)
+		}
+		card.Detail = strings.Join(parts, " · ")
+		cards = append(cards, card)
+	}
+	return cards
+}
+
+func nagaCards(r *web.Request) []usageCard {
+	est, err := llmapi.NagaUsage(r, db.From(r), time.Now())
+	if err != nil || est.Keys == 0 {
+		return nil
+	}
+	pct := int(est.UsedToday * 100 / est.LimitPerDay)
+	if pct > 100 {
+		pct = 100
+	}
+	detail := fmt.Sprintf(
+		"estimación local vía GoLLM-API (NagaAI solo expone saldo a provisioning key) · free compartido %d/%d hoy, %d/%d este minuto · se reinicia %s (UTC)",
+		est.UsedToday, est.LimitPerDay, est.UsedMinute, est.LimitPerMinute,
+		llmapi.FormatCountdown(time.Now(), est.ResetAt))
+	return []usageCard{{Label: fmt.Sprintf("NagaAI · %d key(s)", est.Keys),
+		Value: fmt.Sprintf("%d%%", pct), Level: levelForPct(pct), Pct: &pct, Detail: detail}}
+}
+
 // Dashboard es /panel: stats, mejores modelos, cupos TokenHarbor
 // y Google, clave unificada y endpoints con copiar.
 func Dashboard(r *web.Request) *web.Response {
@@ -200,6 +348,15 @@ func Dashboard(r *web.Request) *web.Response {
 		"Sin claves de TokenHarbor: añade una en Claves API y aquí verás tu cupo gratuito de 7 días."))
 	if g := googleCards(r); len(g) > 0 {
 		b.WriteString(`<h2>Google AI Studio</h2>` + usageCardsHTML(g, ""))
+	}
+	if c := xkiroCards(r); len(c) > 0 {
+		b.WriteString(`<h2>XKiro</h2>` + usageCardsHTML(c, ""))
+	}
+	if c := numesCards(r); len(c) > 0 {
+		b.WriteString(`<h2>Numes.ai</h2>` + usageCardsHTML(c, ""))
+	}
+	if c := nagaCards(r); len(c) > 0 {
+		b.WriteString(`<h2>NagaAI</h2>` + usageCardsHTML(c, ""))
 	}
 	b.WriteString(`</div></div>`)
 
