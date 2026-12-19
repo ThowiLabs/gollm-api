@@ -13,18 +13,21 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"app/internal/llmapi"
 )
 
 // Catalog sync, manual only: the original syncs twice daily from
 // the signed feed (services/catalog-sync.ts); gollm-api fetches on
 // demand from the Datos page. Same feed, same pinned Ed25519 key,
 // same settings keys, same apply rules for the registries gollm-api
-// serves (chat models, embeddings, quirks). Media/search/video/
-// decision/specialist registries are not applied: search is parked
-// by the owner and media surfaces are not built; those rows are
-// counted as skipped in the result detail. Platforms gollm-api
-// cannot route are skipped like the original's hasProvider gate
-// (with gollm-api's smaller provider set), and source='gollm'
+// serves (chat models, embeddings, quirks, and since ronda B the
+// image/audio/transcription media rows the generic media adapter
+// can route). Search/video/decision/specialist registries are not
+// applied: search is parked by the owner; those rows are counted
+// as skipped in the result detail. Platforms gollm-api cannot
+// route are skipped like the original's hasProvider gate (with
+// gollm-api's smaller provider set), and source='gollm'
 // TokenHarbor rows, source='user' rows, favorites and fallback
 // order are never touched.
 
@@ -62,6 +65,20 @@ type catalogModel struct {
 	SupportsVision     *bool   `json:"supportsVision"`
 	SupportsTools      *bool   `json:"supportsTools"`
 	Modality           string  `json:"modality"`
+	MediaNote          string  `json:"mediaNote"`
+	RequestStyle       *string `json:"requestStyle"`
+}
+
+type catalogTranscription struct {
+	Platform        string   `json:"platform"`
+	ModelID         string   `json:"modelId"`
+	DisplayName     string   `json:"displayName"`
+	Priority        int      `json:"priority"`
+	Enabled         bool     `json:"enabled"`
+	SubtitleFormats []string `json:"subtitleFormats"`
+	MaxBytes        *int64   `json:"maxBytes"`
+	RequestStyle    *string  `json:"requestStyle"`
+	QuotaLabel      string   `json:"quotaLabel"`
 }
 
 type catalogEmbedding struct {
@@ -92,14 +109,14 @@ type catalogQuirk struct {
 }
 
 type catalogDocument struct {
-	Version     string             `json:"version"`
-	GeneratedAt string             `json:"generatedAt"`
-	Tier        string             `json:"tier"`
-	Models      []catalogModel     `json:"models"`
-	Embeddings  []catalogEmbedding `json:"embeddings"`
-	Quirks      []catalogQuirk     `json:"quirks"`
+	Version             string                 `json:"version"`
+	GeneratedAt         string                 `json:"generatedAt"`
+	Tier                string                 `json:"tier"`
+	Models              []catalogModel         `json:"models"`
+	Embeddings          []catalogEmbedding     `json:"embeddings"`
+	Quirks              []catalogQuirk         `json:"quirks"`
+	TranscriptionModels []catalogTranscription `json:"transcriptionModels"`
 	// Registries gollm-api does not apply (counted for the report).
-	TranscriptionModels  []json.RawMessage `json:"transcriptionModels"`
 	VideoModels          []json.RawMessage `json:"videoModels"`
 	SearchEngines        []json.RawMessage `json:"searchEngines"`
 	DecisionModels       []json.RawMessage `json:"decisionModels"`
@@ -203,13 +220,87 @@ func applyCatalog(ctx context.Context, q Querier, catalog catalogDocument) (Cata
 	counts := CatalogCounts{}
 	inCatalog := map[string]bool{}
 	inEmbeddingCatalog := map[string]bool{}
+	inMediaCatalog := map[string]bool{}
+	// Dedicated transcription rows are authoritative over legacy
+	// audio listings of the same platform:model (original rule).
+	dedicatedTranscriptions := map[string]bool{}
+	for _, m := range catalog.TranscriptionModels {
+		if llmapi.MediaRoutablePlatform(m.Platform) {
+			dedicatedTranscriptions[m.Platform+":"+m.ModelID] = true
+		}
+	}
+	applyMedia := func(platform, modelID, displayName, modality string, priority int, enabled bool, quotaLabel string, meta map[string]any) error {
+		if isTombstoned(ctx, q, "media", platform, modelID) {
+			return nil
+		}
+		inMediaCatalog[platform+":"+modelID] = true
+		var metaJSON any
+		if len(meta) > 0 {
+			encoded, _ := json.Marshal(meta)
+			metaJSON = string(encoded)
+		}
+		var rowID int64
+		var rowEnabled int
+		var rowSource string
+		err := q.QueryRowContext(ctx,
+			`SELECT id, enabled, source FROM media_models WHERE platform = ? AND model_id = ? AND endpoint_scope = ''`,
+			platform, modelID).Scan(&rowID, &rowEnabled, &rowSource)
+		if err != nil && err != sql.ErrNoRows {
+			return err
+		}
+		if err == nil && rowSource == "user" {
+			return nil
+		}
+		if err == nil {
+			enabledInt := rowEnabled
+			if !enabled {
+				enabledInt = 0 // catalog disable wins; local disable wins
+			}
+			if _, err := q.ExecContext(ctx, `
+				UPDATE media_models SET display_name = ?, modality = ?, priority = ?,
+					quota_label = ?, enabled = ?, meta_json = ?
+				WHERE id = ?`,
+				displayName, modality, priority, quotaLabel, enabledInt, metaJSON, rowID); err != nil {
+				return err
+			}
+			counts.Updated++
+			return nil
+		}
+		if _, err := q.ExecContext(ctx, `
+			INSERT INTO media_models
+				(platform, model_id, display_name, modality, priority, enabled, quota_label, meta_json, source)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'catalog')`,
+			platform, modelID, displayName, modality, priority, boolArg(enabled), quotaLabel, metaJSON); err != nil {
+			return err
+		}
+		counts.Inserted++
+		return nil
+	}
 	for _, m := range catalog.Models {
 		modality := m.Modality
 		if modality == "" {
 			modality = "text"
 		}
+		if modality == "audio" && dedicatedTranscriptions[m.Platform+":"+m.ModelID] {
+			continue
+		}
+		if modality == "image" || modality == "audio" {
+			if !llmapi.MediaRoutablePlatform(m.Platform) {
+				counts.SkippedUnknownPlatform++
+				continue
+			}
+			meta := map[string]any{}
+			if m.RequestStyle != nil {
+				meta["requestStyle"] = *m.RequestStyle
+			}
+			// Media priority rides intelligenceRank, like the original.
+			if err := applyMedia(m.Platform, m.ModelID, m.DisplayName, modality,
+				m.IntelligenceRank, m.Enabled, m.MediaNote, meta); err != nil {
+				return counts, err
+			}
+			continue
+		}
 		if modality != "text" {
-			// Media registries are not built in gollm-api.
 			counts.SkippedUnknownPlatform++
 			continue
 		}
@@ -280,6 +371,26 @@ func applyCatalog(ctx context.Context, q Querier, catalog catalogDocument) (Cata
 			counts.Inserted++
 		}
 		if err := applyModelOverrides(ctx, q, m.Platform, m.ModelID); err != nil {
+			return counts, err
+		}
+	}
+	for _, m := range catalog.TranscriptionModels {
+		if !llmapi.MediaRoutablePlatform(m.Platform) {
+			counts.SkippedUnknownPlatform++
+			continue
+		}
+		meta := map[string]any{}
+		if len(m.SubtitleFormats) > 0 {
+			meta["subtitleFormats"] = m.SubtitleFormats
+		}
+		if m.MaxBytes != nil {
+			meta["maxBytes"] = *m.MaxBytes
+		}
+		if m.RequestStyle != nil {
+			meta["requestStyle"] = *m.RequestStyle
+		}
+		if err := applyMedia(m.Platform, m.ModelID, m.DisplayName, "transcription",
+			m.Priority, m.Enabled, m.QuotaLabel, meta); err != nil {
 			return counts, err
 		}
 	}
@@ -433,6 +544,36 @@ func applyCatalog(ctx context.Context, q Querier, catalog catalogDocument) (Cata
 			}
 			counts.Removed++
 		}
+	}
+	// Prune catalog media rows the catalog no longer lists, only
+	// modalities/platforms this binary routes (user rows and
+	// search/video/decision rows are never touched).
+	mediaCandidates, err := q.QueryContext(ctx, `
+		SELECT id, platform, model_id FROM media_models
+		WHERE modality IN ('image', 'audio', 'transcription') AND source = 'catalog' AND key_id IS NULL`)
+	if err != nil {
+		return counts, err
+	}
+	var mediaPrune []candidate
+	for mediaCandidates.Next() {
+		var c candidate
+		if err := mediaCandidates.Scan(&c.id, &c.platform, &c.modelID); err != nil {
+			mediaCandidates.Close()
+			return counts, err
+		}
+		if llmapi.MediaRoutablePlatform(c.platform) && !inMediaCatalog[c.platform+":"+c.modelID] {
+			mediaPrune = append(mediaPrune, c)
+		}
+	}
+	mediaCandidates.Close()
+	if err := mediaCandidates.Err(); err != nil {
+		return counts, err
+	}
+	for _, c := range mediaPrune {
+		if _, err := q.ExecContext(ctx, `DELETE FROM media_models WHERE id = ?`, c.id); err != nil {
+			return counts, err
+		}
+		counts.Removed++
 	}
 	// Quirks replace wholesale.
 	if _, err := q.ExecContext(ctx, `DELETE FROM quirk_targets`); err != nil {
@@ -594,11 +735,11 @@ func SyncCatalog(ctx context.Context, pool *sql.DB, force bool) CatalogSyncResul
 	_ = setSetting(ctx, pool, "catalog_applied_json", string(body))
 	_ = setSetting(ctx, pool, "catalog_last_sync_ms", fmt.Sprint(time.Now().UnixMilli()))
 	_ = setSetting(ctx, pool, "catalog_last_error", "")
-	skippedRegistries := len(catalog.TranscriptionModels) + len(catalog.VideoModels) +
+	skippedRegistries := len(catalog.VideoModels) +
 		len(catalog.SearchEngines) + len(catalog.DecisionModels) + len(catalog.SpecialistTextModels)
 	detail := ""
 	if skippedRegistries > 0 {
-		detail = fmt.Sprintf("%d media/search/decision/specialist rows not applied (surfaces not built in gollm-api)", skippedRegistries)
+		detail = fmt.Sprintf("%d video/search/decision/specialist rows not applied (surfaces not built in gollm-api; image/audio/transcription media applied)", skippedRegistries)
 	}
 	return CatalogSyncResult{OK: true, Action: "applied", Version: catalog.Version, Tier: catalog.Tier, Counts: &counts, Detail: detail}
 }

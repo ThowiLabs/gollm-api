@@ -13,14 +13,14 @@ import (
 // Declarative config: the original's boot-time config-as-code
 // (services/declarative-config.ts, FREEAPI_CONFIG_JSON/PATH). It is
 // an import format, so gollm-api applies the same document from the
-// Datos page: keys, customProviders, models, fallback and routing
-// with the original's upsert semantics. admin/oidc/license are
-// reported as warnings instead of applied: admin accounts are made
-// with gollm:create-admin (and this page needs a session anyway),
-// OIDC sign-in and the premium license service do not exist in
-// gollm-api. Unknown top-level keys fail the whole apply, like the
-// original's .strict() schema; per-entry state problems skip with
-// a warning.
+// Datos page (reauth) and from the env on serve boot: admin (first
+// account only), keys, customProviders, models, fallback, routing,
+// oidc (validated + stored; no OIDC login yet) and license
+// (validated against the catalog service + stored) with the
+// original's semantics — see declarative_sections.go for the exact
+// deviations. Unknown top-level keys fail the whole apply, like
+// the original's .strict() schema; per-entry state problems skip
+// with a warning.
 
 type declarativeConfig struct {
 	Admin           json.RawMessage `json:"admin"`
@@ -89,12 +89,16 @@ type declRouting struct {
 // DeclarativeResult mirrors DeclarativeConfigResult counts.
 type DeclarativeResult struct {
 	Applied      bool     `json:"applied"`
+	Admin        bool     `json:"admin"`
+	OIDC         bool     `json:"oidc"`
+	License      bool     `json:"license"`
 	Keys         int      `json:"keys"`
 	CustomModels int      `json:"customModels"`
 	Models       int      `json:"models"`
 	Fallback     int      `json:"fallback"`
 	Routing      bool     `json:"routing"`
 	Warnings     []string `json:"warnings"`
+	Notes        []string `json:"notes,omitempty"`
 }
 
 type entryError struct{ msg string }
@@ -671,15 +675,34 @@ func ApplyDeclarativeConfig(ctx context.Context, q Querier, raw []byte) (Declara
 	if config.Routing != nil && !routingStrategies[config.Routing.Strategy] {
 		return result, fmt.Errorf("invalid declarative config: routing.strategy: Invalid option")
 	}
-	warn := func(w string) { result.Warnings = append(result.Warnings, w) }
+	// Schema errors fail the whole apply before any write, like
+	// the original's zod parse.
+	var admin *declAdmin
 	if len(config.Admin) > 0 {
-		warn("admin: gollm-api creates admins with gollm:create-admin; entry ignored")
+		parsed, err := validateDeclAdmin(config.Admin)
+		if err != nil {
+			return result, err
+		}
+		admin = &parsed
 	}
+	var oidc *declOIDC
 	if len(config.OIDC) > 0 {
-		warn("oidc: gollm-api has no OIDC sign-in; entry ignored")
+		parsed, err := validateDeclOIDC(config.OIDC)
+		if err != nil {
+			return result, err
+		}
+		oidc = &parsed
 	}
-	if config.License != nil {
-		warn("license: gollm-api has no premium license service; entry ignored (catalog sync uses the free monthly tier)")
+	if config.License != nil && len(strings.TrimSpace(*config.License)) < 8 {
+		return result, fmt.Errorf("invalid declarative config: license: Too small: expected string to have >=8 characters")
+	}
+	warn := func(w string) { result.Warnings = append(result.Warnings, w) }
+	if admin != nil {
+		created, err := applyDeclAdmin(ctx, q, *admin, warn)
+		if err != nil {
+			return result, err
+		}
+		result.Admin = created
 	}
 	applyEntry := func(where string, fn func() error) bool {
 		if err := fn(); err != nil {
@@ -782,6 +805,25 @@ func ApplyDeclarativeConfig(ctx context.Context, q Querier, raw []byte) (Declara
 			}
 		}
 		result.Routing = true
+	}
+	if oidc != nil {
+		if err := applyDeclOIDC(ctx, q, *oidc); err != nil {
+			return result, err
+		}
+		result.OIDC = true
+		result.Notes = append(result.Notes,
+			"oidc: configuración validada y almacenada (secreto cifrado); el login OIDC aún no está portado en GoLLM-API, así que no habilita acceso todavía")
+	}
+	if config.License != nil {
+		activated, err := applyDeclLicense(ctx, q, *config.License, warn)
+		if err != nil {
+			return result, err
+		}
+		result.License = activated
+		if activated {
+			result.Notes = append(result.Notes,
+				"license: activada y almacenada; la próxima sincronización de catálogo usará el tier live (la sync sigue siendo manual desde Datos)")
+		}
 	}
 	return result, nil
 }

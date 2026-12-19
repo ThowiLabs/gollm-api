@@ -1,9 +1,14 @@
 package llmapi
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
+	"path/filepath"
+	"strconv"
+	"strings"
 
 	"go.laravel.com/web"
 )
@@ -218,4 +223,195 @@ func CountTokens(r *web.Request) *web.Response {
 		return failRes
 	}
 	return resultResponse(svc.CountTokens(raw))
+}
+
+// Images serves POST /v1/images/generations.
+func Images(r *web.Request) *web.Response {
+	svc, denied := authorizeOpenAI(r)
+	if denied != nil {
+		return denied
+	}
+	raw, failRes := readBody(r)
+	if failRes != nil {
+		return failRes
+	}
+	return resultResponse(svc.Images(r, raw))
+}
+
+// Speech serves POST /v1/audio/speech: raw audio bytes out, like
+// OpenAI; errors keep the JSON envelope.
+func Speech(r *web.Request) *web.Response {
+	svc, denied := authorizeOpenAI(r)
+	if denied != nil {
+		return denied
+	}
+	raw, failRes := readBody(r)
+	if failRes != nil {
+		return failRes
+	}
+	out := svc.Speech(r, raw)
+	if out.Status != 200 || len(out.Audio) == 0 {
+		return resultResponse(out.Result)
+	}
+	audio := out.Audio
+	res := web.Stream(func(w io.Writer) error {
+		_, err := w.Write(audio)
+		return err
+	})
+	res.WithHeader("Content-Type", out.ContentType)
+	res.WithHeader("X-Provider", out.Platform)
+	res.WithHeader("X-Model", out.ServedModel)
+	return res
+}
+
+type transcriptionForm struct {
+	File           *web.Upload `json:"file"`
+	Model          string      `json:"model"`
+	Language       string      `json:"language"`
+	Prompt         string      `json:"prompt"`
+	Temperature    string      `json:"temperature"`
+	ResponseFormat string      `json:"response_format"`
+}
+
+func transcriptionError(status int, message, code string) *web.Response {
+	res := web.JSON(rawJSON(ErrorBody(message, "invalid_request_error", code)))
+	res.WithStatus(status)
+	return res
+}
+
+// Transcriptions serves POST /v1/audio/transcriptions (multipart,
+// held in memory). Validation mirrors the original route: auth
+// first, file required, model required (whisper-1/auto pin the
+// router), response_format in json/text/verbose_json/vtt, srt
+// refused 400 unsupported_format, temperature 0..1.
+func Transcriptions(r *web.Request) *web.Response {
+	svc, denied := authorizeOpenAI(r)
+	if denied != nil {
+		return denied
+	}
+	form, err := r.Bind[transcriptionForm]()
+	if err != nil || form.File == nil {
+		return transcriptionError(400,
+			"Invalid request: `file` is required (multipart/form-data audio upload).", "invalid_request")
+	}
+	if form.File.Size > MaxTranscriptionBytes {
+		return transcriptionError(413,
+			"Audio file too large: the maximum upload size is 25 MB.", "file_too_large")
+	}
+	f, err := form.File.Open()
+	if err != nil {
+		return web.Fail(err)
+	}
+	content, err := io.ReadAll(io.LimitReader(f, MaxTranscriptionBytes+1))
+	f.Close()
+	if err != nil {
+		return web.Fail(err)
+	}
+	if len(content) == 0 {
+		return transcriptionError(400,
+			"Invalid request: `file` is required (multipart/form-data audio upload).", "invalid_request")
+	}
+	model := strings.TrimSpace(form.Model)
+	if model == "" {
+		// FormValue fallback for fields the binder left empty.
+		model = strings.TrimSpace(r.FormValue("model"))
+	}
+	if model == "" {
+		return transcriptionError(400,
+			"Invalid request: `model` is required (use 'whisper-1' or 'auto' to let the router decide).",
+			"invalid_request")
+	}
+	format := strings.TrimSpace(form.ResponseFormat)
+	if format == "" {
+		format = strings.TrimSpace(r.FormValue("response_format"))
+	}
+	if format == "" {
+		format = "json"
+	}
+	switch format {
+	case "json", "text", "verbose_json", "vtt":
+	case "srt":
+		return transcriptionError(400,
+			"response_format 'srt' is not supported: no configured provider produces srt natively. Use json, text, verbose_json, or vtt.",
+			"unsupported_format")
+	default:
+		return transcriptionError(400,
+			fmt.Sprintf("Invalid response_format '%s'. Supported: json, text, verbose_json, vtt.", format),
+			"invalid_request")
+	}
+	var temperature *float64
+	tempRaw := strings.TrimSpace(form.Temperature)
+	if tempRaw == "" {
+		tempRaw = strings.TrimSpace(r.FormValue("temperature"))
+	}
+	if tempRaw != "" {
+		value, err := strconv.ParseFloat(tempRaw, 64)
+		if err != nil || value < 0 || value > 1 {
+			return transcriptionError(400, "Invalid temperature: must be a number between 0 and 1.", "invalid_request")
+		}
+		temperature = &value
+	}
+	language := strings.TrimSpace(form.Language)
+	if language == "" {
+		language = strings.TrimSpace(r.FormValue("language"))
+	}
+	prompt := form.Prompt
+	if prompt == "" {
+		prompt = r.FormValue("prompt")
+	}
+	mimeType := mime.TypeByExtension(strings.ToLower(filepath.Ext(form.File.Name)))
+	out := svc.Transcribe(r, TranscriptionRequest{
+		Model:          model,
+		File:           content,
+		Filename:       form.File.Name,
+		MIMEType:       mimeType,
+		Language:       language,
+		Prompt:         prompt,
+		Temperature:    temperature,
+		ResponseFormat: format,
+	})
+	if out.Status != 200 {
+		return resultResponse(out.Result)
+	}
+	if format == "text" {
+		res := web.Stream(func(w io.Writer) error {
+			_, err := io.WriteString(w, out.Text)
+			return err
+		})
+		res.WithHeader("Content-Type", "text/plain")
+		res.WithHeader("X-Provider", out.Platform)
+		res.WithHeader("X-Model", out.ServedModel)
+		return res
+	}
+	if format == "vtt" {
+		res := web.Stream(func(w io.Writer) error {
+			_, err := io.WriteString(w, out.VTT)
+			return err
+		})
+		res.WithHeader("Content-Type", "text/vtt")
+		res.WithHeader("X-Provider", out.Platform)
+		res.WithHeader("X-Model", out.ServedModel)
+		return res
+	}
+	if format == "verbose_json" && len(out.Segments) > 0 && string(out.Segments) != "null" {
+		var language any
+		if out.Language != "" {
+			language = out.Language
+		}
+		body, _ := json.Marshal(map[string]any{
+			"task":     "transcribe",
+			"language": language,
+			"duration": out.Duration,
+			"text":     out.Text,
+			"segments": json.RawMessage(out.Segments),
+		})
+		res := web.JSON(rawJSON(body))
+		res.WithHeader("X-Provider", out.Platform)
+		res.WithHeader("X-Model", out.ServedModel)
+		return res
+	}
+	res := web.JSON(map[string]string{"text": out.Text})
+	res.WithHeader("X-Provider", out.Platform)
+	res.WithHeader("X-Model", out.ServedModel)
+	return res
 }

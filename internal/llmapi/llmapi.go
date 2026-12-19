@@ -120,8 +120,11 @@ type Attempt struct {
 	RequestedModel string
 	ServedModel    string
 	// RequestType is the original requests.request_type tag:
-	// 'chat' (default when empty) or 'embedding'.
+	// 'chat' (default when empty), 'embedding', or a media
+	// modality ('image'|'audio'|'transcription').
 	RequestType string
+	// MediaModelDBID is requests.media_model_db_id (media only).
+	MediaModelDBID int64
 }
 
 // Store is what the gateway reads and writes. The production store

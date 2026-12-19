@@ -98,6 +98,9 @@ func Web(route *routing.Router, cfg *config.Config) {
 	v1.Post("/responses", llmapi.Responses)
 	v1.Post("/messages", llmapi.Messages)
 	v1.Post("/messages/count_tokens", llmapi.CountTokens)
+	v1.Post("/images/generations", llmapi.Images)
+	v1.Post("/audio/speech", llmapi.Speech)
+	v1.Post("/audio/transcriptions", llmapi.Transcriptions)
 
 	// Phase 0 spike: proves SSE streams survive past 60 seconds.
 	route.Timeout(5*time.Minute).Get("/spike/stream", spike.Stream)

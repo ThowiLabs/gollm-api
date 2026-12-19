@@ -1945,3 +1945,204 @@ contraseñas en ningún log.
   PDF sin OCR ni layout, estrategia global/custom/decision del
   original no implementadas, búsqueda sigue aparcada hasta que el
   dueño la pida.
+
+## 27. Ronda B: backups automáticos, declarativa completa, media y correcciones del playground (2026-12-19)
+
+### Backup scheduler
+
+- Scheduler en proceso como el original (`services/backups.ts`):
+  tick inmediato + cada 60 s solo en `serve`, lee
+  `settings.backup_schedule` (`{enabled,time,intervalDays,backupPath}`,
+  la clave del original: un schedule escrito por cualquiera de los
+  dos binarios lo honra el otro), dispara a/después de la hora
+  local una vez por `intervalDays`, marca `backup_last_run_day`
+  antes de escribir (un fallo no reintenta cada minuto) y crea el
+  dump formato 1 existente con source `scheduled`
+  (`auto-backup-*`).
+- Retención: poda solo `scheduled`+`pre-update`, nunca
+  manual/pre-restore. Resolución: env `AUTO_BACKUP_DUMP_RETENTION`
+  (original) > `settings.gollm_backup_retention` (nuevo, editable
+  desde Datos; la clave `gollm_*` mantiene la igualdad Level B) >
+  10; 0 conserva todos. La poda corre tras cada dump automático.
+- Datos: controles de activado/hora/cada N días/retención, con
+  último backup, último día y próximo disparo visibles
+  (`GET/PUT /datos/backups/schedule`). Guardar desde la UI no
+  borra un `backupPath` guardado (la UI no lo edita).
+
+### Config declarativa completa (admin/oidc/license)
+
+- `admin`: crea la primera cuenta solo con `users` vacía (scrypt
+  formato original); si ya hay cuenta, warning exacto del
+  original `admin: a dashboard account already exists — entry
+  ignored`. Email válido + password ≥8, schema estricto.
+- `oidc`: schema estricto del original completo, validado y
+  almacenado en `settings.gollm_oidc_config` con el
+  `clientSecret` cifrado (AES-256-GCM Level B, nunca en claro ni
+  devuelto). **Desviación exacta:** no hay login OIDC portado; el
+  documento almacenado es lo que leerá un futuro login OIDC y la
+  UI/notas lo dicen sin fingir que funciona. El original lo guarda
+  en memoria desde env en cada boot; aquí persiste en settings.
+- `license`: validación como el original
+  (`POST {catalogBase}/v1/license/activate`); misma key ya
+  almacenada = idempotente sin red; inalcanzable o rechazada =
+  warning y settings intactos; aceptada guarda
+  `premium_license_key` + `premium_license_status` (claves del
+  original), así el próximo sync de catálogo va por el tier live.
+  **Desviaciones:** la activación es síncrona en el apply (con
+  reauth en Datos o en boot), no desacoplada como el original, y
+  no dispara catalog sync automático: el sync sigue manual desde
+  Datos.
+- Boot: `FREEAPI_CONFIG_JSON` gana sobre `FREEAPI_CONFIG_PATH`,
+  aplicado solo en `serve`. **Desviación:** un error de config en
+  boot avisa por log y sigue sirviendo; el original detiene el
+  boot. Un typo no debe tumbar el VPS.
+
+### Media (imagen/audio/transcripción)
+
+- Endpoints del original sobre `media_models`:
+  `POST /v1/images/generations` (`auto`/omitido recorre la cadena
+  image, `model_id` concreto fija, `n` 1–4, `size`, `image` para
+  edición, `response_format` url/b64_json con conversión entre
+  ambos, respuesta `{created,data,model,provider}`),
+  `POST /v1/audio/speech` (bytes crudos + `X-Provider`/`X-Model`)
+  y `POST /v1/audio/transcriptions` (multipart, cap 25 MB,
+  `whisper-1`/`auto` alias de cadena, json/text/verbose_json/vtt,
+  `srt` rechazado 400 `unsupported_format`, temperature 0–1, sin
+  filas 503 `no_transcription_models`).
+- Routing como `services/media.ts`: cadena por modalidad en orden
+  de prioridad, failover entre providers y entre keys solo en
+  401/402/403/429, 429 con cooldown en `rate_limit_cooldowns`,
+  cada intento en `requests` con `request_type` = modalidad y
+  `media_model_db_id` (y `model_db_id` NULL, como el original).
+  Sin key usable: 503 `no_key_available` claro; pin desconocido
+  400 `unknown_model`; errores de cadena conservan 400/413/429 y
+  el resto colapsa a 502.
+- **Desviación de alcance:** el original trae ~30 adaptadores
+  media nativos (Blaze, AI Horde, Speechify, Rime, Apify, HF
+  Spaces…); GoLLM-API usa **un adaptador genérico
+  OpenAI-compatible** (`{base}/images/generations`,
+  `{base}/audio/speech`, `{base}/audio/transcriptions` con
+  Bearer) para endpoints custom y plataformas del registry cuya
+  API media habla esa forma (groq, mistral, pollinations, google,
+  nvidia, cohere, cloudflare account-scoped, siliconflow,
+  openrouter…). Una fila sin ruta genérica responde 501
+  `media_adapter_unavailable` en vez de fingir. Video, search,
+  decision y specialist siguen sin construir (search aparcado por
+  el dueño).
+- Catálogo: las filas media image/audio y `transcriptionModels`
+  enrutables genéricamente ahora se aplican a `media_models`
+  (priority de `intelligenceRank`/propia, `mediaNote`/`quotaLabel`
+  a `quota_label`, `requestStyle` y metadatos de transcripción a
+  `meta_json`); fila `user` intacta, disable local gana,
+  tombstones `kind='media'` respetados, transcripción dedicada
+  gana sobre el listing legacy audio, poda solo de filas catalog
+  de modalidades gestionadas en plataformas enrutables. Las no
+  enrutables cuentan como skipped; video/search/decision/
+  specialist se siguen contando sin aplicar.
+- Panel: recurso Halogen «Modelos media» (`/admin/media-models`,
+  crear/editar/borrar/toggle, filtros por modalidad/enabled);
+  custom exige key con `base_url` y guarda `endpoint_scope` =
+  base_url; el sidebar de las páginas propias y del playground lo
+  incluye entre Modelos de perfil y Uso.
+
+### Import custom: clasificación + probe de embeddings
+
+- Clasificación por tokens del id como el original (nunca
+  substring crudo, salvo la regla `/embedding/i` del import):
+  embedding/transcription/audio TTS/image van a
+  `embedding_models`/`media_models` contra la key del endpoint
+  (`source='user'`, `quota_label='custom endpoint'`); video se
+  reporta por modelo con el error del original; chat sigue
+  default (`sdk-…`, `tootsie` no se clasifican media).
+- Probe de embeddings como el original: si el modelo ya está
+  registrado se reutiliza la dimensión almacenada sin sondear; si
+  es nuevo, `POST {base}/embeddings` con
+  `input:["dimension probe"]` y la key del endpoint, dimensión =
+  longitud del primer vector (float o base64 float32). Familia a
+  otra dimensión = error por modelo, nunca se mezclan espacios.
+  Un fallo salta ese modelo; la key ya importó.
+
+### Playground: iconos, sin historial y SyntaxError
+
+- **Causa raíz de los iconos desaparecidos** (consola del dueño):
+  `Uncaught SyntaxError: Unexpected token '}'`. La ronda A dejó
+  una cola huérfana del handler de envío duplicado tras el
+  `onsubmit` del composer (2.604 bytes: el cuerpo viejo de
+  streaming empezando a mitad de función), que mataba el script
+  entero antes de `createIcons`: sin iconos Lucide (sidebar,
+  adjuntar, enviar) y sin JS del playground. Eliminada la cola;
+  queda un solo camino `streamReply`.
+- Corrección de raíz y autonomía: **todos** los iconos del
+  playground son SVG Lucide inline embebidos en el HTML Go
+  (sidebar, adjuntar `paperclip`, enviar `arrow-up`, system,
+  menú, Nueva, logout) y los creados por JS (editar `pencil`,
+  regenerar `refresh-cw`, copiar `copy`/`check`, chips
+  `file-type`/`file-text`/`x`) se sustituyen desde un mapa
+  `ICON_SVG` embebido. Sin CDN: ningún icono depende de unpkg ni
+  de que `createIcons` corra tras un re-render.
+- **Sin historial:** eliminadas la lista de conversaciones, el
+  renombrar en lista y su JS; solo queda «Nueva conversación»,
+  que borra la anterior en el servidor (con sus adjuntos) y abre
+  una limpia. La conversación actual sigue persistiendo en
+  `playground_conversations` y se reabre al entrar; la API de
+  conversaciones/rename/delete no se tocó.
+- Verificación que lo hubiera cazado, añadida:
+  `TestInlineJavaScriptParses` extrae cada `<script>` inline de
+  las páginas propias (playground, datos, uso, cuenta, login,
+  shell) y le pasa `node --check` (7 scripts); en vivo se
+  extrajo el JS **servido** de login/playground/datos/uso/cuenta
+  y se parseó igual. Sin errores de sintaxis es criterio de
+  cierre.
+
+### Verificación (números exactos)
+
+- `go vet ./...` limpio. `go test ./...`: todo `ok` salvo el
+  fallo preexistente `TestTheWelcomePageRenders`
+  (welcome/Inertia, §22). Paquetes tocados (portability, llmapi,
+  handlers/playground, admin, internal/playground): **76 PASS,
+  0 FAIL**, incluidos scheduler due/next/retención/poda/tick,
+  declarativa admin/oidc/license con mock (idempotencia sin
+  segunda llamada, secreto nunca en claro, schema inválida sin
+  escribir), catálogo media (user intacta, disable local,
+  poda, no enrutable skipped), clasificación+probe de import
+  (dimensión sondeada, reimport sin segundo probe), media
+  imagen/audio/transcripción con failover 429, formatos y
+  logging, y playground sin historial/iconos inline.
+  `TestInlineJavaScriptParses`: 7 scripts inline parsean.
+- Binario estático `CGO_ENABLED=0`, `-ldflags "-s -w"`:
+  **74.113.536 bytes**.
+- En vivo sobre **copia** de la BD real (puerto 8101, keys reales
+  deshabilitadas en la copia, mock OpenAI-compatible en 8199 con
+  images/speech/transcriptions/embeddings/chat/license; sin
+  gastar cuota real): **60 checks OK, 0 FAIL** en tres fases —
+  login/admin/media-models/datos/playground/uso/cuenta 200;
+  declarativa de boot por env (oidc almacenado sin secreto en
+  claro, license activada contra mock 1 llamada, admin no pisó
+  la cuenta existente) y por Datos con reauth (oidc+license
+  aplicados, notas de desviación, reauth mala 401); import
+  custom con probe (dims=5, 1 probe, 3 filas media, video con
+  error por modelo); `/v1` imagen auto con provider/model, pin
+  desconocido 400, speech bytes+content-type+`X-Provider`,
+  transcripción json/verbose_json/vtt/text 200 y `srt` 400, sin
+  auth 401, `requests` con los tres tipos media y
+  `media_model_db_id`; playground chat con adjunto persiste,
+  Nueva (DELETE) borra conversación y adjuntos y el siguiente
+  chat crea una nueva; scheduler con schedule due + retención 2
+  al reiniciar la copia: creó `auto-backup-*.sql`, podó el
+  scheduled viejo, manual intacto, `backup_last_run_day` de hoy
+  y último/próximo visibles en Datos. Más **12 checks** de JS
+  servido parseando en login/playground/datos/uso/cuenta e
+  iconos inline presentes, y chat del playground OK tras el fix
+  de sintaxis. Copia y mock apagados al terminar.
+- BD real relanzada con el binario nuevo en 127.0.0.1:8099 y
+  **dejada corriendo** (verificación al cierre de la ronda).
+  Sin chatear contra providers reales ni sincronizar el catálogo
+  real; la BD real no se tocó salvo relanzar el servidor.
+- Pendientes/desviaciones que quedan: login OIDC no portado
+  (config almacenada y validada), adaptadores media nativos no
+  portados (genérico OpenAI-compatible), video/search/decision/
+  specialist sin construir, catalog sync manual (la license no
+  lo dispara), activación de license síncrona, error de config
+  declarativa en boot avisa en vez de detener. Sin captura
+  visual: no hay navegador headless en la ThinkPad; verificación
+  en markup servido + JS parseado como en rondas previas.

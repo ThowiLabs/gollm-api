@@ -446,17 +446,19 @@ func BackupDelete(r *web.Request) *web.Response {
 	return web.JSON(map[string]bool{"success": true})
 }
 
-// BackupScheduleGet returns the schedule setting.
+// BackupScheduleGet returns the schedule plus retention and
+// last/next run for the Datos controls.
 func BackupScheduleGet(r *web.Request) *web.Response {
 	if _, denied := requireUser(r); denied != nil {
 		return denied
 	}
-	return web.JSON(portability.ReadBackupSchedule(r, db.From(r)))
+	return web.JSON(portability.ReadBackupScheduleState(r, db.From(r), time.Now()))
 }
 
-// BackupSchedulePut stores the schedule setting. The scheduler
-// itself is not run by gollm-api yet (documented in PROYECTO.md
-// §23); the setting round-trips for Level B equality.
+// BackupSchedulePut stores the schedule (original backup_schedule
+// setting) and, when present, the retention cap
+// (gollm_backup_retention). The in-process scheduler reads both
+// on every 60s tick, so changes apply without a restart.
 func BackupSchedulePut(r *web.Request) *web.Response {
 	if _, denied := requireUser(r); denied != nil {
 		return denied
@@ -465,14 +467,43 @@ func BackupSchedulePut(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	var schedule portability.BackupSchedule
-	if err := json.Unmarshal(raw, &schedule); err != nil {
+	var body struct {
+		portability.BackupSchedule
+		Retention *int `json:"retention"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil {
 		return jsonError(http.StatusBadRequest, err.Error())
+	}
+	schedule := body.BackupSchedule
+	if strings.TrimSpace(schedule.BackupPath) == "" {
+		// La UI de Datos no edita backupPath: conservar el guardado
+		// en vez de borrarlo al guardar frecuencia/retención.
+		schedule.BackupPath = portability.ReadBackupSchedule(r, db.From(r)).BackupPath
+	}
+	if schedule.IntervalDays < 1 {
+		schedule.IntervalDays = 1
+	}
+	if schedule.Time == "" {
+		schedule.Time = "03:00"
+	}
+	path, err := dbPath(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if strings.TrimSpace(schedule.BackupPath) != "" {
+		if _, err := portability.ResolveBackupDir(path, schedule.BackupPath); err != nil {
+			return errorResponse(err)
+		}
 	}
 	if err := portability.WriteBackupSchedule(r, db.From(r), schedule); err != nil {
 		return web.Fail(err)
 	}
-	return web.JSON(portability.ReadBackupSchedule(r, db.From(r)))
+	if body.Retention != nil {
+		if err := portability.SetBackupRetention(r, db.From(r), *body.Retention); err != nil {
+			return errorResponse(err)
+		}
+	}
+	return web.JSON(portability.ReadBackupScheduleState(r, db.From(r), time.Now()))
 }
 
 // CatalogState returns catalog sync state.

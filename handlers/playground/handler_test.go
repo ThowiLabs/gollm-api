@@ -92,16 +92,36 @@ func TestPlaygroundPageAndModelsSignedIn(t *testing.T) {
 		!strings.Contains(string(res.Body), "/playground/chat") ||
 		!strings.Contains(string(res.Body), "--lime:#a3e635") ||
 		!strings.Contains(string(res.Body), "composer") ||
-		!strings.Contains(string(res.Body), "lucide@0.525.0") ||
-		!strings.Contains(string(res.Body), `data-lucide="paperclip"`) ||
+		!strings.Contains(string(res.Body), "lucide-paperclip") ||
 		!strings.Contains(string(res.Body), "application/pdf") ||
 		!strings.Contains(string(res.Body), "/playground/render") ||
-		!strings.Contains(string(res.Body), "Renombrar") ||
 		!strings.Contains(string(res.Body), "codewrap") ||
 		!strings.Contains(string(res.Body), "editIndex") ||
 		!strings.Contains(string(res.Body), "Regenerar") ||
 		!strings.Contains(string(res.Body), "refresh-cw") {
 		t.Fatalf("page body missing chat wiring: %.200s", res.Body)
+	}
+	// Ronda B (correcciones del dueño): iconos SVG inline sin CDN,
+	// sin historial/lista de conversaciones, Nueva borra la
+	// anterior vía DELETE y el sidebar incluye Modelos media.
+	body := string(res.Body)
+	for _, want := range []string{
+		"lucide-layout-dashboard", "lucide-messages-square", "lucide-images",
+		"lucide-paperclip", "lucide-arrow-up", "lucide-pencil",
+		"lucide-refresh-cw", "lucide-copy", "lucide-check",
+		"/admin/media-models", "Nueva conversación", "ICON_SVG",
+		"api(\"/playground/conversations/\" + previous, {method: \"DELETE\"})",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("page missing %q", want)
+		}
+	}
+	for _, banned := range []string{
+		"unpkg.com/lucide", "id=\"convs\"", "loadConversations", "Renombrar",
+	} {
+		if strings.Contains(body, banned) {
+			t.Fatalf("page still contains %q", banned)
+		}
 	}
 	res = Models(request(http.MethodGet, "/playground/models", "", true))
 	if !strings.Contains(string(res.Body), `"auto"`) {

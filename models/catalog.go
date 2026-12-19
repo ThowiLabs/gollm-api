@@ -111,3 +111,26 @@ type FallbackEntry struct {
 }
 
 func (FallbackEntry) TableName() string { return "fallback_config" }
+
+// MediaModel is one row of the original media_models table:
+// image/audio/transcription models routed by /v1/images and
+// /v1/audio (internal/llmapi/media.go). Catalog rows arrive via
+// catalog sync; user rows are custom endpoints (key_id pinned) or
+// hand-registered provider models.
+type MediaModel struct {
+	ID             int64   `json:"id"`
+	Platform       string  `json:"platform" db:",default"`
+	ModelID        string  `json:"model_id" db:",default"`
+	DisplayName    string  `json:"display_name" db:",default"`
+	Modality       string  `json:"modality" db:",default"`
+	Priority       int64   `json:"priority" db:",default"`
+	Enabled        bool    `json:"enabled" db:",default"`
+	QuotaLabel     string  `json:"quota_label" db:",default"`
+	KeyID          *int64  `json:"key_id"`
+	MetaJSON       *string `json:"meta_json"`
+	EndpointScope  string  `json:"endpoint_scope" db:",default"`
+	Source         string  `json:"source" db:",default"`
+	DecisionFormat *string `json:"decision_format"`
+}
+
+func (MediaModel) TableName() string { return "media_models" }

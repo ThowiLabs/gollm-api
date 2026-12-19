@@ -169,13 +169,50 @@ func (DBStore) RecordAttempt(ctx context.Context, a Attempt) {
 	if requestType == "" {
 		requestType = "chat"
 	}
+	var mediaModelDBID any
+	if a.MediaModelDBID != 0 {
+		mediaModelDBID = a.MediaModelDBID
+		// Media attempts keep model_db_id NULL, as in the
+		// original's logMedia (it is the chat catalog's id).
+		modelDBID = nil
+	}
 	_, _ = db.From(ctx).ExecContext(ctx, `
 		INSERT INTO requests
 			(platform, model_id, key_id, status, input_tokens, output_tokens,
-			 latency_ms, error, requested_model, served_model, model_db_id, request_type)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			 latency_ms, error, requested_model, served_model, model_db_id, request_type,
+			 media_model_db_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		a.Platform, a.ModelID, a.KeyID, a.Status, a.InputTokens, a.OutputTokens,
-		a.LatencyMs, errText, requested, served, modelDBID, requestType)
+		a.LatencyMs, errText, requested, served, modelDBID, requestType, mediaModelDBID)
+}
+
+// MediaModels returns enabled media_models rows of one modality
+// in failover order (priority, id), like listMediaModels.
+func (DBStore) MediaModels(ctx context.Context, modality string) ([]MediaModel, error) {
+	rows, err := db.From(ctx).QueryContext(ctx, `
+		SELECT id, platform, model_id, display_name, modality, priority,
+		       key_id, quota_label, COALESCE(meta_json, ''), endpoint_scope, source
+		FROM media_models
+		WHERE modality = ? AND enabled = 1
+		ORDER BY priority ASC, id ASC`, modality)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []MediaModel
+	for rows.Next() {
+		var m MediaModel
+		var keyID sql.NullInt64
+		if err := rows.Scan(&m.DBID, &m.Platform, &m.ModelID, &m.DisplayName, &m.Modality,
+			&m.Priority, &keyID, &m.QuotaLabel, &m.MetaJSON, &m.EndpointScope, &m.Source); err != nil {
+			return nil, err
+		}
+		if keyID.Valid {
+			m.KeyID = &keyID.Int64
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
 }
 
 // EmbeddingCatalog returns every embedding_models row, enabled or

@@ -88,7 +88,7 @@ aside{
 .conv .ren:hover{color:var(--lime); background:var(--panel)}
 .conv .ren .lucide,.conv .del .lucide{width:15px;height:15px}
 .empty{color:var(--muted); font-size:13.5px; padding:12px 10px; line-height:1.6}
-.side-foot{padding:12px 18px; border-top:1px solid var(--line); color:var(--faint); font-size:12.5px}
+.side-foot{margin-top:auto; padding:12px 18px; border-top:1px solid var(--line); color:var(--faint); font-size:12.5px}
 #backdrop{display:none}
 
 /* ---------- main ---------- */
@@ -221,6 +221,8 @@ label{font-size:13px; color:var(--muted); display:flex; gap:7px; align-items:cen
 .chip button{background:transparent;border:0;color:var(--faint);padding:3px;border-radius:6px;display:grid;place-items:center}
 .chip button:hover{color:var(--err-text);background:var(--err-bg)}
 .chip button .lucide{width:15px;height:15px}
+.codewrap .copy .lucide{width:13px;height:13px;vertical-align:-2px;margin-right:4px}
+.msg-actions .lucide{width:14px;height:14px}
 #attachWarn{display:none;max-width:56rem;margin:0 auto 10px;padding:9px 13px;border-radius:11px;
   background:#2a2410;border:1px solid #5c4d16;color:#f5d67b;font-size:13.5px}
 #attachWarn.open{display:block}
@@ -279,30 +281,29 @@ label{font-size:13px; color:var(--muted); display:flex; gap:7px; align-items:cen
     </div>
   </div>
   <nav class="nav" aria-label="Principal">
-    <a href="/admin"><i data-lucide="layout-dashboard"></i> Panel</a>
-    <a href="/playground" class="active" aria-current="page"><i data-lucide="messages-square"></i> Playground</a>
-    <a href="/admin/api-keys"><i data-lucide="key-round"></i> API Keys</a>
-    <a href="/admin/models"><i data-lucide="sparkles"></i> Modelos</a>
-    <a href="/admin/profiles"><i data-lucide="users"></i> Perfiles</a>
-    <a href="/admin/fallback"><i data-lucide="route"></i> Orden auto</a>
-    <a href="/admin/profile-models"><i data-lucide="list-ordered"></i> Modelos de perfil</a>
-    <a href="/uso"><i data-lucide="activity"></i> Uso</a>
-    <a href="/datos"><i data-lucide="database"></i> Datos</a>
-    <a href="/cuenta"><i data-lucide="circle-user-round"></i> Cuenta</a>
+    <a href="/admin"><svg class="lucide lucide-layout-dashboard" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></svg> Panel</a>
+    <a href="/playground" class="active" aria-current="page"><svg class="lucide lucide-messages-square" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 10a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 14.286V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/><path d="M20 9a2 2 0 0 1 2 2v10.286a.71.71 0 0 1-1.212.502l-2.202-2.202A2 2 0 0 0 17.172 19H10a2 2 0 0 1-2-2v-1"/></svg> Playground</a>
+    <a href="/admin/api-keys"><svg class="lucide lucide-key-round" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/></svg> API Keys</a>
+    <a href="/admin/models"><svg class="lucide lucide-sparkles" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z"/><path d="M20 2v4"/><path d="M22 4h-4"/><circle cx="4" cy="20" r="2"/></svg> Modelos</a>
+    <a href="/admin/profiles"><svg class="lucide lucide-users" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><path d="M16 3.128a4 4 0 0 1 0 7.744"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><circle cx="9" cy="7" r="4"/></svg> Perfiles</a>
+    <a href="/admin/fallback"><svg class="lucide lucide-route" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5h8.5a1 1 0 0 1 0 7h-11a1 1 0 0 0 0 7H15"/><circle cx="18" cy="19" r="3"/><circle cx="6" cy="5" r="3"/></svg> Orden auto</a>
+    <a href="/admin/profile-models"><svg class="lucide lucide-list-ordered" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5h10"/><path d="M11 12h10"/><path d="M11 19h10"/><path d="M4 4h1v5"/><path d="M4 9h2"/><path d="M6.5 20H3.4c0-1 2.6-1.925 2.6-3.5a1.5 1.5 0 0 0-2.6-1.02"/></svg> Modelos de perfil</a>
+    <a href="/admin/media-models"><svg class="lucide lucide-images" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m22 11-1.296-1.296a2.4 2.4 0 0 0-3.408 0L11 16"/><path d="M4 8a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2"/><circle cx="13" cy="7" r="1" fill="currentColor"/><rect x="8" y="2" width="14" height="14" rx="2"/></svg> Modelos media</a>
+    <a href="/uso"><svg class="lucide lucide-activity" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg> Uso</a>
+    <a href="/datos"><svg class="lucide lucide-database" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></svg> Datos</a>
+    <a href="/cuenta"><svg class="lucide lucide-circle-user-round" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.925 20.056a6 6 0 0 0-11.851.001"/><circle cx="12" cy="11" r="4"/><circle cx="12" cy="12" r="10"/></svg> Cuenta</a>
   </nav>
-  <div class="side-head"><span>Conversaciones</span></div>
-  <button id="newBtn"><i data-lucide="square-pen"></i> Nueva conversación</button>
-  <div id="convs"><p class="empty">Cargando…</p></div>
-  <div class="side-foot">Se guardan en la misma tabla que usa el FreeLLMAPI original.<form method="post" action="/logout" style="margin-top:10px"><input type="hidden" name="_token" value="__CSRF__"><button type="submit" class="ghost" style="width:100%;justify-content:center"><i data-lucide="log-out"></i> Cerrar sesión</button></form></div>
+  <button id="newBtn"><svg class="lucide lucide-square-pen" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"/></svg> Nueva conversación</button>
+  <div class="side-foot">La conversación actual se guarda en la misma tabla que usa el FreeLLMAPI original; Nueva la borra y empieza limpia.<form method="post" action="/logout" style="margin-top:10px"><input type="hidden" name="_token" value="__CSRF__"><button type="submit" class="ghost" style="width:100%;justify-content:center"><svg class="lucide lucide-log-out" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/></svg> Cerrar sesión</button></form></div>
 </aside>
 <div id="backdrop"></div>
 <main>
   <div class="toolbar">
-    <button class="ghost" id="sideBtn" title="Conversaciones"><i data-lucide="panel-left"></i></button>
+    <button class="ghost" id="sideBtn" title="Menú"><svg class="lucide lucide-panel-left" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></svg></button>
     <span class="title">Playground</span>
     <select id="model" title="Modelo"></select>
     <label>Temp. <input id="temp" type="number" min="0" max="2" step="0.1" placeholder="def."></label>
-    <button class="ghost" id="systemBtn" type="button"><i data-lucide="sliders-horizontal"></i> System prompt</button>
+    <button class="ghost" id="systemBtn" type="button"><svg class="lucide lucide-sliders-horizontal" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 5H3"/><path d="M12 19H3"/><path d="M14 3v4"/><path d="M16 17v4"/><path d="M21 12h-9"/><path d="M21 19h-5"/><path d="M21 5h-7"/><path d="M8 10v4"/><path d="M8 12H3"/></svg> System prompt</button>
   </div>
   <div id="systemWrap"><textarea id="system" placeholder="System prompt opcional para esta conversación"></textarea></div>
   <div id="chat"><div class="thread" id="thread">
@@ -316,19 +317,37 @@ label{font-size:13px; color:var(--muted); display:flex; gap:7px; align-items:cen
     <div id="attachWarn"></div>
     <div id="chips"></div>
     <form class="composer" id="composer">
-      <button id="attachBtn" type="button" title="Adjuntar imágenes, PDF o archivos de texto"><i data-lucide="paperclip"></i></button>
+      <button id="attachBtn" type="button" title="Adjuntar imágenes, PDF o archivos de texto"><svg class="lucide lucide-paperclip" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551"/></svg></button>
       <input id="fileInput" type="file" multiple hidden
         accept="image/png,image/jpeg,image/webp,image/gif,application/pdf,.pdf,.txt,.md,.csv,.json,.log,.go,.py,.js,.ts,.tsx,.jsx,.html,.css,.xml,.yml,.yaml,.toml,.ini,.sh,.sql,.rs,.java,.c,.cpp,.h">
       <textarea id="input" rows="1" placeholder="Escribe un mensaje…"></textarea>
-      <button id="sendBtn" type="submit" title="Enviar (Enter)"><i data-lucide="arrow-up"></i></button>
+      <button id="sendBtn" type="submit" title="Enviar (Enter)"><svg class="lucide lucide-arrow-up" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button>
     </form>
     <p class="composer-hint">Enter envía · Shift+Enter salto de línea · adjunta, arrastra o pega imágenes, PDF y archivos de texto</p>
   </div>
   <div id="dropOverlay">Suelta para adjuntar</div>
 </main>
-<script src="https://unpkg.com/lucide@0.525.0/dist/umd/lucide.min.js" defer></script>
 <script>
-function refreshIcons(){ if (window.lucide) lucide.createIcons(); }
+// Iconos SVG inline (nodos Lucide embebidos): el sidebar y los
+// botones estáticos ya viajan como <svg> en el HTML, y los iconos
+// creados por JS se sustituyen desde ICON_SVG. Sin CDN: con el
+// script defer del CDN, createIcons era no-op si tardaba
+// o fallaba y los iconos del sidebar desaparecían al entrar.
+const ICON_SVG = {
+  "pencil": "<svg class=\"lucide lucide-pencil\" xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z\"/><path d=\"m15 5 4 4\"/></svg>",
+  "refresh-cw": "<svg class=\"lucide lucide-refresh-cw\" xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8\"/><path d=\"M21 3v5h-5\"/><path d=\"M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16\"/><path d=\"M8 16H3v5\"/></svg>",
+  "file-type": "<svg class=\"lucide lucide-file-type\" xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z\"/><path d=\"M14 2v5a1 1 0 0 0 1 1h5\"/><path d=\"M11 18h2\"/><path d=\"M12 12v6\"/><path d=\"M9 13v-.5a.5.5 0 0 1 .5-.5h5a.5.5 0 0 1 .5.5v.5\"/></svg>",
+  "file-text": "<svg class=\"lucide lucide-file-text\" xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z\"/><path d=\"M14 2v5a1 1 0 0 0 1 1h5\"/><path d=\"M10 9H8\"/><path d=\"M16 13H8\"/><path d=\"M16 17H8\"/></svg>",
+  "x": "<svg class=\"lucide lucide-x\" xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M18 6 6 18\"/><path d=\"m6 6 12 12\"/></svg>",
+  "copy": "<svg class=\"lucide lucide-copy\" xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><rect width=\"14\" height=\"14\" x=\"8\" y=\"8\" rx=\"2\" ry=\"2\"/><path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\"/></svg>",
+  "check": "<svg class=\"lucide lucide-check\" xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M20 6 9 17l-5-5\"/></svg>"
+};
+function refreshIcons(){
+  document.querySelectorAll("i[data-lucide]").forEach(el => {
+    const svg = ICON_SVG[el.getAttribute("data-lucide")];
+    if (svg) el.outerHTML = svg;
+  });
+}
 window.addEventListener("DOMContentLoaded", refreshIcons);
 const CSRF = "__CSRF__";
 const $ = id => document.getElementById(id);
@@ -376,55 +395,6 @@ async function loadModels() {
   else sel.value = "auto";
 }
 
-async function loadConversations() {
-  const res = await api("/playground/conversations");
-  const data = await res.json();
-  const box = $("convs");
-  box.innerHTML = "";
-  if (!data.conversations.length) {
-    box.innerHTML = '<p class="empty">Sin conversaciones guardadas todavía.<br>Envía un mensaje y aparecerá aquí.</p>';
-    return;
-  }
-  for (const c of data.conversations) {
-    const b = document.createElement("button");
-    b.className = "conv" + (c.id === conversationId ? " active" : "");
-    const when = new Date(c.updatedAt).toLocaleString();
-    b.innerHTML = '<span class="t"></span><span class="ren" title="Renombrar"><i data-lucide="pencil"></i></span><span class="del" title="Borrar"><i data-lucide="trash-2"></i></span>';
-    const title = document.createElement("span");
-    title.textContent = c.title || "(sin título)";
-    const meta = document.createElement("span");
-    meta.className = "meta";
-    meta.textContent = (c.model || "auto") + " · " + c.messageCount + " mensajes · " + when;
-    b.querySelector(".t").append(title, meta);
-    b.onclick = () => { openConversation(c.id); closeSide(); };
-    b.querySelector(".ren").onclick = async ev => {
-      ev.stopPropagation();
-      const next = prompt("Nuevo título de la conversación:", c.title || "");
-      if (next === null) return;
-      const clean = next.trim();
-      if (!clean) { alert("El título no puede quedar vacío."); return; }
-      const res = await api("/playground/conversations/" + c.id, {
-        method: "PUT", body: JSON.stringify({title: clean})
-      });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        alert((data.error && data.error.message) || ("No se pudo renombrar (HTTP " + res.status + ")."));
-        return;
-      }
-      loadConversations();
-    };
-    b.querySelector(".del").onclick = async ev => {
-      ev.stopPropagation();
-      if (!confirm("¿Borrar esta conversación?")) return;
-      await api("/playground/conversations/" + c.id, {method: "DELETE"});
-      if (c.id === conversationId) newConversation();
-      loadConversations();
-    };
-    box.appendChild(b);
-  }
-  refreshIcons();
-}
-
 function scrollChat() {
   const chat = $("chat");
   chat.scrollTop = chat.scrollHeight;
@@ -456,17 +426,19 @@ function enhanceCodeBlocks(root) {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "copy";
-    btn.textContent = "Copiar";
+    btn.innerHTML = '<i data-lucide="copy"></i>Copiar';
     btn.onclick = async () => {
       try {
         await navigator.clipboard.writeText(pre.innerText);
-        btn.textContent = "Copiado";
+        btn.innerHTML = '<i data-lucide="check"></i>Copiado';
       } catch (err) {
         btn.textContent = "Error";
       }
-      setTimeout(() => { btn.textContent = "Copiar"; }, 1600);
+      refreshIcons();
+      setTimeout(() => { btn.innerHTML = '<i data-lucide="copy"></i>Copiar'; refreshIcons(); }, 1600);
     };
     wrap.appendChild(btn);
+    refreshIcons();
   });
 }
 
@@ -572,19 +544,26 @@ async function openConversation(id) {
   messages.forEach((m, i) => {
     bubble(m.role, m.content, m.meta ? metaText({model: m.meta.model, platform: m.meta.platform, latencyMs: m.meta.latency}) : "", m.reasoning || "", !!m.isError, m.images || [], i);
   });
-  loadConversations();
 }
 
-function newConversation() {
+async function newConversation() {
+  // Sin historial: Nueva borra la conversación anterior (con sus
+  // adjuntos, en el servidor) y abre una limpia.
+  if (sending) return;
+  const previous = conversationId;
   conversationId = 0;
   messages = [];
+  attachments = [];
+  renderChips();
   localStorage.removeItem("playground.conversationId");
   $("thread").innerHTML =
     '<div class="hero" id="hero"><div class="mark">g</div><h2>Conversación nueva</h2>' +
     '<p>Se guarda al enviar el primer mensaje.</p></div>';
-  loadConversations();
   closeSide();
   $("input").focus();
+  if (previous) {
+    try { await api("/playground/conversations/" + previous, {method: "DELETE"}); } catch (err) {}
+  }
 }
 
 function closeSide() {
@@ -845,7 +824,6 @@ async function streamReply(payload) {
     sending = false;
     $("sendBtn").disabled = false;
     if (conversationId) await openConversation(conversationId);
-    else loadConversations();
     $("input").focus();
   }
 }
@@ -919,80 +897,9 @@ $("composer").onsubmit = async ev => {
   await streamReply({content: content, images: sentImages, files: sentFiles, pdfs: sentPdfs});
 };
 
-(async () => {
-      renderTimer = null;
-      const seq = ++renderSeq, snapshot = text;
-      await renderMarkdownInto(out.body, snapshot);
-      if (seq !== renderSeq) scheduleRender();
-      scrollChat();
-    }, 300);
-  };
-  try {
-    const temp = $("temp").value === "" ? null : Number($("temp").value);
-    const res = await api("/playground/chat", {
-      method: "POST",
-      body: JSON.stringify({
-        conversationId: conversationId,
-        model: $("model").value,
-        content: content,
-        systemPrompt: $("system").value,
-        temperature: temp,
-        images: sentImages,
-        files: sentFiles,
-        pdfs: sentPdfs
-      })
-    });
-    if (!res.ok || !res.body) throw new Error("HTTP " + res.status);
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buf = "";
-    for (;;) {
-      const {done, value} = await reader.read();
-      if (done) break;
-      buf += decoder.decode(value, {stream: true});
-      let idx;
-      while ((idx = buf.indexOf("\n\n")) >= 0) {
-        const frame = buf.slice(0, idx);
-        buf = buf.slice(idx + 2);
-        for (const line of frame.split("\n")) {
-          if (!line.startsWith("data:")) continue;
-          const event = JSON.parse(line.slice(5).trim());
-          if (event.type === "start") {
-            conversationId = event.conversationId;
-            localStorage.setItem("playground.conversationId", String(conversationId));
-          } else if (event.type === "delta") {
-            text += event.content || "";
-            reasoning += event.reasoning || "";
-            if (text) scheduleRender();
-            scrollChat();
-          } else if (event.type === "done") {
-            renderSeq++;
-            if (renderTimer) { clearTimeout(renderTimer); renderTimer = null; }
-            if (text) await renderMarkdownInto(out.body, text);
-            if (metaText(event)) out.div.appendChild(metaEl(metaText(event)));
-          } else if (event.type === "error") {
-            out.div.classList.add("error");
-            out.body.classList.remove("md");
-            out.body.textContent = (text ? text + "\n\n" : "") + event.message;
-          }
-        }
-      }
-    }
-    if (!text && !out.div.classList.contains("error")) out.body.textContent = "(respuesta vacía)";
-  } catch (err) {
-    out.div.classList.add("error");
-    out.body.textContent = "Error de red: " + err.message;
-  } finally {
-    sending = false;
-    $("sendBtn").disabled = false;
-    loadConversations();
-    $("input").focus();
-  }
-};
 
 (async () => {
   await loadModels();
-  await loadConversations();
   if (conversationId) openConversation(conversationId);
   $("input").focus();
 })();

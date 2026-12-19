@@ -107,11 +107,21 @@ __SIDEBAR__
     <button id="bkRestoreUploadBtn" class="danger"><i data-lucide="history"></i>Restaurar archivo</button>
   </div>
   <div class="out" id="bkOut"></div>
+  <h3 style="margin:18px 0 6px;font-size:15px">Backups automáticos</h3>
+  <p class="hint">El servidor los crea solo, en proceso, a la hora local indicada cada N días (mismo formato dump 1, origen «scheduled»). La retención poda los automáticos más viejos; los manuales y pre-restore nunca se borran solos. Retención 0 = conservar todos.</p>
+  <div class="row">
+    <label><input type="checkbox" id="schedEnabled"> Activados</label>
+    <label>Hora <input type="time" id="schedTime" value="03:00"></label>
+    <label>Cada <input type="number" id="schedInterval" min="1" max="365" value="1" style="width:70px"> días</label>
+    <label>Retención <input type="number" id="schedRetention" min="0" max="1000" value="10" style="width:80px"></label>
+    <button id="schedSaveBtn" class="secondary"><i data-lucide="save"></i>Guardar programación</button>
+  </div>
+  <div class="out" id="schedOut">cargando programación…</div>
 </section>
 
 <section>
   <h2><i data-lucide="file-json"></i>Config declarativa</h2>
-  <p class="hint">Documento JSON del original (keys, customProviders, models, fallback, routing). Se aplica con upsert, como al arrancar el original con FREEAPI_CONFIG_JSON. admin/oidc/license se reportan como avisos: aquí el admin se crea por CLI y no hay OIDC ni licencia premium. Exige contraseña.</p>
+  <p class="hint">Documento JSON del original completo (admin, oidc, license, keys, customProviders, models, fallback, routing). Se aplica con upsert, como al arrancar el original con FREEAPI_CONFIG_JSON (también se aplica desde el entorno al arrancar el servidor). admin solo crea la primera cuenta; oidc se valida y almacena cifrado (el login OIDC aún no está portado); license se valida contra el servicio de catálogo y se almacena. Exige contraseña.</p>
   <div class="row">
     <input type="file" id="declFile" accept=".json,.jsonc">
     <label>Contraseña <input type="password" id="declPassword" autocomplete="current-password"></label>
@@ -122,7 +132,7 @@ __SIDEBAR__
 
 <section>
   <h2><i data-lucide="refresh-ccw"></i>Catálogo firmado</h2>
-  <p class="hint">Sincronización manual con el feed firmado de FreeLLMAPI (verificación Ed25519). Sin licencia premium llega el snapshot mensual gratuito. Actualiza modelos de chat, embeddings y quirks sin pisar tus enabled, favoritos, orden auto ni las filas TokenHarbor. Los registros media/search/video no se aplican (superficies no construidas).</p>
+  <p class="hint">Sincronización manual con el feed firmado de FreeLLMAPI (verificación Ed25519). Sin licencia premium llega el snapshot mensual gratuito. Actualiza modelos de chat, embeddings, quirks y modelos media (imagen/audio/transcripción enrutables) sin pisar tus enabled, favoritos, orden auto ni las filas TokenHarbor. Search/video/decision no se aplican.</p>
   <div class="row">
     <button id="catSyncBtn"><i data-lucide="refresh-ccw"></i>Sincronizar ahora</button>
     <span class="badge" id="catState">estado…</span>
@@ -281,6 +291,9 @@ $("declBtn").onclick = async () => {
     const data = await apiJSON("/datos/declarative", {method: "POST", body: form});
     show("declOut", "Aplicado: " + data.keys + " keys, " + data.customModels + " modelos custom, " + data.models +
       " modelos, " + data.fallback + " fallback" + (data.routing ? ", routing" : "") +
+      (data.admin ? ", cuenta admin creada" : "") + (data.oidc ? ", oidc almacenado" : "") +
+      (data.license ? ", licencia activada" : "") +
+      (data.notes && data.notes.length ? "\n" + data.notes.join("\n") : "") +
       (data.warnings.length ? "\nAvisos: " + data.warnings.join(" · ") : ""));
   } catch (e) { show("declOut", e.message, true); }
 };
@@ -303,9 +316,30 @@ $("catSyncBtn").onclick = async () => {
   } catch (e) { show("catOut", e.message, true); }
   btn.disabled = false;
 };
+async function loadSchedule() {
+  const s = await apiJSON("/datos/backups/schedule");
+  $("schedEnabled").checked = !!s.enabled;
+  $("schedTime").value = s.time || "03:00";
+  $("schedInterval").value = s.intervalDays || 1;
+  $("schedRetention").value = (s.retention == null ? 10 : s.retention);
+  const last = s.lastBackup ? ("último automático: " + s.lastBackup.filename + " (" + s.lastBackup.createdAt + ")") : "sin backups automáticos todavía";
+  const next = s.enabled && s.nextRun ? ("próximo: " + new Date(s.nextRun).toLocaleString()) : "programación desactivada";
+  show("schedOut", last + " · " + next + (s.lastRunDay ? " · último día ejecutado: " + s.lastRunDay : ""));
+}
+$("schedSaveBtn").onclick = async () => {
+  try {
+    await apiJSON("/datos/backups/schedule", {method: "PUT", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({enabled: $("schedEnabled").checked, time: $("schedTime").value,
+        intervalDays: Number($("schedInterval").value), backupPath: "",
+        retention: Number($("schedRetention").value)})});
+    await loadSchedule();
+    show("schedOut", $("schedOut").textContent + "\nProgramación guardada.");
+  } catch (e) { show("schedOut", e.message, true); }
+};
 icons();
 listBackups().catch(() => {});
 catalogState().catch(() => {});
+loadSchedule().catch(e => show("schedOut", e.message, true));
 </script>
 </body>
 </html>

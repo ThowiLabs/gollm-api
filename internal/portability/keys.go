@@ -553,30 +553,34 @@ func EnsureAllModelsInProfiles(ctx context.Context, q Querier) error {
 
 var embeddingIDRe = regexp.MustCompile(`(?i)embedding`)
 
-// registerImportedModels registers declared custom models. Chat
-// models go through the original's registerCustomChatModels write;
-// embedding ids register only when dimensions are already known
-// (the original probes the endpoint for new ones — gollm-api
-// reports that as a per-model error instead of calling the
-// operator's endpoint during an import); media/video ids are
-// reported like the original's video case. Documented in §23.
-func registerImportedModels(ctx context.Context, q Querier, baseURL string, keyID int64, keyName string, models []ParsedModel, errs *[]ImportError) int {
+// registerImportedModels registers declared custom models,
+// classified by id like the original (import_classify.go): chat
+// models go through the registerCustomChatModels write, embedding
+// ids probe the endpoint for dimensions when new, image/audio/
+// transcription ids register into media_models, video ids are a
+// per-model error. Failures skip that model only.
+func registerImportedModels(ctx context.Context, q Querier, baseURL string, keyID int64, secret, keyName string, models []ParsedModel, errs *[]ImportError) int {
 	registered := 0
 	sizeLabel, intel, speed := customModelSeed(ctx, q)
 	for _, m := range models {
-		if embeddingIDRe.MatchString(m.ID) {
-			var dims sql.NullInt64
-			err := q.QueryRowContext(ctx, `SELECT dimensions FROM embedding_models WHERE platform = 'custom' AND model_id = ?`, m.ID).Scan(&dims)
-			if err != nil || !dims.Valid {
-				*errs = append(*errs, ImportError{Key: keyName + ": " + m.ID, Error: "embedding model needs a dimension probe; register it from the embeddings surface first, then re-import"})
-				continue
-			}
-			if _, err := q.ExecContext(ctx, `
-				UPDATE embedding_models SET key_id = ?, enabled = 1 WHERE platform = 'custom' AND model_id = ?`, keyID, m.ID); err != nil {
+		switch kind := classifyModelID(m.ID); kind {
+		case kindEmbedding:
+			if err := registerImportedEmbedding(ctx, q, baseURL, keyID, secret, m.ID); err != nil {
 				*errs = append(*errs, ImportError{Key: keyName + ": " + m.ID, Error: err.Error()})
 				continue
 			}
 			registered++
+			continue
+		case kindImage, kindAudio, kindTranscription:
+			if err := registerImportedMedia(ctx, q, baseURL, keyID, m.ID, kind); err != nil {
+				*errs = append(*errs, ImportError{Key: keyName + ": " + m.ID, Error: err.Error()})
+				continue
+			}
+			registered++
+			continue
+		case kindVideo:
+			*errs = append(*errs, ImportError{Key: keyName + ": " + m.ID,
+				Error: "video generation models are not supported on custom endpoints yet; skipped"})
 			continue
 		}
 		// Explicit registration lifts a previous deletion tombstone.
@@ -674,7 +678,7 @@ func importCustom(ctx context.Context, q Querier, keyName, keyValue, baseURL str
 	}
 	registered := 0
 	if len(models) > 0 {
-		registered = registerImportedModels(ctx, q, normalized, resolved.keyID, keyName, models, errs)
+		registered = registerImportedModels(ctx, q, normalized, resolved.keyID, resolved.storedKey, keyName, models, errs)
 	}
 	return true, registered
 }

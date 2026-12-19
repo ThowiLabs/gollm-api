@@ -28,6 +28,7 @@ var Items = []Item{
 	{"profiles", "Perfiles", "/admin/profiles", "users"},
 	{"fallback", "Orden auto", "/admin/fallback", "route"},
 	{"profile-models", "Modelos de perfil", "/admin/profile-models", "list-ordered"},
+	{"media-models", "Modelos media", "/admin/media-models", "images"},
 	{"uso", "Uso", "/uso", "activity"},
 	{"datos", "Datos", "/datos", "database"},
 	{"cuenta", "Cuenta", "/cuenta", "circle-user-round"},

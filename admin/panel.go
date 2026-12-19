@@ -41,7 +41,7 @@ func Panel() *halogen.Panel[models.User] {
 		BrandName("GoLLM-API").
 		WithoutLogin().
 		Dashboards(HomeDashboard()).
-		Resources(APIKeys(), Models(), Profiles(), Fallback(), ProfileModels()).
+		Resources(APIKeys(), Models(), Profiles(), Fallback(), ProfileModels(), MediaModels()).
 		// The playground is the application's own page (streaming
 		// chat needs more than a Halogen custom page's JSON
 		// handlers); this item links it into the sidebar. The URL
@@ -56,15 +56,15 @@ func Panel() *halogen.Panel[models.User] {
 			navigation.NewItem("Uso").
 				URL("/uso").
 				Icon(schema.IconActivity).
-				Sort(6),
+				Sort(8),
 			navigation.NewItem("Datos").
 				URL("/datos").
 				Icon(schema.IconDatabase).
-				Sort(7),
+				Sort(9),
 			navigation.NewItem("Cuenta").
 				URL("/cuenta").
 				Icon(schema.IconUser).
-				Sort(8),
+				Sort(10),
 		).
 		// Panel routes run in the panel's own stack, not the web
 		// stack, so the sessions-table check must be added here too:

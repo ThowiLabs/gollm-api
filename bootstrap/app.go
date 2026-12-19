@@ -3,6 +3,7 @@ package bootstrap
 import (
 	"context"
 	"log/slog"
+	"os"
 	"time"
 
 	laravel "go.laravel.com"
@@ -19,6 +20,7 @@ import (
 	"app/internal/freellmdb"
 	"app/internal/gollmauth"
 	"app/internal/llmapi"
+	"app/internal/portability"
 	"app/jobs"
 	"app/listeners"
 	"app/models"
@@ -143,6 +145,39 @@ func Options() laravel.Options {
 			// DB); load it once so the panel and /v1 can use it.
 			if err := freellmdb.LoadEncryptionKey(path); err != nil {
 				slog.Warn("encryption key not loaded", "db", path, "error", err)
+			}
+			// Serve-only background work: declarative config from
+			// env (FREEAPI_CONFIG_JSON/PATH, like the original's
+			// boot apply — admin first-run, oidc, license) and the
+			// in-process backup scheduler. CLI commands must not
+			// fire either. A declarative error warns and serving
+			// continues (the original stops boot; a typo must not
+			// brick a VPS — PROYECTO.md §27).
+			serving := false
+			for _, arg := range os.Args[1:] {
+				if arg == "serve" {
+					serving = true
+				}
+			}
+			if serving {
+				if declDB, err := freellmdb.Open(path); err == nil {
+					result, applied, err := portability.ApplyDeclarativeConfigFromEnv(context.Background(), declDB)
+					declDB.Close()
+					switch {
+					case err != nil:
+						slog.Warn("declarative config from env not applied", "error", err)
+					case applied:
+						slog.Info("declarative config applied from env",
+							"admin", result.Admin, "oidc", result.OIDC, "license", result.License,
+							"keys", result.Keys, "customModels", result.CustomModels,
+							"models", result.Models, "fallback", result.Fallback,
+							"routing", result.Routing, "warnings", len(result.Warnings))
+						for _, warning := range result.Warnings {
+							slog.Warn("declarative config", "warning", warning)
+						}
+					}
+				}
+				portability.StartBackupScheduler(path, freellmdb.Open)
 			}
 			return nil
 		},

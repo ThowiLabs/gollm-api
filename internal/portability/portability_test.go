@@ -318,7 +318,8 @@ func TestDeclarativeSubset(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Keys != 1 || result.CustomModels != 1 || result.Fallback != 1 || !result.Routing || len(result.Warnings) != 1 {
+	// Ronda B: admin ya se aplica (primera cuenta), sin warning.
+	if !result.Admin || result.Keys != 1 || result.CustomModels != 1 || result.Fallback != 1 || !result.Routing || len(result.Warnings) != 0 {
 		t.Fatalf("result = %+v", result)
 	}
 	var models int

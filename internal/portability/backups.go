@@ -311,8 +311,8 @@ func tableColumns(ctx context.Context, q Querier, table string) ([]string, error
 	return cols, rows.Err()
 }
 
-// CreateBackup mirrors createBackup (manual/pre-restore sources;
-// scheduled pruning is not run by gollm-api yet, documented §23).
+// CreateBackup mirrors createBackup, including the auto-dump
+// retention prune after the insert (scheduler.go).
 func CreateBackup(ctx context.Context, q Querier, dbPath string, tables []string, source string) (BackupMeta, error) {
 	available, err := ListBackupTables(ctx, q)
 	if err != nil {
@@ -382,7 +382,13 @@ func CreateBackup(ctx context.Context, q Querier, dbPath string, tables []string
 		return BackupMeta{}, err
 	}
 	id, _ := res.LastInsertId()
-	return BackupMeta{ID: id, Filename: filename, Filesize: info.Size(), IsFull: isFull, Source: source, CreatedAt: createdAt, Tables: selected}, nil
+	meta := BackupMeta{ID: id, Filename: filename, Filesize: info.Size(), IsFull: isFull, Source: source, CreatedAt: createdAt, Tables: selected}
+	// Writing a dump is the moment the auto-dump pile needs
+	// re-checking (original #1675): prune scheduled/pre-update
+	// dumps past the retention cap. Never fails the backup that
+	// just succeeded; manual/pre-restore dumps are never pruned.
+	PruneAutoDumps(ctx, q, dbPath, AutoDumpRetention(ctx, q))
+	return meta, nil
 }
 
 type backupRow struct {
