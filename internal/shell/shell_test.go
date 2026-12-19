@@ -48,3 +48,31 @@ func TestSidebar(t *testing.T) {
 		}
 	}
 }
+
+// TestLogoToggle: el logo del sidebar es el botón mostrar/ocultar
+// (hover/foco lo convierte en icono panel-left) y el botón de
+// cabecera queda solo para móvil, sin duplicado en escritorio.
+func TestLogoToggle(t *testing.T) {
+	s := Sidebar("panel", "tok")
+	for _, want := range []string{
+		`class="g-logo-toggle" onclick="gToggleSide()"`,
+		`aria-controls="gSide"`, `class="g-logo-icon"`,
+		"lucide-panel-left",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("sidebar logo toggle missing %q", want)
+		}
+	}
+	for _, want := range []string{
+		".g-logo-toggle:hover .g-logo-icon",
+		".g-logo-toggle:focus-visible .g-logo-icon",
+		".g-menu{display:none;",
+	} {
+		if !strings.Contains(Style, want) {
+			t.Errorf("shell style missing %q", want)
+		}
+	}
+	if !strings.Contains(Script, ".g-menu,.g-logo-toggle") {
+		t.Error("script does not sync the logo toggle")
+	}
+}

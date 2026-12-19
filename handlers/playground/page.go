@@ -67,6 +67,12 @@ aside{
 }
 .brand{padding:18px 18px 12px; display:flex; align-items:center; gap:10px}
 .brand .mark{width:32px; height:32px; flex:none; display:block}
+.logo-toggle{position:relative; width:32px; height:32px; flex:none; padding:0; border:0; border-radius:9px; background:transparent; cursor:pointer}
+.logo-toggle .mark{transition:opacity .15s ease}
+.logo-icon{position:absolute; inset:0; display:grid; place-items:center; border-radius:9px; background:var(--panel2); color:var(--lime); opacity:0; transition:opacity .15s ease; pointer-events:none}
+.logo-icon .lucide{width:19px; height:19px}
+.logo-toggle:hover .logo-icon,.logo-toggle:focus-visible .logo-icon{opacity:1}
+.logo-toggle:hover .mark,.logo-toggle:focus-visible .mark{opacity:.12}
 .brand .name{font-weight:700; letter-spacing:.01em}
 .brand .sub{color:var(--muted); font-size:12.5px}
 .nav{padding:6px 12px 12px; display:flex; flex-direction:column; gap:2px;
@@ -123,7 +129,7 @@ main{flex:1; display:flex; flex-direction:column; min-width:0; background:
 }
 .ghost:hover{color:var(--text); border-color:#33402c; background:var(--panel2)}
 .ghost.on{color:var(--lime); border-color:var(--user-line)}
-#sideBtn{display:inline-block;flex:none}
+#sideBtn{display:none;flex:none}
 @media(min-width:861px){
   body.collapsed aside{width:68px}
   body.collapsed .pg-label,body.collapsed .brand-text{display:none}
@@ -403,7 +409,7 @@ label{font-size:13px; color:var(--muted); display:flex; gap:7px; align-items:cen
 <script>try{if(localStorage.getItem("gollm-sidebar")==="collapsed")document.body.classList.add("collapsed");}catch(e){}</script>
 <aside id="side">
   <div class="brand">
-    <img class="mark" src="/favicon.svg" alt="GoLLM-API">
+    <button type="button" class="logo-toggle" id="logoBtn" title="Ocultar menú" aria-label="Ocultar o mostrar el menú" aria-expanded="true" aria-controls="side"><img class="mark" src="/favicon.svg" alt=""><span class="logo-icon" aria-hidden="true"><svg class="lucide lucide-panel-left" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></svg></span></button>
     <div class="brand-text">
       <div class="name">GoLLM-API</div>
       <div class="sub">gateway de providers free</div>
@@ -774,14 +780,16 @@ function growInput() {
 }
 
 $("newBtn").onclick = newConversation;
-function syncSideBtn(){var c=document.body.classList.contains("collapsed");$("sideBtn").setAttribute("aria-expanded",c?"false":"true");$("sideBtn").title=c?"Mostrar menú":"Ocultar menú";}
+function syncSideBtn(){var c=document.body.classList.contains("collapsed");["sideBtn","logoBtn"].forEach(function(id){var b=$(id);if(b){b.setAttribute("aria-expanded",c?"false":"true");b.title=c?"Mostrar menú":"Ocultar menú";}});}
 syncSideBtn();
-$("sideBtn").onclick = () => {
+function toggleSide() {
   if (window.innerWidth <= 860) { $("side").classList.toggle("open"); $("backdrop").classList.toggle("open"); return; }
   var c = document.body.classList.toggle("collapsed");
   try { localStorage.setItem("gollm-sidebar", c ? "collapsed" : "open"); } catch (e) {}
   syncSideBtn();
-};
+}
+$("sideBtn").onclick = toggleSide;
+$("logoBtn").onclick = toggleSide;
 $("backdrop").onclick = closeSide;
 $("settingsBtn").onclick = () => {
   $("tempInput").value = settingsTemp;

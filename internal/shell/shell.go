@@ -56,6 +56,12 @@ body.gshell{display:flex;margin:0;min-height:100vh}
 .g-side{width:248px;flex:none;transition:width .2s ease;position:sticky;top:0;height:100dvh;display:flex;flex-direction:column;background:#10130f;border-right:1px solid #232a20;color:#e8ede4;font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Inter,Arial,sans-serif;z-index:30}
 .g-brand{padding:18px 18px 12px;display:flex;align-items:center;gap:10px}
 .g-brand .g-mark{width:32px;height:32px;flex:none;display:block}
+.g-logo-toggle{position:relative;width:32px;height:32px;flex:none;padding:0;border:0;border-radius:9px;background:transparent;cursor:pointer}
+.g-logo-toggle .g-mark{transition:opacity .15s ease}
+.g-logo-icon{position:absolute;inset:0;display:grid;place-items:center;border-radius:9px;background:#151a14;color:#a3e635;opacity:0;transition:opacity .15s ease;pointer-events:none}
+.g-logo-icon .lucide{width:19px;height:19px}
+.g-logo-toggle:hover .g-logo-icon,.g-logo-toggle:focus-visible .g-logo-icon{opacity:1}
+.g-logo-toggle:hover .g-mark,.g-logo-toggle:focus-visible .g-mark{opacity:.12}
 .g-brand .g-name{font-weight:700;letter-spacing:.01em}
 .g-brand .g-sub{color:#9aa695;font-size:12.5px}
 .g-nav{padding:6px 12px 12px;display:flex;flex-direction:column;gap:2px;overflow-y:auto;flex:1;min-height:0;scrollbar-width:none}
@@ -70,10 +76,10 @@ body.gshell{display:flex;margin:0;min-height:100vh}
 .g-foot button:hover{color:#ffb4c0;border-color:#6e2430;background:#2b1416}
 .g-foot button .lucide{width:17px;height:17px}
 .g-main{flex:1;min-width:0;height:100vh;overflow-y:auto}
-.g-menu{display:inline-flex;flex:none;background:transparent;border:1px solid #232a20;color:#9aa695;border-radius:10px;padding:8px 10px;cursor:pointer;align-items:center}
+.g-menu{display:none;flex:none;background:transparent;border:1px solid #232a20;color:#9aa695;border-radius:10px;padding:8px 10px;cursor:pointer;align-items:center}
 .g-menu .lucide{width:18px;height:18px}
 #gBackdrop{display:none}
-.g-nav a:focus-visible,.g-foot button:focus-visible,.g-menu:focus-visible{outline:2px solid #65a30d;outline-offset:2px}
+.g-nav a:focus-visible,.g-foot button:focus-visible,.g-menu:focus-visible,.g-logo-toggle:focus-visible{outline:2px solid #65a30d;outline-offset:2px}
 @media(min-width:861px){
 body.g-collapsed .g-side{width:68px}
 body.g-collapsed .g-label,body.g-collapsed .g-brand-text{display:none}
@@ -93,7 +99,7 @@ body.g-collapsed .g-foot button{justify-content:center;padding:9px 0}
 // Script wires MenuButton: collapse to icons on desktop (persisted
 // in localStorage "gollm-sidebar"), off-canvas drawer on mobile.
 const Script = `<script>
-function gSyncSideBtn(){var c=document.body.classList.contains("g-collapsed");document.querySelectorAll(".g-menu").forEach(function(b){b.setAttribute("aria-expanded",c?"false":"true");b.title=c?"Mostrar menú":"Ocultar menú";});}
+function gSyncSideBtn(){var c=document.body.classList.contains("g-collapsed");document.querySelectorAll(".g-menu,.g-logo-toggle").forEach(function(b){b.setAttribute("aria-expanded",c?"false":"true");b.title=c?"Mostrar menú":"Ocultar menú";});}
 function gToggleSide(){if(window.innerWidth<=860){var s=document.getElementById("gSide"),b=document.getElementById("gBackdrop");if(s)s.classList.toggle("open");if(b)b.classList.toggle("open");return;}var c=document.body.classList.toggle("g-collapsed");try{localStorage.setItem("gollm-sidebar",c?"collapsed":"open");}catch(e){}gSyncSideBtn();}
 document.addEventListener("DOMContentLoaded",function(){var b=document.getElementById("gBackdrop");if(b)b.addEventListener("click",gToggleSide);gSyncSideBtn();});
 </script>`
@@ -107,7 +113,7 @@ var MenuButton = `<button type="button" class="g-menu" onclick="gToggleSide()" t
 func Sidebar(active, csrfToken string) string {
 	var b strings.Builder
 	b.WriteString(`<aside class="g-side" id="gSide">
-<div class="g-brand"><img class="g-mark" src="/favicon.svg" alt="GoLLM-API" width="32" height="32"><div class="g-brand-text"><div class="g-name">GoLLM-API</div><div class="g-sub">gateway de providers free</div></div></div>
+<div class="g-brand"><button type="button" class="g-logo-toggle" onclick="gToggleSide()" title="Ocultar menú" aria-label="Ocultar o mostrar el menú" aria-expanded="true" aria-controls="gSide"><img class="g-mark" src="/favicon.svg" alt="" width="32" height="32"><span class="g-logo-icon" aria-hidden="true">` + icons.SVG("panel-left") + `</span></button><div class="g-brand-text"><div class="g-name">GoLLM-API</div><div class="g-sub">gateway de providers free</div></div></div>
 <nav class="g-nav" aria-label="Principal">`)
 	for _, it := range Items {
 		cls, current := "", ""

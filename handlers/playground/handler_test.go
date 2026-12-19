@@ -199,3 +199,19 @@ func TestMsgActionsVisiblesEnReposo(t *testing.T) {
 		t.Fatal("la fila debe insertarse antes de refreshIcons()")
 	}
 }
+
+// TestLogoTogglePlayground: el logo es el botón mostrar/ocultar
+// sidebar también en el playground; sideBtn queda solo móvil.
+func TestLogoTogglePlayground(t *testing.T) {
+	html := page("tok")
+	for _, want := range []string{
+		`class="logo-toggle" id="logoBtn"`,
+		`aria-controls="side"`, ".logo-toggle:hover .logo-icon",
+		"#sideBtn{display:none;flex:none}",
+		`$("logoBtn").onclick = toggleSide;`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("playground logo toggle missing %q", want)
+		}
+	}
+}

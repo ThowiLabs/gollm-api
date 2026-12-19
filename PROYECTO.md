@@ -4085,3 +4085,24 @@ su veredicto visual, sin tocar routing ni datos.
   navegador headless: no hay capturas; queda el veredicto
   visual del dueño con el servidor real corriendo en
   127.0.0.1:8099. Sin gastar cuota real de chat.
+
+## 50. Botón sidebar en el logo (2026-12-19)
+
+- Orden del dueño tras aprobar el Panel desaturado (§49): el
+  botón mostrar/ocultar sidebar va en el logo; al pasar el
+  mouse sobre el logo se convierte en el botón.
+- **Shell común** (`internal/shell`): el logo es un
+  `button.g-logo-toggle` (32 px) con la identidad y un icono
+  Lucide `panel-left` superpuesto que aparece al hover y al
+  foco de teclado mientras el logo se atenúa; clic colapsa a
+  iconos (68 px) o expande, en expandido y compactado, con
+  tooltip y `aria-expanded` sincronizados («Mostrar/Ocultar
+  menú») y estado persistente en `localStorage`
+  (`gollm-sidebar`) como §46.
+- **Playground**: mismo sistema con `#logoBtn`/`.logo-toggle`
+  sobre su sidebar propio, compartiendo `toggleSide()` y la
+  misma clave de persistencia.
+- El botón de cabecera (`.g-menu` / `#sideBtn`) queda solo
+  para móvil, donde el sidebar es drawer fuera de pantalla y
+  el logo no es alcanzable; en escritorio ya no hay toggle
+  duplicado. Drawer y backdrop móviles intactos.
