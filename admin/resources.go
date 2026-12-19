@@ -174,10 +174,17 @@ func APIKeys() *Resource[models.APIKey] {
 				form.NewTextInput(&k.BaseURL).Label("Base URL (custom)").
 					HelperText("Obligatoria para la plataforma custom, p. ej. http://127.0.0.1:8080/v1 para tu llama.cpp."),
 				form.NewToggle(&k.Enabled).Label("Habilitada").Default(true),
-				form.NewTextInput(&k.MonthlyRequestCap).Label("Cap mensual de peticiones").Integer().MinValue(0).
-					HelperText("0 = sin cap. Al alcanzarlo, el router salta esta key hasta el mes siguiente (UTC)."),
-				form.NewTextInput(&k.MonthlyTokenCap).Label("Cap mensual de tokens").Integer().MinValue(0).
-					HelperText("0 = sin cap. Cuenta tokens de peticiones exitosas del mes UTC."),
+				// Caps are optional and never block saving: the
+				// owner may not know a provider's limits (the
+				// TokenHarbor case). Empty = no cap (stored 0),
+				// like the original, which never asks for data
+				// the user does not have.
+				form.NewTextInput(&k.MonthlyRequestCap).Label("Cap mensual de peticiones (opcional)").Integer().MinValue(0).
+					Placeholder("Opcional, vacío = sin límite").
+					HelperText("Opcional, vacío = sin límite. Solo ponlo si quieres frenar esta key al llegar a tantas peticiones en el mes UTC; el router la saltará hasta el mes siguiente."),
+				form.NewTextInput(&k.MonthlyTokenCap).Label("Cap mensual de tokens (opcional)").Integer().MinValue(0).
+					Placeholder("Opcional, vacío = sin límite").
+					HelperText("Opcional, vacío = sin límite. Cuenta tokens de peticiones exitosas del mes UTC."),
 			)
 		}).
 		// Custom writes: the encrypted triple is not a form field,
@@ -191,14 +198,19 @@ func APIKeys() *Resource[models.APIKey] {
 				INSERT INTO api_keys (platform, label, encrypted_key, iv, auth_tag, status, enabled, base_url, monthly_request_cap, monthly_token_cap)
 				VALUES (?, ?, ?, ?, ?, 'unknown', ?, ?, ?, ?)`,
 				record.Platform, record.Label, record.EncryptedKey, record.IV, record.AuthTag,
-				boolToInt(record.Enabled), record.BaseURL, record.MonthlyRequestCap, record.MonthlyTokenCap)
+				boolToInt(record.Enabled), record.BaseURL, capValue(record.MonthlyRequestCap), capValue(record.MonthlyTokenCap))
 			if err != nil {
 				return nil, err
 			}
 			record.ID, _ = res.LastInsertId()
 			return record, nil
 		}).
-		SaveRecordFunc(func(ctx context.Context, record *models.APIKey, _ db.Values) error {
+		SaveRecordFunc(func(ctx context.Context, record *models.APIKey, values db.Values) error {
+			// Halogen hands SaveRecordFunc the record as stored
+			// plus the form's new column values; the values must
+			// be applied before saving (ignoring them silently
+			// re-saved the old row).
+			applyAPIKeyValues(record, values)
 			if err := encryptPlainKey(ctx, record, false); err != nil {
 				return err
 			}
@@ -210,7 +222,7 @@ func APIKeys() *Resource[models.APIKey] {
 				WHERE id = ?`,
 				record.Platform, record.Label, record.BaseURL, boolToInt(record.Enabled),
 				record.EncryptedKey, record.IV, record.AuthTag,
-				record.MonthlyRequestCap, record.MonthlyTokenCap, record.ID)
+				capValue(record.MonthlyRequestCap), capValue(record.MonthlyTokenCap), record.ID)
 			return err
 		}).
 		Table(func(k *models.APIKey) *table.Table {
@@ -227,8 +239,12 @@ func APIKeys() *Resource[models.APIKey] {
 				table.NewTextColumn(&k.Status).Label("Estado"),
 				table.NewTextColumn(&k.LastCheckedAt).Label("Probada"),
 				table.NewTextColumn(&k.LastHealthError).Label("Error de salud"),
-				table.NewTextColumn(&k.MonthlyRequestCap).Label("Cap req/mes"),
-				table.NewTextColumn(&k.MonthlyTokenCap).Label("Cap tok/mes"),
+				table.NewComputedTextColumn("monthly_request_cap_label", func(_ context.Context, record *models.APIKey) string {
+					return capLabel(record.MonthlyRequestCap)
+				}).Label("Cap req/mes"),
+				table.NewComputedTextColumn("monthly_token_cap_label", func(_ context.Context, record *models.APIKey) string {
+					return capLabel(record.MonthlyTokenCap)
+				}).Label("Cap tok/mes"),
 				table.NewToggleColumn(&k.Enabled).Label("Habilitada"),
 				table.NewTextColumn(&k.BaseURL).Label("Base URL"),
 				table.NewTextColumn(&k.CreatedAt).Label("Creada").Sortable(),
@@ -242,6 +258,153 @@ func APIKeys() *Resource[models.APIKey] {
 			action.NewEditAction(),
 			action.NewDeleteAction(),
 		)
+}
+
+// applyAPIKeyValues / applyProfileValues copy the form's submitted
+// column values onto the stored record Halogen passes to
+// SaveRecordFunc. Only form columns are applied; the encrypted
+// triple and other stored columns stay as they are.
+func applyAPIKeyValues(record *models.APIKey, values db.Values) {
+	if v, ok := values["platform"]; ok {
+		record.Platform = valueString(v)
+	}
+	if v, ok := values["label"]; ok {
+		record.Label = valueString(v)
+	}
+	if v, ok := values["base_url"]; ok {
+		record.BaseURL = valueStringPtr(v)
+	}
+	if v, ok := values["enabled"]; ok {
+		record.Enabled = valueBool(v)
+	}
+	if v, ok := values["monthly_request_cap"]; ok {
+		record.MonthlyRequestCap = valueInt64Ptr(v)
+	}
+	if v, ok := values["monthly_token_cap"]; ok {
+		record.MonthlyTokenCap = valueInt64Ptr(v)
+	}
+}
+
+func applyProfileValues(record *models.Profile, values db.Values) {
+	if v, ok := values["name"]; ok {
+		record.Name = valueString(v)
+	}
+	if v, ok := values["emoji"]; ok {
+		record.Emoji = valueString(v)
+	}
+	if v, ok := values["color"]; ok {
+		record.Color = valueString(v)
+	}
+	if v, ok := values["is_favorite"]; ok {
+		record.IsFavorite = valueBool(v)
+	}
+	if v, ok := values["sort_order"]; ok {
+		record.SortOrder = valueInt64(v)
+	}
+	if v, ok := values["auto_include_new_models"]; ok {
+		record.AutoIncludeNewModels = valueBool(v)
+	}
+	if v, ok := values["routing_strategy"]; ok {
+		record.RoutingStrategy = valueStringPtr(v)
+	}
+	if v, ok := values["include_keywords"]; ok {
+		record.IncludeKeywords = valueStringPtr(v)
+	}
+	if v, ok := values["exclude_keywords"]; ok {
+		record.ExcludeKeywords = valueStringPtr(v)
+	}
+}
+
+func valueString(v any) string {
+	switch t := v.(type) {
+	case nil:
+		return ""
+	case string:
+		return t
+	case *string:
+		if t == nil {
+			return ""
+		}
+		return *t
+	default:
+		return fmt.Sprint(t)
+	}
+}
+
+func valueStringPtr(v any) *string {
+	switch t := v.(type) {
+	case nil:
+		return nil
+	case string:
+		return &t
+	case *string:
+		return t
+	default:
+		s := fmt.Sprint(t)
+		return &s
+	}
+}
+
+func valueBool(v any) bool {
+	switch t := v.(type) {
+	case bool:
+		return t
+	case int64:
+		return t != 0
+	case int:
+		return t != 0
+	case float64:
+		return t != 0
+	case string:
+		return t == "1" || t == "true"
+	default:
+		return false
+	}
+}
+
+func valueInt64(v any) int64 {
+	switch t := v.(type) {
+	case int64:
+		return t
+	case int:
+		return int64(t)
+	case float64:
+		return int64(t)
+	case *int64:
+		if t == nil {
+			return 0
+		}
+		return *t
+	default:
+		return 0
+	}
+}
+
+func valueInt64Ptr(v any) *int64 {
+	if v == nil {
+		return nil
+	}
+	if t, ok := v.(*int64); ok {
+		return t
+	}
+	n := valueInt64(v)
+	return &n
+}
+
+// capValue converts an optional form cap to its stored form:
+// empty (nil) or negative means no cap, stored as 0.
+func capValue(cap *int64) int64 {
+	if cap == nil || *cap < 0 {
+		return 0
+	}
+	return *cap
+}
+
+func capLabel(cap *int64) string {
+	if cap == nil || *cap <= 0 {
+		return "sin límite"
+	}
+	return fmt.Sprintf("%d", *cap)
 }
 
 func boolToInt(b bool) int {
@@ -285,10 +448,11 @@ func encryptPlainKey(ctx context.Context, record *models.APIKey, creating bool) 
 // the profile's chain (profile_models). Names follow the
 // original's rules (1-20 chars, letters/digits/-/_ , reserved
 // names refused); the default/builtin profile cannot be renamed
-// or deleted. routing_strategy is stored as the original's enum
-// but gollm-api routing is priority-order only for now (the
-// original's balanced/smartest/fastest/reliable scoring is not
-// replicated; documented in PROYECTO.md §21).
+// or deleted. routing_strategy is the original's enum and now
+// scores the chain (internal/llmapi/routing.go, PROYECTO.md §26):
+// priority = manual order demoted by live failure penalties, the
+// presets = the original's bandit formula over measured stats.
+// include/exclude keywords filter candidates at routing time.
 func Profiles() *Resource[models.Profile] {
 	return panels.NewResource[models.Profile]().
 		Slug("profiles").
@@ -311,12 +475,15 @@ func Profiles() *Resource[models.Profile] {
 				form.NewTextInput(&p.SortOrder).Label("Orden").Integer(),
 				form.NewToggle(&p.AutoIncludeNewModels).Label("Incluir modelos nuevos"),
 				form.NewTextInput(&p.RoutingStrategy).Label("Estrategia (routing_strategy)").
-					HelperText("priority, balanced, smartest, fastest o reliable; vacío hereda. Hoy GoLLM-API rutea siempre por prioridad del perfil."),
-				form.NewTextInput(&p.IncludeKeywords).Label("Incluir keywords"),
-				form.NewTextInput(&p.ExcludeKeywords).Label("Excluir keywords"),
+					HelperText("priority (orden manual), balanced, smartest, fastest o reliable (scoring del original sobre fiabilidad/velocidad/inteligencia medidas); vacío = priority."),
+				form.NewTextInput(&p.IncludeKeywords).Label("Incluir keywords").HelperText("Separadas por comas; si hay alguna, solo rutean modelos cuyo id contenga una (sin distinguir mayúsculas)."),
+				form.NewTextInput(&p.ExcludeKeywords).Label("Excluir keywords").HelperText("Separadas por comas; los modelos cuyo id contenga una nunca rutean en este perfil."),
 			)
 		}).
 		CreateRecordFunc(func(ctx context.Context, record *models.Profile) (*models.Profile, error) {
+			if err := normalizeProfileRouting(record); err != nil {
+				return nil, err
+			}
 			if err := validateProfileName(ctx, record.Name, 0); err != nil {
 				return nil, err
 			}
@@ -342,7 +509,11 @@ func Profiles() *Resource[models.Profile] {
 				FROM fallback_config ORDER BY priority ASC`, record.ID)
 			return record, err
 		}).
-		SaveRecordFunc(func(ctx context.Context, record *models.Profile, _ db.Values) error {
+		SaveRecordFunc(func(ctx context.Context, record *models.Profile, values db.Values) error {
+			applyProfileValues(record, values)
+			if err := normalizeProfileRouting(record); err != nil {
+				return err
+			}
 			var currentType, currentName string
 			err := db.From(ctx).QueryRowContext(ctx,
 				"SELECT type, name FROM profiles WHERE id = ?", record.ID).Scan(&currentType, &currentName)
@@ -385,6 +556,46 @@ func Profiles() *Resource[models.Profile] {
 			action.NewEditAction(),
 			action.NewDeleteAction(),
 		)
+}
+
+// normalizeProfileRouting validates/normalizes the strategy enum
+// and keyword rules (original caps: 20 keywords, 40 chars each;
+// stored normalized, comma-joined, lowercased; empty = NULL).
+func normalizeProfileRouting(record *models.Profile) error {
+	strategy := ""
+	if record.RoutingStrategy != nil {
+		strategy = strings.ToLower(strings.TrimSpace(*record.RoutingStrategy))
+	}
+	if !llmapi.ValidRoutingStrategy(strategy) {
+		return fmt.Errorf("estrategia no válida: usa priority, balanced, smartest, fastest o reliable (o déjala vacía)")
+	}
+	if strategy == "" {
+		record.RoutingStrategy = nil
+	} else {
+		record.RoutingStrategy = &strategy
+	}
+	for _, field := range []**string{&record.IncludeKeywords, &record.ExcludeKeywords} {
+		value := ""
+		if *field != nil {
+			value = **field
+		}
+		words := llmapi.ParseKeywords(value)
+		if len(words) > 20 {
+			return fmt.Errorf("máximo 20 keywords por regla")
+		}
+		for _, word := range words {
+			if len([]rune(word)) > 40 {
+				return fmt.Errorf("cada keyword puede tener hasta 40 caracteres")
+			}
+		}
+		if len(words) == 0 {
+			*field = nil
+		} else {
+			joined := strings.Join(words, ", ")
+			*field = &joined
+		}
+	}
+	return nil
 }
 
 var reservedProfileNames = map[string]bool{

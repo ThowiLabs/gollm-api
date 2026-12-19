@@ -41,22 +41,25 @@ func (CatalogModel) TableName() string { return "models" }
 // the clear key through an extra form input that encrypts on save
 // and is never shown back.
 type APIKey struct {
-	ID                int64   `json:"id"`
-	Platform          string  `json:"platform"`
-	Label             string  `json:"label" db:",default"`
-	EncryptedKey      string  `json:"-" db:",default"`
-	IV                string  `json:"-" db:",default"`
-	AuthTag           string  `json:"-" db:",default"`
-	Status            string  `json:"status" db:",default"`
-	Enabled           bool    `json:"enabled" db:",default"`
-	CreatedAt         string  `json:"created_at"`
-	LastCheckedAt     *string `json:"last_checked_at"`
-	BaseURL           *string `json:"base_url"`
-	LastHealthError   *string `json:"last_health_error"`
-	ModelScopeJSON    *string `json:"model_scope_json"`
-	GroupLabel        *string `json:"group_label"`
-	MonthlyRequestCap int64   `json:"monthly_request_cap" db:",default"`
-	MonthlyTokenCap   int64   `json:"monthly_token_cap" db:",default"`
+	ID              int64   `json:"id"`
+	Platform        string  `json:"platform"`
+	Label           string  `json:"label" db:",default"`
+	EncryptedKey    string  `json:"-" db:",default"`
+	IV              string  `json:"-" db:",default"`
+	AuthTag         string  `json:"-" db:",default"`
+	Status          string  `json:"status" db:",default"`
+	Enabled         bool    `json:"enabled" db:",default"`
+	CreatedAt       string  `json:"created_at"`
+	LastCheckedAt   *string `json:"last_checked_at"`
+	BaseURL         *string `json:"base_url"`
+	LastHealthError *string `json:"last_health_error"`
+	ModelScopeJSON  *string `json:"model_scope_json"`
+	GroupLabel      *string `json:"group_label"`
+	// Monthly caps are pointers so the panel form can leave them
+	// empty (optional: empty = no cap). The column stores 0 for
+	// no cap, like the original; the save path converts nil to 0.
+	MonthlyRequestCap *int64  `json:"monthly_request_cap" db:",default"`
+	MonthlyTokenCap   *int64  `json:"monthly_token_cap" db:",default"`
 	LastHealthyAt     *string `json:"last_healthy_at"`
 	VerificationBasis *string `json:"verification_basis"`
 }

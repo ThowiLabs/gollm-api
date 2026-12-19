@@ -120,6 +120,17 @@ func Options() laravel.Options {
 			// too. Cheap when already seeded.
 			if seedDB, err := freellmdb.Open(path); err == nil {
 				inserted, err := llmapi.EnsureTokenHarborModels(context.Background(), seedDB)
+				if err == nil {
+					// Repair profile chains that predate a seeded
+					// or synced model (Default follows the whole
+					// catalog): without this, auto:Default misses
+					// models plain auto can route to.
+					var backfilled int
+					backfilled, err = llmapi.EnsureAllModelsInProfiles(context.Background(), seedDB)
+					if err == nil && backfilled > 0 {
+						slog.Info("profile chains backfilled on boot", "db", path, "count", backfilled)
+					}
+				}
 				seedDB.Close()
 				if err != nil {
 					slog.Warn("tokenharbor models not seeded", "db", path, "error", err)

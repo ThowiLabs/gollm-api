@@ -31,26 +31,116 @@ import (
 )
 
 // Meta is the routing info stored on an assistant bubble, mirroring
-// the original's ChatMessage.meta (the fields gollm-api fills).
+// the original's ChatMessage.meta. The fields gollm-api fills are
+// typed; everything else the original may have stored (fallbackAttempts,
+// fusionPanel, fusionJudge, webSearch, and any future field) rides in
+// Extra verbatim, so a conversation saved by the original survives a
+// round-trip through gollm-api unchanged. The one exception is
+// fusionStreaming, which the original itself strips before saving
+// (toStoredMessages): a stored message is finished by definition.
 type Meta struct {
-	Platform string `json:"platform,omitempty"`
-	Model    string `json:"model,omitempty"`
-	Latency  int64  `json:"latency,omitempty"`
+	Platform string                     `json:"platform,omitempty"`
+	Model    string                     `json:"model,omitempty"`
+	Latency  int64                      `json:"latency,omitempty"`
+	Extra    map[string]json.RawMessage `json:"-"`
+}
+
+func (m *Meta) UnmarshalJSON(data []byte) error {
+	type plain Meta
+	var v plain
+	if err := json.Unmarshal(data, &v); err != nil {
+		return err
+	}
+	*m = Meta(v)
+	var all map[string]json.RawMessage
+	if err := json.Unmarshal(data, &all); err != nil {
+		return err
+	}
+	for _, known := range []string{"platform", "model", "latency", "fusionStreaming"} {
+		delete(all, known)
+	}
+	if len(all) > 0 {
+		m.Extra = all
+	}
+	return nil
+}
+
+func (m Meta) MarshalJSON() ([]byte, error) {
+	type plain Meta
+	raw, err := json.Marshal(plain(m))
+	if err != nil {
+		return nil, err
+	}
+	if len(m.Extra) == 0 {
+		return raw, nil
+	}
+	var all map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &all); err != nil {
+		return nil, err
+	}
+	for k, v := range m.Extra {
+		if k == "fusionStreaming" {
+			continue
+		}
+		all[k] = v
+	}
+	return json.Marshal(all)
 }
 
 // Message is one transcript bubble, the original's ChatMessage
-// shape. Unknown fields a conversation saved by the original may
-// carry (fusion traces, web search) are not modeled here; saving
-// from gollm-api rewrites the transcript with the fields below,
-// which is the same loss the original's strict save schema applies
-// to fields it does not know.
+// shape. Unknown fields ride in Extra verbatim (see Meta); the
+// ephemeral streaming/pauseInfo flags are dropped, exactly like the
+// original's toStoredMessages.
 type Message struct {
-	Role      string   `json:"role"`
-	Content   string   `json:"content"`
-	Images    []string `json:"images,omitempty"`
-	IsError   bool     `json:"isError,omitempty"`
-	Reasoning string   `json:"reasoning,omitempty"`
-	Meta      *Meta    `json:"meta,omitempty"`
+	Role      string                     `json:"role"`
+	Content   string                     `json:"content"`
+	Images    []string                   `json:"images,omitempty"`
+	IsError   bool                       `json:"isError,omitempty"`
+	Reasoning string                     `json:"reasoning,omitempty"`
+	Meta      *Meta                      `json:"meta,omitempty"`
+	Extra     map[string]json.RawMessage `json:"-"`
+}
+
+func (m *Message) UnmarshalJSON(data []byte) error {
+	type plain Message
+	var v plain
+	if err := json.Unmarshal(data, &v); err != nil {
+		return err
+	}
+	*m = Message(v)
+	var all map[string]json.RawMessage
+	if err := json.Unmarshal(data, &all); err != nil {
+		return err
+	}
+	for _, known := range []string{"role", "content", "images", "isError", "reasoning", "meta", "streaming", "pauseInfo"} {
+		delete(all, known)
+	}
+	if len(all) > 0 {
+		m.Extra = all
+	}
+	return nil
+}
+
+func (m Message) MarshalJSON() ([]byte, error) {
+	type plain Message
+	raw, err := json.Marshal(plain(m))
+	if err != nil {
+		return nil, err
+	}
+	if len(m.Extra) == 0 {
+		return raw, nil
+	}
+	var all map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &all); err != nil {
+		return nil, err
+	}
+	for k, v := range m.Extra {
+		if k == "streaming" || k == "pauseInfo" {
+			continue
+		}
+		all[k] = v
+	}
+	return json.Marshal(all)
 }
 
 // Conversation is one playground_conversations row with its
@@ -306,6 +396,30 @@ func (s *Service) Delete(ctx context.Context, id int64) error {
 	return nil
 }
 
+// Rename retitles one conversation (the sidebar pencil). Same cap
+// as the original's save schema (MAX_TITLE_LEN 200); updated_at_ms
+// moves, like the original's PUT. A renamed conversation keeps its
+// title forever: save only auto-titles an empty title.
+func (s *Service) Rename(ctx context.Context, id int64, title string) error {
+	title = strings.TrimSpace(title)
+	if title == "" {
+		return fmt.Errorf("playground: el título no puede quedar vacío")
+	}
+	if len([]rune(title)) > 200 {
+		return fmt.Errorf("playground: el título supera 200 caracteres")
+	}
+	res, err := s.Q.ExecContext(ctx,
+		"UPDATE playground_conversations SET title = ?, updated_at_ms = ? WHERE id = ?",
+		title, s.now().UnixMilli(), id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (s *Service) save(ctx context.Context, c *Conversation) error {
 	if c.Messages == nil {
 		c.Messages = []Message{}
@@ -391,7 +505,30 @@ type SendRequest struct {
 	// stored once by SHA-256, transcript holds "attachment:<sha>".
 	Images []string   `json:"images,omitempty"`
 	Files  []TextFile `json:"files,omitempty"`
+	// PDFs are base64 (or data URI) documents whose text is
+	// extracted in Go (pdf.go) and inlined like a text file.
+	PDFs []PDFFile `json:"pdfs,omitempty"`
+	// EditIndex, when set, edits the stored user message at that
+	// index: the conversation truncates from there, Content is the
+	// edited text, and the original message's image attachments
+	// are preserved (new Images/Files/PDFs may ride along).
+	EditIndex *int `json:"editIndex,omitempty"`
+	// Regenerate drops the last assistant message and answers the
+	// same history again, replacing it instead of appending a
+	// duplicate turn. Content is ignored.
+	Regenerate bool `json:"regenerate,omitempty"`
 }
+
+// PDFFile is one attached PDF: name plus base64 bytes (a
+// data:application/pdf;base64 URI is also accepted).
+type PDFFile struct {
+	Name string `json:"name"`
+	Data string `json:"data"`
+}
+
+// MaxPDFBytes caps one attached PDF's decoded size; the extracted
+// text is capped at MaxTextFileBytes inline, like a text file.
+const MaxPDFBytes = 10 << 20
 
 // MaxAttachmentBytes matches the original's per-image cap
 // (server/src/services/playground-attachments.ts); the composer
@@ -508,8 +645,19 @@ type Event struct {
 // original. The conversation row is created before the upstream
 // call so the page learns its id in the start event.
 func (s *Service) Send(ctx context.Context, req SendRequest, emit func(Event) error) error {
-	if strings.TrimSpace(req.Content) == "" && len(req.Images) == 0 && len(req.Files) == 0 {
+	if req.EditIndex != nil && req.Regenerate {
+		return fmt.Errorf("playground: editar y regenerar a la vez no tiene sentido")
+	}
+	if !req.Regenerate && strings.TrimSpace(req.Content) == "" && len(req.Images) == 0 && len(req.Files) == 0 && len(req.PDFs) == 0 && req.EditIndex == nil {
 		return fmt.Errorf("playground: empty message")
+	}
+	if req.Regenerate {
+		// Same history, new answer: composer attachments and text
+		// do not ride along.
+		req.Content, req.Images, req.Files, req.PDFs = "", nil, nil, nil
+	}
+	if (req.EditIndex != nil || req.Regenerate) && req.ConversationID <= 0 {
+		return fmt.Errorf("playground: editar/regenerar necesita una conversación guardada")
 	}
 	if len(req.Content) > 200_000 || len(req.SystemPrompt) > 32_000 || len(req.Model) > 200 {
 		return fmt.Errorf("playground: message, system prompt or model too long")
@@ -532,6 +680,30 @@ func (s *Service) Send(ctx context.Context, req SendRequest, emit func(Event) er
 	} else {
 		conv = &Conversation{Messages: []Message{}}
 	}
+	// Edit/regenerate truncate the stored transcript before the
+	// new turn is built, exactly like chat UIs: editing a user
+	// message drops everything after it; regenerating drops only
+	// the last assistant reply.
+	var preservedImages []string
+	if req.EditIndex != nil {
+		idx := *req.EditIndex
+		if idx < 0 || idx >= len(conv.Messages) || conv.Messages[idx].Role != "user" {
+			return fmt.Errorf("playground: el mensaje a editar no existe o no es tuyo")
+		}
+		preservedImages = conv.Messages[idx].Images
+		if strings.TrimSpace(req.Content) == "" && len(preservedImages) == 0 &&
+			len(req.Images) == 0 && len(req.Files) == 0 && len(req.PDFs) == 0 {
+			return fmt.Errorf("playground: empty message")
+		}
+		conv.Messages = conv.Messages[:idx]
+	}
+	if req.Regenerate {
+		last := len(conv.Messages) - 1
+		if last < 1 || conv.Messages[last].Role != "assistant" {
+			return fmt.Errorf("playground: no hay respuesta del asistente que regenerar")
+		}
+		conv.Messages = conv.Messages[:last]
+	}
 	conv.Model = &model
 	if req.SystemPrompt != "" {
 		conv.SystemPrompt = &req.SystemPrompt
@@ -539,6 +711,9 @@ func (s *Service) Send(ctx context.Context, req SendRequest, emit func(Event) er
 		conv.SystemPrompt = nil
 	}
 	content := req.Content
+	if req.Regenerate {
+		content = ""
+	}
 	for _, file := range req.Files {
 		if len(file.Content) > MaxTextFileBytes {
 			return fmt.Errorf("playground: el archivo %s supera %d KB de texto", file.Name, MaxTextFileBytes/1000)
@@ -552,11 +727,33 @@ func (s *Service) Send(ctx context.Context, req SendRequest, emit func(Event) er
 		}
 		content += "📎 " + name + ":\n```\n" + file.Content + "\n```"
 	}
+	if len(req.PDFs) > 4 {
+		return fmt.Errorf("playground: máximo 4 PDF por mensaje")
+	}
+	for _, pdf := range req.PDFs {
+		name := strings.TrimSpace(pdf.Name)
+		if name == "" || len(name) > 200 {
+			name = "documento.pdf"
+		}
+		text, err := extractPDFAttachment(pdf.Data)
+		if err != nil {
+			return fmt.Errorf("playground: %s: %w", name, err)
+		}
+		if content != "" {
+			content += "\n\n"
+		}
+		content += "📎 " + name + ":\n```\n" + text + "\n```"
+	}
 	refs, err := s.storeImages(ctx, req.Images)
 	if err != nil {
 		return err
 	}
-	conv.Messages = append(conv.Messages, Message{Role: "user", Content: content, Images: refs})
+	if !req.Regenerate {
+		// Edited message keeps its original image attachments,
+		// ahead of any newly attached ones.
+		refs = append(append([]string{}, preservedImages...), refs...)
+		conv.Messages = append(conv.Messages, Message{Role: "user", Content: content, Images: refs})
+	}
 	if err := s.save(ctx, conv); err != nil {
 		return err
 	}

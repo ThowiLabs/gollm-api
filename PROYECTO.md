@@ -1742,3 +1742,206 @@ contraseñas en ningún log.
 - **Endpoints de conexión** en la sección Key unificada de Cuenta, como en el original: Base URL OpenAI-compatible (origen actual + `/v1`) y Base URL Anthropic (origen actual sin `/v1`), cada una con botón Copiar, construidas en el navegador desde `location.origin` (localhost:8099 hoy, dominio en VPS mañana, nada hardcodeado), más la receta Base URL / API Key / Modelo `auto`.
 - **Marca visible «GoLLM-API»** con esa capitalización: BrandName y título del dashboard, login, títulos y sidebar de Playground/Datos/Uso/Cuenta y shell. Carpeta, binario, módulo, comandos y rutas no se renombran.
 - **Control de versiones (orden del dueño, 2026-12-19)**: repo git fresco propio de GoLLM-API, sin arrastrar el historial del esqueleto laravel/go (origen: clon de `laravel/go` rama `0.x` commit `595768d`, §12). Cada ronda/cambio verificado = commit; **sin push salvo orden expresa**. `.gitignore` excluye `.env`, `storage/` (BDs, binario, logs, `.encryption-key`, artefactos), `*.db*`, `*.exe`, `node_modules`.
+## 26. Playground completo, estrategias de perfil y caps opcionales (2026-12-19)
+
+### Markdown en el playground
+
+- Render **server-side**: `POST /playground/render {text}` (con sesión,
+  límite 1 MB) devuelve HTML saneado. Motor goldmark GFM (tablas,
+  strikethrough, task lists, linkify) sin `html.WithUnsafe` —el HTML
+  crudo del modelo se omite— más bluemonday con allowlist como
+  segundo sanitizador: solo p/br/hr/h1-h6/ul/ol/li/blockquote/pre/code/
+  em/strong/del/s/tabla/a/input checkbox deshabilitado; enlaces solo
+  http/https/mailto con `rel="nofollow noreferrer noopener"`; **sin
+  `<img>`** (píxel de rastreo; se pierde el alt, deliberado).
+- La página pinta las burbujas del asistente (historial y streaming)
+  vía ese endpoint; usuario y razonamiento siguen en texto plano y
+  cualquier error de render vuelve a texto plano. En streaming se
+  re-renderiza el acumulado con throttle de 300 ms y guard de
+  secuencia, con render final al `done`, para no romper el formato al
+  completar. Cada bloque de código lleva botón «Copiar»/«Copiado».
+
+### Adjuntos PDF
+
+- Parser mínimo puro Go, sin dependencia nueva
+  (`internal/playground/pdf.go`): streams FlateDecode y sin comprimir,
+  operadores Tj/TJ/`'`/`"`, saltos Td/TD/T*/Tm/ET, strings literales
+  con escapes/octal y paréntesis anidados, hex strings, UTF-16BE con
+  BOM, WinAnsi y **ToUnicode CMaps** (beginbfchar/beginbfrange,
+  códigos de 1 y 2 bytes); en TJ un gap < −250 cuenta como espacio.
+- Límites documentados en el código: sin OCR —un PDF escaneado sin
+  capa de texto da error claro («no se encontró texto extraíble»)—,
+  sin reconstrucción de layout (orden de stream), PDF cifrado
+  (`/Encrypt`) rechazado y encodings exóticos sin ToUnicode pueden
+  salir mal.
+- Máx 4 PDF por mensaje y 10 MB decodificados por PDF; el texto
+  extraído se capa a 100 KB (corte seguro en runes, con marca de
+  truncado) y va inline igual que un archivo de texto
+  (`📎 nombre.pdf:` + bloque), así que persiste en el transcript sin
+  cambio de esquema —el original no tiene PDF—. Chip con icono
+  `file-type`, nombre y tamaño; `accept` incluye
+  `application/pdf,.pdf`.
+
+### Renombrar conversación y meta round-trip
+
+- Botón lápiz en cada fila de conversación; `PUT
+  /playground/conversations/{id} {title}` (como el PUT del original):
+  trim, vacío rechazado, máx 200 runes, mueve `updated_at_ms`,
+  401/400/404 según el caso. Persiste en `playground_conversations`.
+- `Message` y `Meta` conservan verbatim todo campo desconocido
+  (`Extra map[string]json.RawMessage` con marshal/unmarshal propios):
+  `fallbackAttempts`, `fusionPanel`, `fusionJudge`, `webSearch` y
+  campos futuros sobreviven al guardar y recargar. Solo se descartan
+  los efímeros que el original también quita al almacenar:
+  `streaming`, `pauseInfo` y `meta.fusionStreaming`.
+
+### Estrategias de perfil y keywords
+
+- `routing_strategy` ya rutea en `auto:<perfil>` con la fórmula del
+  original (`server/src/services/scoring.ts` + `router.ts`):
+  presets balanced {.50,.25,.25}, smartest {.35,.10,.55}, fastest
+  {.35,.55,.10}, reliable {.70,.15,.15} sobre
+  (fiabilidad, velocidad, inteligencia);
+  `effective = base × headroom × rateLimitFactor`. Fiabilidad =
+  Thompson draw de Beta(éxitos+1, fallos+1) con stats de 7 días,
+  decay half-life 2 días, excluyendo `canceled` y fallos
+  `key_scoped`. Velocidad = throughput `1-exp(-tok/s/60)` (0.6) +
+  TTFB (0.4; 1 si ≤300 ms, 0 si ≥5000 ms), prior 0.6 sin medir.
+  Inteligencia = `tier*1000 - sqrt(rank)*31` normalizada min-max en
+  la cadena. Headroom = el peor entre presupuesto mensual
+  (`parseBudget(monthly_token_budget)` × keys utilizables vs tokens
+  del mes; `parseBudget` portado con sus reglas de unidades) y
+  ventana rate-limit (utilización rpm/rpd/tpm/tpd de la key con más
+  headroom): 1 si queda ≥20%, lineal hasta 0.1 en 0. Penalización
+  viva en memoria como el original: 429 = +3 posiciones, otro fallo
+  upstream = +1, éxito = −1, cap 10, decay 1 cada 2 min;
+  `rateLimitFactor` 1..0.4. `priority` (y vacío/desconocida) = rank
+  denso + penalización. Después siguen el filtro de key utilizable y
+  la preferencia de visión existentes, preservando el orden.
+- Keywords include/exclude se aplican al elegir candidatos:
+  substrings case-insensitive del `model_id`, sin regex; con include,
+  solo rutean coincidencias; exclude veta siempre. Si la regla deja
+  0 candidatos habiendo cadena, 503 `profile_keywords_empty`. El
+  panel valida y normaliza al guardar (enum de estrategia,
+  minúsculas, dedupe, máx 20 keywords de 40 chars, vacío = NULL).
+- **Desviaciones frente al original** (documentadas en el código):
+  solo el preset del perfil —sin estrategia global/custom/decision/
+  peak-hours/task-type/community prior/explore/reliability floor;
+  vacío = priority, no hereda el `balanced` global—; los timeouts no
+  arrastran el eje de velocidad; las keywords filtran candidatos al
+  rutear en vez de aplicar membresía de cadena (más estricto con
+  filas manuales que no coinciden, no añade coincidencias ausentes;
+  exclude solo sí filtra); la elegibilidad de keys para headroom es
+  simplificada (habilitadas, sin scope de modelo).
+
+### Caps mensuales opcionales (corrección del dueño)
+
+- «Cap mensual de peticiones» y «Cap mensual de tokens» ya no
+  bloquean el guardado: son opcionales, vacío = sin cap (se guarda
+  0), con placeholder y ayuda «Opcional, vacío = sin límite», como
+  el original, que no pide datos que el usuario no conoce (caso
+  TokenHarbor). Mecanismo: los campos del modelo pasan a `*int64`
+  (nullable ⇒ Halogen no exige valor en el number input; props
+  verificadas `"nullable":true,"required":false`), `Integer().
+  MinValue(0)`, y el guardado convierte nil/negativo a 0. La tabla
+  muestra «sin límite».
+- **Bug latente encontrado al verificar la edición**: Halogen pasa a
+  `SaveRecordFunc` el registro **como está almacenado** más los
+  valores nuevos del formulario en `db.Values`; el código ignoraba
+  `values` y re-guardaba la fila vieja, así que editar una API key
+  o un perfil no cambiaba nada (303 sin error). Corregido aplicando
+  los valores del formulario sobre el registro antes de guardar
+  (`applyAPIKeyValues`/`applyProfileValues` en `admin/resources.go`).
+
+### Bug auto:Default sin key utilizable (diagnóstico y raíz)
+
+- Síntoma en vivo: «Auto · perfil Default» respondía «ningún modelo
+  del perfil Default tiene una API key utilizable» con key
+  TokenHarbor válida, mientras el `auto` pelado sí ruteaba.
+  Diagnóstico en BD real (solo lectura): Default
+  (`auto_include_new_models = 1`) tenía cadena de 108 modelos —los
+  del catálogo original— y **ningún** modelo TokenHarbor en
+  `profile_models`; los 4 `:free` sembrados (ids 152-155) solo
+  estaban en `fallback_config` (prioridades 138-141), y las únicas
+  keys eran 3 de TokenHarbor. La cadena del perfil no veía ningún
+  modelo con key.
+- Raíz: faltaba el backfill del original
+  (`services/profile-models.ts`: `ensureModelInProfiles` /
+  `ensureAllModelsInProfiles`, llamados al registrar modelos y tras
+  cada catalog sync). Existía en `internal/portability` para
+  import/catalog, pero el sembrado TokenHarbor y el arranque no lo
+  llamaban.
+- Corrección: el backfill vive ahora en `internal/llmapi`
+  (`profiles.go`, una sola implementación; portability delega) y se
+  llama al sembrar cada modelo TokenHarbor (boot y sync de
+  allowance en runtime) y en cada arranque
+  (`EnsureAllModelsInProfiles` tras el sembrado), reparando BDs
+  existentes. Semántica del original: entran las cadenas con
+  `auto_include_new_models = 1` y las que tienen regla de keywords
+  (solo coincidencias); una cadena curada sin regla no se rellena;
+  las filas existentes no se tocan (apagado a mano sigue apagado);
+  los nuevos se añaden tras las prioridades actuales con el
+  `enabled`/`disabled_by_retirement` de su fila fallback.
+
+### Editar mensajes y regenerar
+
+- **Editar** (icono lápiz en cada mensaje propio): textarea en la
+  burbuja, «Guardar y reenviar» trunca la conversación desde ese
+  mensaje —DOM y servidor (`editIndex` en `POST /playground/chat`)—
+  y responde de nuevo, como los chats. Los adjuntos de imagen del
+  mensaje editado se conservan (`attachment:<sha256>` sigue en el
+  transcript); el texto inline de archivos/PDF forma parte del
+  contenido editable. Editar un mensaje que no es propio o fuera de
+  rango es error claro.
+- **Regenerar** (icono `refresh-cw` en la última respuesta):
+  `regenerate: true` descarta solo la última respuesta del
+  asistente y contesta la misma historia, reemplazándola sin
+  duplicar el historial. Adjuntos/texto del composer no viajan.
+- Todo persiste en `playground_conversations` en el formato
+  original; al terminar cada turno la página recarga la
+  conversación guardada para que índices y acciones queden exactos.
+
+### Verificación (números exactos)
+
+- `go vet ./...` limpio. `go test ./... -count=1`: todo `ok` salvo el
+  fallo preexistente `TestTheWelcomePageRenders` en
+  `app/tests/feature` (welcome/Inertia, §22). Paquetes tocados
+  (`internal/playground`, `internal/llmapi`, `handlers/playground`,
+  `admin`, `internal/portability`): **67 PASS, 0 FAIL**, incluidos
+  markdown que sanitiza,
+  PDF texto/ToUnicode/inline + escaneado con error, rename que
+  persiste, meta round-trip, estrategias que ordenan distinto a
+  prioridad, keywords que filtran, `ParseBudget`, ciclo de
+  penalización, caps opcionales, sembrados que entran a la cadena
+  Default (y backfill que respeta curados/keywords/apagados a
+  mano), editar que trunca conservando adjuntos y regenerar que
+  reemplaza sin duplicar.
+- Binario estático `CGO_ENABLED=0`, `-ldflags "-s -w"`:
+  **73.342.976 bytes** (copia y real, mismo tamaño).
+- En vivo sobre **copia** de la BD real (puerto 8101, keys reales
+  deshabilitadas en la copia, mock OpenAI-compatible en 18099; sin
+  gastar cuota real): login demo 302; `/playground` 200 con
+  marcadores `application/pdf`, `/playground/render`, «Renombrar»,
+  `codewrap`, `file-type`; render sanitiza (`<h1>T</h1>`, sin
+  `<script>` ni `javascript:`); chat con PDF en streaming hasta
+  `done` y el mock vio el texto extraído y el nombre
+  `informe.pdf`; rename por HTTP 200 y persiste en la lista;
+  continuar una conversación con meta conserva `fusionPanel`,
+  `fusionJudge`, `webSearch` y `fallbackAttempts` en BD;
+  `auto:r26` (fastest + include `flash`) sirvió `mock-quick-flash`
+  —reordenó sobre el orden manual y las keywords excluyeron al
+  modelo Frontier sin «flash»—; crear key TokenHarbor sin caps
+  guarda con caps 0/0; editar sin caps guarda, editar con caps
+  100/5000 guarda y vaciarlos vuelve a 0/0; editar perfil guarda
+  estrategia y keywords (y se restauró). Copia y mock apagados al
+  terminar.
+- BD real relanzada con el binario nuevo en 127.0.0.1:8099 y
+  **dejada corriendo**: `/up` 200, login demo 302→/admin,
+  `/playground` 200, `/admin` 200, `/admin/api-keys/create` 200 con
+  «Opcional, vacío = sin límite». Sin chatear contra providers
+  reales.
+- Sin captura visual: no hay navegador headless en la ThinkPad;
+  verificación en markup/props como en rondas previas. Pendientes:
+  PDF sin OCR ni layout, estrategia global/custom/decision del
+  original no implementadas, búsqueda sigue aparcada hasta que el
+  dueño la pida.

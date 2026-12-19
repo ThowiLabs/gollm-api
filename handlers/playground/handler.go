@@ -138,6 +138,57 @@ func DeleteConversation(r *web.Request) *web.Response {
 	return web.JSON(map[string]bool{"success": true})
 }
 
+// RenameConversation retitles one conversation (PUT, like the
+// original's update: a rename never re-sends the transcript).
+func RenameConversation(r *web.Request) *web.Response {
+	if currentUser(r) == nil {
+		return jsonError(http.StatusUnauthorized, "Inicia sesión primero.")
+	}
+	id, err := r.PathInt("id")
+	if err != nil {
+		return jsonError(http.StatusBadRequest, "Id de conversación inválido.")
+	}
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 64<<10))
+	if err != nil {
+		return web.Fail(err)
+	}
+	var body struct {
+		Title string `json:"title"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil {
+		return jsonError(http.StatusBadRequest, "JSON inválido.")
+	}
+	err = makeDeps(r).svc.Rename(r, id, body.Title)
+	if errors.Is(err, playground.ErrNotFound) {
+		return jsonError(http.StatusNotFound, "Conversación no encontrada.")
+	}
+	if err != nil {
+		return jsonError(http.StatusBadRequest, err.Error())
+	}
+	return web.JSON(map[string]any{"success": true, "title": body.Title})
+}
+
+// RenderMarkdown renders one assistant bubble's markdown to safe
+// HTML (internal/playground.RenderMarkdown). The page calls it
+// throttled while streaming and once at done, and for history
+// bubbles on load; user text stays plain and never comes here.
+func RenderMarkdown(r *web.Request) *web.Response {
+	if currentUser(r) == nil {
+		return jsonError(http.StatusUnauthorized, "Inicia sesión primero.")
+	}
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
+		return web.Fail(err)
+	}
+	var body struct {
+		Text string `json:"text"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil {
+		return jsonError(http.StatusBadRequest, "JSON inválido.")
+	}
+	return web.JSON(map[string]string{"html": playground.RenderMarkdown(body.Text)})
+}
+
 // Chat streams one turn as SSE events (start/delta/done/error).
 // Authentication is the panel session; CSRF is the web group's,
 // via the X-CSRF-TOKEN header the page sends.

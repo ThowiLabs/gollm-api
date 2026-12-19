@@ -51,6 +51,9 @@ func testDeps(t *testing.T) {
 
 func request(method, path, body string, signedIn bool) *web.Request {
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	if i := strings.LastIndex(path, "/conversations/"); i >= 0 {
+		req.SetPathValue("id", path[i+len("/conversations/"):])
+	}
 	if signedIn {
 		req = req.WithContext(auth.WithUser(req.Context(), &models.User{ID: 1, Email: "demo"}))
 	}
@@ -71,6 +74,12 @@ func TestPlaygroundRequiresSession(t *testing.T) {
 	if res := DeleteConversation(request(http.MethodDelete, "/playground/conversations/1", "", false)); res.Status != http.StatusUnauthorized {
 		t.Fatalf("guest delete status %d", res.Status)
 	}
+	if res := RenameConversation(request(http.MethodPut, "/playground/conversations/1", `{"title":"x"}`, false)); res.Status != http.StatusUnauthorized {
+		t.Fatalf("guest rename status %d", res.Status)
+	}
+	if res := RenderMarkdown(request(http.MethodPost, "/playground/render", `{"text":"hola"}`, false)); res.Status != http.StatusUnauthorized {
+		t.Fatalf("guest render status %d", res.Status)
+	}
 }
 
 func TestPlaygroundPageAndModelsSignedIn(t *testing.T) {
@@ -84,7 +93,14 @@ func TestPlaygroundPageAndModelsSignedIn(t *testing.T) {
 		!strings.Contains(string(res.Body), "--lime:#a3e635") ||
 		!strings.Contains(string(res.Body), "composer") ||
 		!strings.Contains(string(res.Body), "lucide@0.525.0") ||
-		!strings.Contains(string(res.Body), `data-lucide="paperclip"`) {
+		!strings.Contains(string(res.Body), `data-lucide="paperclip"`) ||
+		!strings.Contains(string(res.Body), "application/pdf") ||
+		!strings.Contains(string(res.Body), "/playground/render") ||
+		!strings.Contains(string(res.Body), "Renombrar") ||
+		!strings.Contains(string(res.Body), "codewrap") ||
+		!strings.Contains(string(res.Body), "editIndex") ||
+		!strings.Contains(string(res.Body), "Regenerar") ||
+		!strings.Contains(string(res.Body), "refresh-cw") {
 		t.Fatalf("page body missing chat wiring: %.200s", res.Body)
 	}
 	res = Models(request(http.MethodGet, "/playground/models", "", true))
@@ -94,5 +110,21 @@ func TestPlaygroundPageAndModelsSignedIn(t *testing.T) {
 	res = Conversations(request(http.MethodGet, "/playground/conversations", "", true))
 	if !strings.Contains(string(res.Body), `"conversations":[]`) {
 		t.Fatalf("conversations body %s", res.Body)
+	}
+}
+
+func TestPlaygroundRenameAndRenderSignedIn(t *testing.T) {
+	testDeps(t)
+	// Seed through the service the handler uses.
+	res := RenderMarkdown(request(http.MethodPost, "/playground/render",
+		`{"text":"**hola** <script>alert(1)</script>"}`, true))
+	if !strings.Contains(string(res.Body), "<strong>hola</strong>") ||
+		strings.Contains(string(res.Body), "<script") {
+		t.Fatalf("render body %s", res.Body)
+	}
+	res = RenameConversation(request(http.MethodPut, "/playground/conversations/999",
+		`{"title":"nuevo"}`, true))
+	if res.Status != http.StatusNotFound {
+		t.Fatalf("rename missing status %d body %s", res.Status, res.Body)
 	}
 }

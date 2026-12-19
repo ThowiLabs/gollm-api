@@ -82,6 +82,14 @@ func seedTokenHarborModel(ctx context.Context, q Querier, modelID, displayName s
 	} else if err != nil {
 		return inserted, err
 	}
+	// Seeded models must also enter the profile chains that follow
+	// the catalog (Default has auto_include_new_models = 1), like
+	// the original's ensureModelInProfiles on every registration;
+	// otherwise auto:Default cannot see them and reports no usable
+	// key while plain auto routes to them.
+	if err := EnsureModelInProfiles(ctx, q, id); err != nil {
+		return inserted, err
+	}
 	return inserted, nil
 }
 

@@ -83,6 +83,11 @@ type Model struct {
 	RPDLimit *int64
 	TPMLimit *int64
 	TPDLimit *int64
+	// Scoring inputs (routing.go): catalog intelligence tier/rank
+	// and the monthly free-tier budget label.
+	IntelligenceRank   int64
+	SizeLabel          string
+	MonthlyTokenBudget string
 }
 
 // Key is an api_keys row as routing needs it. The clear key is
@@ -151,6 +156,9 @@ type Service struct {
 	// AllowanceURL overrides the TokenHarbor free-tier endpoint
 	// (tests point it at a mock). Empty means the real one.
 	AllowanceURL string
+	// SampleBeta draws profile-strategy reliability; nil means
+	// Thompson sampling (tests inject a deterministic draw).
+	SampleBeta func(alpha, beta float64) float64
 }
 
 func (s *Service) decrypt(k Key) (string, error) {
@@ -339,20 +347,49 @@ func (s *Service) Chat(ctx context.Context, raw []byte) Result {
 			profileName = ""
 		}
 		if profileName != "" {
-			// auto:<profile> walks that profile's chain in its own
-			// priority order; favorites do not reorder a profile.
+			// auto:<profile> walks that profile's chain; favorites
+			// do not reorder a profile. The profile's keyword rule
+			// filters candidates and its routing_strategy orders
+			// them (routing.go): priority = manual order demoted
+			// by the live failure penalty, presets = the original's
+			// bandit scoring over measured stats.
 			ps, ok := s.Store.(ProfileStore)
 			if !ok {
 				return Result{Status: 501, Body: ErrorBody("profiles are not available in this store", "server_error", "profiles_unavailable")}
 			}
-			chain, found, err := ps.ProfileModels(ctx, profileName)
-			if err != nil {
-				return Result{Status: 500, Body: ErrorBody(err.Error(), "server_error", "store_error")}
+			if pcs, ok := s.Store.(ProfileChainStore); ok {
+				chain, found, err := pcs.ProfileChain(ctx, profileName)
+				if err != nil {
+					return Result{Status: 500, Body: ErrorBody(err.Error(), "server_error", "store_error")}
+				}
+				if !found {
+					return Result{Status: 404, Body: ErrorBody(fmt.Sprintf("profile %q not found; create it in the panel (Perfiles)", profileName), "invalid_request_error", "profile_not_found")}
+				}
+				candidates = FilterByKeywords(chain.Models, chain.IncludeKeywords, chain.ExcludeKeywords)
+				if len(chain.Models) > 0 && len(candidates) == 0 {
+					return Result{Status: 503, Body: ErrorBody(
+						"ningún modelo del perfil "+profileName+" pasa su regla de keywords (include/exclude); revísala en Perfiles",
+						"server_error", "profile_keywords_empty")}
+				}
+				var stats map[int64]ModelStats
+				if _, scored := routingPresets[strings.ToLower(strings.TrimSpace(chain.Strategy))]; scored {
+					// A stats failure degrades to unmeasured priors,
+					// never to a failed request.
+					stats, _ = pcs.RoutingStats(ctx, candidates)
+				}
+				now := s.now()
+				candidates = OrderProfileChain(candidates, chain.Strategy, stats,
+					func(id int64) float64 { return ModelPenalty(id, now) }, s.SampleBeta)
+			} else {
+				chain, found, err := ps.ProfileModels(ctx, profileName)
+				if err != nil {
+					return Result{Status: 500, Body: ErrorBody(err.Error(), "server_error", "store_error")}
+				}
+				if !found {
+					return Result{Status: 404, Body: ErrorBody(fmt.Sprintf("profile %q not found; create it in the panel (Perfiles)", profileName), "invalid_request_error", "profile_not_found")}
+				}
+				candidates = chain
 			}
-			if !found {
-				return Result{Status: 404, Body: ErrorBody(fmt.Sprintf("profile %q not found; create it in the panel (Perfiles)", profileName), "invalid_request_error", "profile_not_found")}
-			}
-			candidates = chain
 		} else {
 			auto, err := s.Store.AutoModels(ctx)
 			if err != nil {
@@ -606,11 +643,15 @@ func (s *Service) attempt(ctx context.Context, raw []byte, req chatRequest, mode
 
 	resp, err := s.client().Do(httpReq)
 	if err != nil {
+		RecordModelFailure(model.DBID, penaltyPerFail, s.now())
 		record("error", 0, 0, err.Error())
 		return attemptResult{status: 502, body: ErrorBody("upstream unreachable: "+err.Error(), "server_error", "upstream_error"), message: err.Error()}, true, false
 	}
 	if resp.StatusCode == http.StatusTooManyRequests {
+		RecordModelFailure(model.DBID, penaltyPer429, s.now())
 		s.Store.Cooldown(ctx, model.Platform, model.ModelID, key.ID, s.now().Add(time.Minute).UnixMilli())
+	} else if resp.StatusCode >= 500 {
+		RecordModelFailure(model.DBID, penaltyPerFail, s.now())
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
@@ -634,9 +675,11 @@ func (s *Service) attempt(ctx context.Context, raw []byte, req chatRequest, mode
 		}
 		finish := func(in, out int64, copyErr error) {
 			if copyErr != nil {
+				RecordModelFailure(model.DBID, penaltyPerFail, s.now())
 				record("error", in, out, copyErr.Error())
 				return
 			}
+			RecordModelSuccess(model.DBID, s.now())
 			record("success", in, out, "")
 		}
 		return attemptResult{status: 200, stream: streamBody, finish: finish}, false, true
@@ -652,6 +695,7 @@ func (s *Service) attempt(ctx context.Context, raw []byte, req chatRequest, mode
 		respBody = textifyScalarContent(respBody)
 	}
 	in, out := usageOf(respBody)
+	RecordModelSuccess(model.DBID, s.now())
 	record("success", in, out, "")
 	return attemptResult{status: 200, body: respBody, inputTokens: in, outputTokens: out}, false, true
 }

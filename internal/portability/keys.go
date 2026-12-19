@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"app/internal/freellmdb"
+	"app/internal/llmapi"
 )
 
 // Key export/import replicated from the original routes/keys.ts
@@ -537,183 +538,17 @@ func customModelSeed(ctx context.Context, q Querier) (string, int, int) {
 	return size, intel, speed
 }
 
-func parseKeywords(value sql.NullString) []string {
-	if !value.Valid {
-		return nil
-	}
-	var out []string
-	for _, part := range strings.Split(value.String, ",") {
-		if p := strings.TrimSpace(strings.ToLower(part)); p != "" {
-			out = append(out, p)
-		}
-	}
-	return out
-}
-
-func matchesKeywords(modelID string, include, exclude []string) bool {
-	lower := strings.ToLower(modelID)
-	for _, kw := range exclude {
-		if strings.Contains(lower, kw) {
-			return false
-		}
-	}
-	if len(include) == 0 {
-		return true
-	}
-	for _, kw := range include {
-		if strings.Contains(lower, kw) {
-			return true
-		}
-	}
-	return false
-}
-
-// ensureModelInProfiles mirrors profile-models.ts.
+// ensureModelInProfiles / EnsureAllModelsInProfiles delegate to
+// llmapi, which owns the profile-chain backfill (the original's
+// profile-models.ts) so seeding, catalog sync, imports and boot
+// all share one implementation.
 func ensureModelInProfiles(ctx context.Context, q Querier, modelDBID int64) error {
-	var fbEnabled, fbRetired int
-	var modelID string
-	err := q.QueryRowContext(ctx, `
-		SELECT f.enabled, f.disabled_by_retirement, m.model_id
-		FROM fallback_config f JOIN models m ON m.id = f.model_db_id
-		WHERE f.model_db_id = ?`, modelDBID).Scan(&fbEnabled, &fbRetired, &modelID)
-	if err == sql.ErrNoRows {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	rows, err := q.QueryContext(ctx, `
-		SELECT id, auto_include_new_models, include_keywords, exclude_keywords
-		FROM profiles
-		WHERE auto_include_new_models = 1
-		   OR (include_keywords IS NOT NULL AND TRIM(include_keywords) != '')
-		ORDER BY id ASC`)
-	if err != nil {
-		return err
-	}
-	type profile struct {
-		id      int64
-		include []string
-		exclude []string
-	}
-	var profiles []profile
-	for rows.Next() {
-		var id int64
-		var auto int
-		var inc, exc sql.NullString
-		if err := rows.Scan(&id, &auto, &inc, &exc); err != nil {
-			rows.Close()
-			return err
-		}
-		p := profile{id: id, include: parseKeywords(inc), exclude: parseKeywords(exc)}
-		if len(p.include) > 0 || auto == 1 {
-			profiles = append(profiles, p)
-		}
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	for _, p := range profiles {
-		if len(p.include) > 0 && !matchesKeywords(modelID, p.include, p.exclude) {
-			continue
-		}
-		var exists int
-		if err := q.QueryRowContext(ctx, `SELECT 1 FROM profile_models WHERE profile_id = ? AND model_db_id = ?`, p.id, modelDBID).Scan(&exists); err == nil {
-			continue
-		}
-		var maxPriority int64
-		if err := q.QueryRowContext(ctx, `SELECT COALESCE(MAX(priority), 0) FROM profile_models WHERE profile_id = ?`, p.id).Scan(&maxPriority); err != nil {
-			return err
-		}
-		if _, err := q.ExecContext(ctx, `
-			INSERT INTO profile_models (profile_id, model_db_id, priority, enabled, disabled_by_retirement)
-			VALUES (?, ?, ?, ?, ?)`, p.id, modelDBID, maxPriority+1, fbEnabled, fbRetired); err != nil {
-			return err
-		}
-	}
-	return nil
+	return llmapi.EnsureModelInProfiles(ctx, q, modelDBID)
 }
 
-// EnsureAllModelsInProfiles mirrors ensureAllModelsInProfiles.
 func EnsureAllModelsInProfiles(ctx context.Context, q Querier) error {
-	rows, err := q.QueryContext(ctx, `
-		SELECT id, auto_include_new_models, include_keywords, exclude_keywords
-		FROM profiles
-		WHERE auto_include_new_models = 1
-		   OR (include_keywords IS NOT NULL AND TRIM(include_keywords) != '')
-		ORDER BY id ASC`)
-	if err != nil {
-		return err
-	}
-	type profile struct {
-		id      int64
-		include []string
-		exclude []string
-	}
-	var profiles []profile
-	for rows.Next() {
-		var id int64
-		var auto int
-		var inc, exc sql.NullString
-		if err := rows.Scan(&id, &auto, &inc, &exc); err != nil {
-			rows.Close()
-			return err
-		}
-		p := profile{id: id, include: parseKeywords(inc), exclude: parseKeywords(exc)}
-		if len(p.include) > 0 || auto == 1 {
-			profiles = append(profiles, p)
-		}
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	for _, p := range profiles {
-		missing, err := q.QueryContext(ctx, `
-			SELECT m.id, m.model_id, f.enabled, f.disabled_by_retirement
-			FROM fallback_config f
-			JOIN models m ON m.id = f.model_db_id
-			LEFT JOIN profile_models pm ON pm.profile_id = ? AND pm.model_db_id = m.id
-			WHERE pm.id IS NULL
-			ORDER BY f.priority, m.id`, p.id)
-		if err != nil {
-			return err
-		}
-		type missingRow struct {
-			id      int64
-			modelID string
-			enabled int
-			retired int
-		}
-		var list []missingRow
-		for missing.Next() {
-			var r missingRow
-			if err := missing.Scan(&r.id, &r.modelID, &r.enabled, &r.retired); err != nil {
-				missing.Close()
-				return err
-			}
-			if len(p.include) == 0 || matchesKeywords(r.modelID, p.include, p.exclude) {
-				list = append(list, r)
-			}
-		}
-		missing.Close()
-		if err := missing.Err(); err != nil {
-			return err
-		}
-		var maxPriority int64
-		if err := q.QueryRowContext(ctx, `SELECT COALESCE(MAX(priority), 0) FROM profile_models WHERE profile_id = ?`, p.id).Scan(&maxPriority); err != nil {
-			return err
-		}
-		for i, r := range list {
-			if _, err := q.ExecContext(ctx, `
-				INSERT INTO profile_models (profile_id, model_db_id, priority, enabled, disabled_by_retirement)
-				VALUES (?, ?, ?, ?, ?)`, p.id, r.id, maxPriority+int64(i)+1, r.enabled, r.retired); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
+	_, err := llmapi.EnsureAllModelsInProfiles(ctx, q)
+	return err
 }
 
 var embeddingIDRe = regexp.MustCompile(`(?i)embedding`)

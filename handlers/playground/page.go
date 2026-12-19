@@ -83,8 +83,10 @@ aside{
 .conv .t{flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
 .conv .meta{display:block; color:var(--faint); font-size:12px; margin-top:2px;
   overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
-.conv .del{background:transparent; border:0; color:var(--faint); padding:2px 5px; border-radius:6px}
+.conv .del,.conv .ren{background:transparent; border:0; color:var(--faint); padding:2px 5px; border-radius:6px}
 .conv .del:hover{color:var(--err-text); background:var(--err-bg)}
+.conv .ren:hover{color:var(--lime); background:var(--panel)}
+.conv .ren .lucide,.conv .del .lucide{width:15px;height:15px}
 .empty{color:var(--muted); font-size:13.5px; padding:12px 10px; line-height:1.6}
 .side-foot{padding:12px 18px; border-top:1px solid var(--line); color:var(--faint); font-size:12.5px}
 #backdrop{display:none}
@@ -147,6 +149,22 @@ label{font-size:13px; color:var(--muted); display:flex; gap:7px; align-items:cen
 .bubble .meta .dot{color:var(--lime-dim)}
 .bubble details{color:var(--muted); font-size:13.5px; margin-bottom:8px; white-space:pre-wrap}
 .bubble summary{cursor:pointer; color:var(--faint); font-size:12.5px; font-weight:600}
+.msg-actions{display:flex; gap:4px; margin-top:8px; opacity:0; transition:opacity .15s}
+.row:hover .msg-actions, .msg-actions:focus-within{opacity:1}
+.row.user .msg-actions{justify-content:flex-end}
+.msg-actions button{display:inline-flex; align-items:center; gap:5px; background:transparent;
+  border:1px solid var(--line); color:var(--muted); border-radius:8px; padding:3px 8px;
+  font-size:12px; cursor:pointer}
+.msg-actions button:hover{color:var(--lime); border-color:var(--lime-dim)}
+.msg-actions svg{width:13px; height:13px}
+.editbox{margin-top:8px}
+.editbox textarea{width:100%; box-sizing:border-box; background:var(--panel); color:var(--text);
+  border:1px solid var(--lime-dim); border-radius:10px; padding:9px 11px; font:inherit;
+  min-height:74px; resize:vertical}
+.editbox .edit-btns{display:flex; gap:8px; margin-top:8px; justify-content:flex-end}
+.editbox button{border-radius:9px; padding:6px 13px; font-size:13px; cursor:pointer;
+  border:1px solid var(--line); background:transparent; color:var(--muted)}
+.editbox button.save{background:var(--lime); border-color:var(--lime); color:var(--lime-ink); font-weight:700}
 .typing{display:inline-flex; gap:5px; padding:4px 2px}
 .typing i{width:7px; height:7px; border-radius:50%; background:var(--lime-dim);
   animation:blink 1.2s infinite}
@@ -211,6 +229,30 @@ label{font-size:13px; color:var(--muted); display:flex; gap:7px; align-items:cen
   font-size:19px;font-weight:700;pointer-events:none}
 #dropOverlay.open{display:grid}
 .bubble .imgs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+/* markdown en burbujas assistant (render del servidor, sanitizado) */
+.bubble .md{white-space:normal}
+.bubble .md>*:first-child{margin-top:0}
+.bubble .md>*:last-child{margin-bottom:0}
+.bubble .md p{margin:.55em 0}
+.bubble .md h1,.bubble .md h2,.bubble .md h3,.bubble .md h4{margin:.9em 0 .4em;line-height:1.3}
+.bubble .md h1{font-size:1.35em}.bubble .md h2{font-size:1.22em}.bubble .md h3{font-size:1.1em}
+.bubble .md ul,.bubble .md ol{margin:.5em 0;padding-left:1.5em}
+.bubble .md li{margin:.22em 0}
+.bubble .md a{color:var(--lime);text-decoration:underline;text-underline-offset:2px}
+.bubble .md code{background:rgba(163,230,53,.1);border:1px solid var(--line);border-radius:6px;
+  padding:.08em .35em;font-family:ui-monospace,Consolas,monospace;font-size:.88em}
+.bubble .md blockquote{margin:.6em 0;padding:.2em 0 .2em 14px;border-left:3px solid var(--lime-dim);color:var(--muted)}
+.bubble .md hr{border:0;border-top:1px solid var(--line);margin:1em 0}
+.bubble .md table{border-collapse:collapse;margin:.7em 0;display:block;overflow-x:auto;max-width:100%}
+.bubble .md th,.bubble .md td{border:1px solid var(--line);padding:6px 10px;text-align:left}
+.bubble .md th{background:var(--panel);font-weight:700}
+.codewrap{position:relative;margin:.7em 0}
+.codewrap pre{background:#0b0e0a;border:1px solid var(--line);border-radius:11px;
+  padding:13px 14px;overflow-x:auto;margin:0}
+.codewrap pre code{background:transparent;border:0;padding:0;font-size:13px;line-height:1.55}
+.codewrap .copy{position:absolute;top:7px;right:7px;background:var(--panel2);border:1px solid var(--line);
+  color:var(--muted);border-radius:8px;padding:4px 10px;font-size:12px;font-weight:600}
+.codewrap .copy:hover{color:var(--lime);border-color:var(--user-line)}
 .bubble .imgs img{max-width:260px;max-height:260px;border-radius:11px;border:1px solid var(--line);display:block}
 .composer-hint{max-width:56rem; margin:9px auto 0; text-align:center; color:var(--faint); font-size:12px}
 
@@ -274,13 +316,13 @@ label{font-size:13px; color:var(--muted); display:flex; gap:7px; align-items:cen
     <div id="attachWarn"></div>
     <div id="chips"></div>
     <form class="composer" id="composer">
-      <button id="attachBtn" type="button" title="Adjuntar imágenes o archivos de texto"><i data-lucide="paperclip"></i></button>
+      <button id="attachBtn" type="button" title="Adjuntar imágenes, PDF o archivos de texto"><i data-lucide="paperclip"></i></button>
       <input id="fileInput" type="file" multiple hidden
-        accept="image/png,image/jpeg,image/webp,image/gif,.txt,.md,.csv,.json,.log,.go,.py,.js,.ts,.tsx,.jsx,.html,.css,.xml,.yml,.yaml,.toml,.ini,.sh,.sql,.rs,.java,.c,.cpp,.h">
+        accept="image/png,image/jpeg,image/webp,image/gif,application/pdf,.pdf,.txt,.md,.csv,.json,.log,.go,.py,.js,.ts,.tsx,.jsx,.html,.css,.xml,.yml,.yaml,.toml,.ini,.sh,.sql,.rs,.java,.c,.cpp,.h">
       <textarea id="input" rows="1" placeholder="Escribe un mensaje…"></textarea>
       <button id="sendBtn" type="submit" title="Enviar (Enter)"><i data-lucide="arrow-up"></i></button>
     </form>
-    <p class="composer-hint">Enter envía · Shift+Enter salto de línea · adjunta, arrastra o pega imágenes y archivos de texto</p>
+    <p class="composer-hint">Enter envía · Shift+Enter salto de línea · adjunta, arrastra o pega imágenes, PDF y archivos de texto</p>
   </div>
   <div id="dropOverlay">Suelta para adjuntar</div>
 </main>
@@ -292,9 +334,10 @@ const CSRF = "__CSRF__";
 const $ = id => document.getElementById(id);
 let conversationId = Number(localStorage.getItem("playground.conversationId") || 0) || 0;
 let sending = false;
-let attachments = []; // {kind:"image",name,size,dataUrl} | {kind:"file",name,size,text}
+let messages = []; // transcript guardado, para editar/regenerar por índice
+let attachments = []; // {kind:"image",name,size,dataUrl} | {kind:"file",name,size,text} | {kind:"pdf",name,size,data}
 const modelVision = new Map();
-const MAX_IMAGE_BYTES = 1200000, MAX_TEXT_BYTES = 100000;
+const MAX_IMAGE_BYTES = 1200000, MAX_TEXT_BYTES = 100000, MAX_PDF_BYTES = 10485760;
 
 async function api(path, opts) {
   opts = opts || {};
@@ -346,7 +389,7 @@ async function loadConversations() {
     const b = document.createElement("button");
     b.className = "conv" + (c.id === conversationId ? " active" : "");
     const when = new Date(c.updatedAt).toLocaleString();
-    b.innerHTML = '<span class="t"></span><span class="del" title="Borrar"><i data-lucide="trash-2"></i></span>';
+    b.innerHTML = '<span class="t"></span><span class="ren" title="Renombrar"><i data-lucide="pencil"></i></span><span class="del" title="Borrar"><i data-lucide="trash-2"></i></span>';
     const title = document.createElement("span");
     title.textContent = c.title || "(sin título)";
     const meta = document.createElement("span");
@@ -354,6 +397,22 @@ async function loadConversations() {
     meta.textContent = (c.model || "auto") + " · " + c.messageCount + " mensajes · " + when;
     b.querySelector(".t").append(title, meta);
     b.onclick = () => { openConversation(c.id); closeSide(); };
+    b.querySelector(".ren").onclick = async ev => {
+      ev.stopPropagation();
+      const next = prompt("Nuevo título de la conversación:", c.title || "");
+      if (next === null) return;
+      const clean = next.trim();
+      if (!clean) { alert("El título no puede quedar vacío."); return; }
+      const res = await api("/playground/conversations/" + c.id, {
+        method: "PUT", body: JSON.stringify({title: clean})
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        alert((data.error && data.error.message) || ("No se pudo renombrar (HTTP " + res.status + ")."));
+        return;
+      }
+      loadConversations();
+    };
     b.querySelector(".del").onclick = async ev => {
       ev.stopPropagation();
       if (!confirm("¿Borrar esta conversación?")) return;
@@ -371,7 +430,47 @@ function scrollChat() {
   chat.scrollTop = chat.scrollHeight;
 }
 
-function bubble(role, content, meta, reasoning, isError, images) {
+// Markdown de respuestas: lo renderiza el servidor (goldmark +
+// sanitizado) vía POST /playground/render; aquí solo se inserta el
+// HTML ya seguro y se añade el botón copiar a cada bloque de código.
+async function renderMarkdownInto(body, text) {
+  try {
+    const res = await api("/playground/render", {method: "POST", body: JSON.stringify({text: text})});
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const data = await res.json();
+    body.classList.add("md");
+    body.innerHTML = data.html;
+    enhanceCodeBlocks(body);
+  } catch (err) {
+    body.classList.remove("md");
+    body.textContent = text;
+  }
+}
+function enhanceCodeBlocks(root) {
+  root.querySelectorAll("pre").forEach(pre => {
+    if (pre.parentElement.classList.contains("codewrap")) return;
+    const wrap = document.createElement("div");
+    wrap.className = "codewrap";
+    pre.parentElement.insertBefore(wrap, pre);
+    wrap.appendChild(pre);
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "copy";
+    btn.textContent = "Copiar";
+    btn.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(pre.innerText);
+        btn.textContent = "Copiado";
+      } catch (err) {
+        btn.textContent = "Error";
+      }
+      setTimeout(() => { btn.textContent = "Copiar"; }, 1600);
+    };
+    wrap.appendChild(btn);
+  });
+}
+
+function bubble(role, content, meta, reasoning, isError, images, index) {
   const hero = $("hero");
   if (hero) hero.remove();
   const row = document.createElement("div");
@@ -405,8 +504,30 @@ function bubble(role, content, meta, reasoning, isError, images) {
   const body = document.createElement("span");
   body.textContent = content;
   div.appendChild(body);
+  if (role === "assistant" && !isError && content) renderMarkdownInto(body, content);
   if (meta) div.appendChild(metaEl(meta));
+  if (index !== null && index !== undefined && conversationId) {
+    const actions = document.createElement("div");
+    actions.className = "msg-actions";
+    if (role === "user") {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.title = "Editar mensaje y reenviar (trunca la conversación desde aquí)";
+      btn.innerHTML = '<i data-lucide="pencil"></i>Editar';
+      btn.onclick = () => startEdit(row, div, body, index);
+      actions.appendChild(btn);
+    } else if (role === "assistant" && index === messages.length - 1) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.title = "Regenerar la última respuesta";
+      btn.innerHTML = '<i data-lucide="refresh-cw"></i>Regenerar';
+      btn.onclick = () => regenerate(row);
+      actions.appendChild(btn);
+    }
+    if (actions.children.length) div.appendChild(actions);
+  }
   row.append(avatar, div);
+  refreshIcons();
   $("thread").appendChild(row);
   scrollChat();
   return {div, body};
@@ -447,14 +568,16 @@ async function openConversation(id) {
   if (c.model) $("model").value = c.model;
   $("system").value = c.systemPrompt || "";
   $("thread").innerHTML = "";
-  for (const m of c.messages) {
-    bubble(m.role, m.content, m.meta ? metaText({model: m.meta.model, platform: m.meta.platform, latencyMs: m.meta.latency}) : "", m.reasoning || "", !!m.isError, m.images || []);
-  }
+  messages = c.messages || [];
+  messages.forEach((m, i) => {
+    bubble(m.role, m.content, m.meta ? metaText({model: m.meta.model, platform: m.meta.platform, latencyMs: m.meta.latency}) : "", m.reasoning || "", !!m.isError, m.images || [], i);
+  });
   loadConversations();
 }
 
 function newConversation() {
   conversationId = 0;
+  messages = [];
   localStorage.removeItem("playground.conversationId");
   $("thread").innerHTML =
     '<div class="hero" id="hero"><div class="mark">g</div><h2>Conversación nueva</h2>' +
@@ -508,7 +631,7 @@ function renderChips() {
     } else {
       const fic = document.createElement("span");
       fic.className = "fic";
-      fic.innerHTML = '<i data-lucide="file-text"></i>';
+      fic.innerHTML = '<i data-lucide="' + (a.kind === "pdf" ? "file-type" : "file-text") + '"></i>';
       chip.appendChild(fic);
     }
     const nm = document.createElement("span");
@@ -536,7 +659,7 @@ function updateVisionWarn() {
   const model = $("model").value;
   let text = "";
   if (hasImage && model === "auto") {
-    text = "Con imagen adjunta, auto solo probará modelos con visión del catálogo.";
+    text = "Con imagen adjunta, auto preferirá modelos con visión entre los que tienen key.";
   } else if (hasImage && !modelVision.get(model)) {
     text = "El modelo elegido no marca visión en el catálogo: puede ignorar la imagen o fallar. Elige uno con «visión» o usa auto.";
   }
@@ -588,6 +711,21 @@ async function addFiles(fileList) {
         }
         const dataUrl = await fitImage(file);
         attachments.push({kind: "image", name: file.name || "imagen", size: file.size, dataUrl});
+      } else if (file.type === "application/pdf" || /\.pdf$/i.test(file.name)) {
+        if (file.size > MAX_PDF_BYTES) {
+          alert(file.name + " supera " + fmtSize(MAX_PDF_BYTES) + "; no se adjuntó.");
+          continue;
+        }
+        if (attachments.filter(a => a.kind === "pdf").length >= 4) {
+          alert("Máximo 4 PDF por mensaje.");
+          continue;
+        }
+        const buf = new Uint8Array(await file.arrayBuffer());
+        let bin = "";
+        for (let i = 0; i < buf.length; i += 32768) {
+          bin += String.fromCharCode.apply(null, buf.subarray(i, i + 32768));
+        }
+        attachments.push({kind: "pdf", name: file.name, size: file.size, data: btoa(bin)});
       } else if (TEXT_EXT.test(file.name) || file.type.startsWith("text/")) {
         if (file.size > MAX_TEXT_BYTES) {
           alert(file.name + " supera " + fmtSize(MAX_TEXT_BYTES) + " de texto; no se adjuntó.");
@@ -595,7 +733,7 @@ async function addFiles(fileList) {
         }
         attachments.push({kind: "file", name: file.name, size: file.size, text: await file.text()});
       } else {
-        alert(file.name + ": tipo no soportado. Adjunta imágenes (PNG/JPEG/WebP/GIF) o archivos de texto; PDF aún no.");
+        alert(file.name + ": tipo no soportado. Adjunta imágenes (PNG/JPEG/WebP/GIF), PDF o archivos de texto.");
       }
     } catch (err) {
       alert("No se pudo adjuntar " + (file.name || "el archivo") + ": " + err.message);
@@ -628,6 +766,143 @@ document.addEventListener("drop", ev => {
   if (ev.dataTransfer) addFiles(ev.dataTransfer.files);
 });
 
+function basePayload() {
+  return {
+    conversationId: conversationId,
+    model: $("model").value,
+    systemPrompt: $("system").value,
+    temperature: $("temp").value === "" ? null : Number($("temp").value)
+  };
+}
+
+// streamReply crea la burbuja del asistente y consume el SSE de
+// /playground/chat. Lo comparten enviar, editar y regenerar; al
+// terminar recarga la conversación guardada para que índices,
+// meta y acciones (editar/regenerar) queden exactos.
+async function streamReply(payload) {
+  sending = true;
+  $("sendBtn").disabled = true;
+  const out = bubble("assistant", "", "", "", false);
+  out.body.innerHTML = '<span class="typing"><i></i><i></i><i></i></span>';
+  let text = "", reasoning = "";
+  let renderTimer = null, renderSeq = 0;
+  const scheduleRender = () => {
+    if (renderTimer) return;
+    renderTimer = setTimeout(async () => {
+      renderTimer = null;
+      const seq = ++renderSeq, snapshot = text;
+      await renderMarkdownInto(out.body, snapshot);
+      if (seq !== renderSeq) scheduleRender();
+      scrollChat();
+    }, 300);
+  };
+  try {
+    const res = await api("/playground/chat", {
+      method: "POST",
+      body: JSON.stringify(Object.assign(basePayload(), payload))
+    });
+    if (!res.ok || !res.body) throw new Error("HTTP " + res.status);
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = "";
+    for (;;) {
+      const {done, value} = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, {stream: true});
+      let idx;
+      while ((idx = buf.indexOf("\n\n")) >= 0) {
+        const frame = buf.slice(0, idx);
+        buf = buf.slice(idx + 2);
+        for (const line of frame.split("\n")) {
+          if (!line.startsWith("data:")) continue;
+          const event = JSON.parse(line.slice(5).trim());
+          if (event.type === "start") {
+            conversationId = event.conversationId;
+            localStorage.setItem("playground.conversationId", String(conversationId));
+          } else if (event.type === "delta") {
+            text += event.content || "";
+            reasoning += event.reasoning || "";
+            if (text) scheduleRender();
+            scrollChat();
+          } else if (event.type === "done") {
+            renderSeq++;
+            if (renderTimer) { clearTimeout(renderTimer); renderTimer = null; }
+            if (text) await renderMarkdownInto(out.body, text);
+            if (metaText(event)) out.div.appendChild(metaEl(metaText(event)));
+          } else if (event.type === "error") {
+            out.div.classList.add("error");
+            out.body.classList.remove("md");
+            out.body.textContent = (text ? text + "\n\n" : "") + event.message;
+          }
+        }
+      }
+    }
+    if (!text && !out.div.classList.contains("error")) out.body.textContent = "(respuesta vacía)";
+  } catch (err) {
+    out.div.classList.add("error");
+    out.body.textContent = "Error de red: " + err.message;
+  } finally {
+    sending = false;
+    $("sendBtn").disabled = false;
+    if (conversationId) await openConversation(conversationId);
+    else loadConversations();
+    $("input").focus();
+  }
+}
+
+// Editar un mensaje propio: textarea en la burbuja; al guardar se
+// trunca la conversación desde ahí (DOM y servidor) y se reenvía.
+// Los adjuntos de imagen del mensaje se conservan en el servidor.
+function startEdit(row, div, body, index) {
+  if (sending || div.querySelector(".editbox")) return;
+  const original = messages[index] ? messages[index].content : body.textContent;
+  const box = document.createElement("div");
+  box.className = "editbox";
+  const ta = document.createElement("textarea");
+  ta.value = original;
+  const btns = document.createElement("div");
+  btns.className = "edit-btns";
+  const cancel = document.createElement("button");
+  cancel.type = "button";
+  cancel.textContent = "Cancelar";
+  cancel.onclick = () => box.remove();
+  const save = document.createElement("button");
+  save.type = "button";
+  save.className = "save";
+  save.textContent = "Guardar y reenviar";
+  save.onclick = async () => {
+    const content = ta.value.trim();
+    if (!content && !(messages[index] && messages[index].images && messages[index].images.length)) {
+      alert("El mensaje no puede quedar vacío.");
+      return;
+    }
+    if (index < messages.length - 1 &&
+        !confirm("Editar truncará la conversación desde este mensaje. ¿Seguir?")) return;
+    box.remove();
+    const actions = div.querySelector(".msg-actions");
+    if (actions) actions.remove();
+    body.textContent = content;
+    while (row.nextSibling) row.nextSibling.remove();
+    messages = messages.slice(0, index + 1);
+    if (messages[index]) messages[index].content = content;
+    await streamReply({content: content, editIndex: index});
+  };
+  btns.append(cancel, save);
+  box.append(ta, btns);
+  div.appendChild(box);
+  ta.focus();
+  ta.setSelectionRange(ta.value.length, ta.value.length);
+}
+
+// Regenerar: misma historia, nueva respuesta que reemplaza la
+// última del asistente sin duplicar el historial.
+async function regenerate(row) {
+  if (sending) return;
+  row.remove();
+  messages = messages.slice(0, -1);
+  await streamReply({regenerate: true});
+}
+
 $("composer").onsubmit = async ev => {
   ev.preventDefault();
   if (sending) return;
@@ -635,16 +910,23 @@ $("composer").onsubmit = async ev => {
   if (!content && !attachments.length) return;
   const sentImages = attachments.filter(a => a.kind === "image").map(a => a.dataUrl);
   const sentFiles = attachments.filter(a => a.kind === "file").map(a => ({name: a.name, content: a.text}));
-  sending = true;
-  $("sendBtn").disabled = true;
+  const sentPdfs = attachments.filter(a => a.kind === "pdf").map(a => ({name: a.name, data: a.data}));
   $("input").value = "";
   growInput();
   bubble("user", content, "", "", false, sentImages);
   attachments = [];
   renderChips();
-  const out = bubble("assistant", "", "", "", false);
-  out.body.innerHTML = '<span class="typing"><i></i><i></i><i></i></span>';
-  let text = "", reasoning = "";
+  await streamReply({content: content, images: sentImages, files: sentFiles, pdfs: sentPdfs});
+};
+
+(async () => {
+      renderTimer = null;
+      const seq = ++renderSeq, snapshot = text;
+      await renderMarkdownInto(out.body, snapshot);
+      if (seq !== renderSeq) scheduleRender();
+      scrollChat();
+    }, 300);
+  };
   try {
     const temp = $("temp").value === "" ? null : Number($("temp").value);
     const res = await api("/playground/chat", {
@@ -656,7 +938,8 @@ $("composer").onsubmit = async ev => {
         systemPrompt: $("system").value,
         temperature: temp,
         images: sentImages,
-        files: sentFiles
+        files: sentFiles,
+        pdfs: sentPdfs
       })
     });
     if (!res.ok || !res.body) throw new Error("HTTP " + res.status);
@@ -680,13 +963,16 @@ $("composer").onsubmit = async ev => {
           } else if (event.type === "delta") {
             text += event.content || "";
             reasoning += event.reasoning || "";
-            if (text) out.body.textContent = text;
+            if (text) scheduleRender();
             scrollChat();
           } else if (event.type === "done") {
-            out.body.textContent = text;
+            renderSeq++;
+            if (renderTimer) { clearTimeout(renderTimer); renderTimer = null; }
+            if (text) await renderMarkdownInto(out.body, text);
             if (metaText(event)) out.div.appendChild(metaEl(metaText(event)));
           } else if (event.type === "error") {
             out.div.classList.add("error");
+            out.body.classList.remove("md");
             out.body.textContent = (text ? text + "\n\n" : "") + event.message;
           }
         }

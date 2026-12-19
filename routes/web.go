@@ -51,6 +51,8 @@ func Web(route *routing.Router, cfg *config.Config) {
 	pg.Get("/conversations", playground.Conversations)
 	pg.Get("/conversations/{id}", playground.Conversation)
 	pg.Delete("/conversations/{id}", playground.DeleteConversation)
+	pg.Put("/conversations/{id}", playground.RenameConversation)
+	pg.Post("/render", playground.RenderMarkdown)
 	pg.Post("/chat", playground.Chat)
 	pg.Get("/attachments/{sha}", playground.Attachment)
 

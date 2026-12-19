@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"math"
 	"time"
 
 	"go.laravel.com/db"
@@ -13,7 +14,7 @@ import (
 // tables on the request context's connection.
 type DBStore struct{}
 
-const modelColumns = "id, platform, model_id, display_name, key_id, supports_vision, rpm_limit, rpd_limit, tpm_limit, tpd_limit"
+const modelColumns = "id, platform, model_id, display_name, key_id, supports_vision, rpm_limit, rpd_limit, tpm_limit, tpd_limit, intelligence_rank, size_label, monthly_token_budget"
 
 func scanModels(rows *sql.Rows) ([]Model, error) {
 	defer rows.Close()
@@ -23,7 +24,9 @@ func scanModels(rows *sql.Rows) ([]Model, error) {
 		var keyID sql.NullInt64
 		var vision sql.NullInt64
 		var rpm, rpd, tpm, tpd sql.NullInt64
-		if err := rows.Scan(&m.DBID, &m.Platform, &m.ModelID, &m.DisplayName, &keyID, &vision, &rpm, &rpd, &tpm, &tpd); err != nil {
+		var intelRank sql.NullInt64
+		var sizeLabel, budget sql.NullString
+		if err := rows.Scan(&m.DBID, &m.Platform, &m.ModelID, &m.DisplayName, &keyID, &vision, &rpm, &rpd, &tpm, &tpd, &intelRank, &sizeLabel, &budget); err != nil {
 			return nil, err
 		}
 		if keyID.Valid {
@@ -39,6 +42,9 @@ func scanModels(rows *sql.Rows) ([]Model, error) {
 				*pair.dst = &v
 			}
 		}
+		m.IntelligenceRank = intelRank.Int64
+		m.SizeLabel = sizeLabel.String
+		m.MonthlyTokenBudget = budget.String
 		out = append(out, m)
 	}
 	return out, rows.Err()
@@ -80,7 +86,7 @@ func (DBStore) ModelByModelID(ctx context.Context, modelID string) (*Model, erro
 // original's auto routing chain.
 func (DBStore) AutoModels(ctx context.Context) ([]Model, error) {
 	rows, err := db.From(ctx).QueryContext(ctx, `
-		SELECT m.id, m.platform, m.model_id, m.display_name, m.key_id, m.supports_vision, m.rpm_limit, m.rpd_limit, m.tpm_limit, m.tpd_limit
+		SELECT m.id, m.platform, m.model_id, m.display_name, m.key_id, m.supports_vision, m.rpm_limit, m.rpd_limit, m.tpm_limit, m.tpd_limit, m.intelligence_rank, m.size_label, m.monthly_token_budget
 		FROM fallback_config f
 		JOIN models m ON m.id = f.model_db_id
 		WHERE f.enabled = 1 AND m.enabled = 1
@@ -290,7 +296,7 @@ func (DBStore) ProfileModels(ctx context.Context, name string) ([]Model, bool, e
 	}
 	rows, err := db.From(ctx).QueryContext(ctx, `
 		SELECT m.id, m.platform, m.model_id, m.display_name, m.key_id, m.supports_vision,
-		       m.rpm_limit, m.rpd_limit, m.tpm_limit, m.tpd_limit
+		       m.rpm_limit, m.rpd_limit, m.tpm_limit, m.tpd_limit, m.intelligence_rank, m.size_label, m.monthly_token_budget
 		FROM profile_models pm
 		JOIN models m ON m.id = pm.model_db_id
 		WHERE pm.profile_id = ? AND pm.enabled = 1 AND m.enabled = 1
@@ -431,4 +437,242 @@ func (DBStore) RecordUsage(ctx context.Context, model Model, key Key, tokens int
 		model.Platform, model.ModelID, key.ID, tokens, nowMs)
 	_, _ = q.ExecContext(ctx,
 		"DELETE FROM rate_limit_usage WHERE created_at_ms <= ?", nowMs-24*60*60*1000)
+}
+
+// ProfileChain returns a profile's chain with its routing rule
+// (strategy + keyword filters), models in manual priority order.
+func (DBStore) ProfileChain(ctx context.Context, name string) (ProfileChain, bool, error) {
+	var chain ProfileChain
+	var strategy, include, exclude sql.NullString
+	err := db.From(ctx).QueryRowContext(ctx, `
+		SELECT routing_strategy, include_keywords, exclude_keywords
+		FROM profiles WHERE LOWER(name) = LOWER(?)`, name).
+		Scan(&strategy, &include, &exclude)
+	if errors.Is(err, sql.ErrNoRows) {
+		return chain, false, nil
+	}
+	if err != nil {
+		return chain, false, err
+	}
+	chain.Strategy = strategy.String
+	chain.IncludeKeywords = include.String
+	chain.ExcludeKeywords = exclude.String
+	models, found, err := DBStore{}.ProfileModels(ctx, name)
+	chain.Models = models
+	return chain, found, err
+}
+
+// RoutingStats measures the scoring inputs for a chain from the
+// original requests table, like the original's refreshStatsCache:
+// last 7 days grouped by (platform, model_id, age in days),
+// decay-weighted with a 2-day half-life; canceled rows excluded,
+// key_scoped failures excluded from the model aggregate; speed
+// from successful output tokens over latency plus mean TTFB;
+// monthly tokens from the current calendar month (chat only).
+// UsableKeys counts enabled keys per platform for budget pooling,
+// and WindowUsedFraction is the binding rpm/rpd/tpm/tpd
+// utilization over rate_limit_usage for the eligible key with the
+// most headroom (nil when the model declares no window limits or
+// has no enabled key).
+func (DBStore) RoutingStats(ctx context.Context, models []Model) (map[int64]ModelStats, error) {
+	q := db.From(ctx)
+	type acc struct {
+		wSucc, wFail, wOut, wLat, wTtfbSum, wTtfbCnt float64
+		monthly                                      float64
+	}
+	byModel := map[string]*acc{}
+	key := func(platform, modelID string) string { return platform + "\x00" + modelID }
+	get := func(platform, modelID string) *acc {
+		k := key(platform, modelID)
+		if byModel[k] == nil {
+			byModel[k] = &acc{}
+		}
+		return byModel[k]
+	}
+	rows, err := q.QueryContext(ctx, `
+		SELECT platform, model_id,
+		  CAST((julianday('now') - julianday(created_at)) AS INTEGER) AS age_days,
+		  COUNT(*) AS total,
+		  SUM(CASE WHEN status = 'success' THEN 1 ELSE 0 END) AS successes,
+		  SUM(CASE WHEN status <> 'success' AND failure_attribution = 'key_scoped' THEN 1 ELSE 0 END) AS key_scoped,
+		  SUM(CASE WHEN status = 'success' THEN output_tokens ELSE 0 END) AS succ_out,
+		  SUM(CASE WHEN status = 'success' THEN latency_ms ELSE 0 END) AS succ_lat,
+		  SUM(CASE WHEN status = 'success' AND ttfb_ms IS NOT NULL THEN ttfb_ms ELSE 0 END) AS succ_ttfb_sum,
+		  SUM(CASE WHEN status = 'success' AND ttfb_ms IS NOT NULL THEN 1 ELSE 0 END) AS succ_ttfb_cnt
+		FROM requests
+		WHERE created_at >= datetime('now', '-7 days') AND status <> 'canceled'
+		GROUP BY platform, model_id, age_days`)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var platform, modelID string
+		var ageDays, total, successes, keyScoped, succOut, succLat, ttfbSum, ttfbCnt int64
+		if err := rows.Scan(&platform, &modelID, &ageDays, &total, &successes, &keyScoped,
+			&succOut, &succLat, &ttfbSum, &ttfbCnt); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		w := math.Pow(0.5, math.Max(0, float64(ageDays))/2)
+		a := get(platform, modelID)
+		a.wSucc += w * float64(successes)
+		a.wFail += w * float64(total-successes-keyScoped)
+		a.wOut += w * float64(succOut)
+		a.wLat += w * float64(succLat)
+		a.wTtfbSum += w * float64(ttfbSum)
+		a.wTtfbCnt += w * float64(ttfbCnt)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	usageRows, err := q.QueryContext(ctx, `
+		SELECT platform, model_id, COALESCE(SUM(input_tokens + output_tokens), 0)
+		FROM requests
+		WHERE created_at >= datetime('now', 'start of month') AND request_type = 'chat'
+		GROUP BY platform, model_id`)
+	if err != nil {
+		return nil, err
+	}
+	for usageRows.Next() {
+		var platform, modelID string
+		var used float64
+		if err := usageRows.Scan(&platform, &modelID, &used); err != nil {
+			usageRows.Close()
+			return nil, err
+		}
+		get(platform, modelID).monthly += used
+	}
+	usageRows.Close()
+	if err := usageRows.Err(); err != nil {
+		return nil, err
+	}
+	// Enabled keys per platform (budget pooling + window keys).
+	keysByPlatform := map[string][]int64{}
+	keyRows, err := q.QueryContext(ctx,
+		"SELECT id, platform FROM api_keys WHERE enabled = 1 ORDER BY id")
+	if err != nil {
+		return nil, err
+	}
+	for keyRows.Next() {
+		var id int64
+		var platform string
+		if err := keyRows.Scan(&id, &platform); err != nil {
+			keyRows.Close()
+			return nil, err
+		}
+		keysByPlatform[platform] = append(keysByPlatform[platform], id)
+	}
+	keyRows.Close()
+	if err := keyRows.Err(); err != nil {
+		return nil, err
+	}
+	// Rate-window usage: one pass over the last day's ledger.
+	nowMs := time.Now().UnixMilli()
+	type windowUsage struct{ rpm, rpd, tpm, tpd float64 }
+	usage := map[string]*windowUsage{}
+	winRows, err := q.QueryContext(ctx, `
+		SELECT platform, model_id, key_id, kind,
+		  SUM(CASE WHEN created_at_ms > ? THEN 1 ELSE 0 END) AS minute_rows,
+		  COUNT(*) AS day_rows,
+		  SUM(CASE WHEN created_at_ms > ? THEN tokens ELSE 0 END) AS minute_tokens,
+		  COALESCE(SUM(tokens), 0) AS day_tokens
+		FROM rate_limit_usage
+		WHERE created_at_ms > ?
+		GROUP BY platform, model_id, key_id, kind`,
+		nowMs-60_000, nowMs-60_000, nowMs-24*60*60*1000)
+	if err != nil {
+		return nil, err
+	}
+	for winRows.Next() {
+		var platform, modelID, kind string
+		var keyID, minuteRows, dayRows, minuteTokens, dayTokens int64
+		if err := winRows.Scan(&platform, &modelID, &keyID, &kind,
+			&minuteRows, &dayRows, &minuteTokens, &dayTokens); err != nil {
+			winRows.Close()
+			return nil, err
+		}
+		k := platform + "\x00" + modelID + "\x00" + itoa(keyID)
+		u := usage[k]
+		if u == nil {
+			u = &windowUsage{}
+			usage[k] = u
+		}
+		if kind == "tokens" {
+			u.tpm, u.tpd = float64(minuteTokens), float64(dayTokens)
+		} else {
+			u.rpm, u.rpd = float64(minuteRows), float64(dayRows)
+		}
+	}
+	winRows.Close()
+	if err := winRows.Err(); err != nil {
+		return nil, err
+	}
+
+	out := make(map[int64]ModelStats, len(models))
+	for _, m := range models {
+		var st ModelStats
+		if a := byModel[key(m.Platform, m.ModelID)]; a != nil {
+			st.Successes, st.Failures = a.wSucc, a.wFail
+			if a.wLat > 0 {
+				st.TokPerSec = a.wOut * 1000 / a.wLat
+			}
+			if a.wTtfbCnt > 0 {
+				ttfb := a.wTtfbSum / a.wTtfbCnt
+				st.AvgTTFBMs = &ttfb
+			}
+			st.MonthlyUsedTokens = a.monthly
+		}
+		st.UsableKeys = len(keysByPlatform[m.Platform])
+		if m.RPMLimit != nil || m.RPDLimit != nil || m.TPMLimit != nil || m.TPDLimit != nil {
+			pool := keysByPlatform[m.Platform]
+			if m.KeyID != nil {
+				pool = []int64{*m.KeyID}
+			}
+			var best *float64
+			for _, keyID := range pool {
+				u := usage[m.Platform+"\x00"+m.ModelID+"\x00"+itoa(keyID)]
+				pressure := 0.0
+				if u != nil {
+					for _, pair := range []struct {
+						used  float64
+						limit *int64
+					}{{u.rpm, m.RPMLimit}, {u.rpd, m.RPDLimit}, {u.tpm, m.TPMLimit}, {u.tpd, m.TPDLimit}} {
+						if pair.limit != nil && *pair.limit > 0 {
+							pressure = math.Max(pressure, pair.used/float64(*pair.limit))
+						}
+					}
+				}
+				if best == nil || pressure < *best {
+					v := math.Min(1, pressure)
+					best = &v
+				}
+			}
+			st.WindowUsedFraction = best
+		}
+		out[m.DBID] = st
+	}
+	return out, nil
+}
+
+func itoa(v int64) string {
+	if v == 0 {
+		return "0"
+	}
+	neg := v < 0
+	if neg {
+		v = -v
+	}
+	var buf [20]byte
+	i := len(buf)
+	for v > 0 {
+		i--
+		buf[i] = byte('0' + v%10)
+		v /= 10
+	}
+	if neg {
+		i--
+		buf[i] = '-'
+	}
+	return string(buf[i:])
 }
