@@ -12,9 +12,22 @@ import (
 	"app/internal/llmapi"
 )
 
+// usageCard es una línea de cuota dentro de la card de su
+// provider (§49): etiqueta pequeña, valor, barra y, solo si hay
+// problema, el detalle. Alert, si no está vacío, sube a la zona
+// de alertas del panel.
 type usageCard struct {
-	Label, Value, Level, Detail string
-	Pct                         *int
+	Label, Value, Level, Detail, Hint, Alert string
+	Pct                                      *int
+}
+
+func (c usageCard) problem() bool { return c.Alert != "" || c.Level == "danger" }
+
+// providerQuota agrupa las líneas de cuota de un provider en una
+// sola card: una por provider, no una por key.
+type providerQuota struct {
+	Name, Note string
+	Lines      []usageCard
 }
 
 func barSVG(pct int, level string) string {
@@ -27,24 +40,87 @@ func barSVG(pct int, level string) string {
 	return fmt.Sprintf(`<svg class="bar" viewBox="0 0 100 10" preserveAspectRatio="none" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="%d"><rect class="track" width="100" height="10" rx="5"></rect><rect class="fill-%s" width="%d" height="10" rx="5"></rect></svg>`, pct, level, pct)
 }
 
-func usageCardsHTML(cards []usageCard, emptyText string) string {
-	if len(cards) == 0 {
-		if emptyText == "" {
-			return ""
+func providerQuotaHTML(q providerQuota) string {
+	if len(q.Lines) == 0 {
+		return ""
+	}
+	// Resumen de la card: revisar si algo falla; si no, el % más
+	// alto; sin % (p. ej. Numes sin límite), el valor común.
+	summary, summaryLevel := "", "gray"
+	maxPct := -1
+	for _, c := range q.Lines {
+		if c.problem() {
+			summary, summaryLevel = "revisar", "danger"
 		}
-		return `<p class="muted">` + esc(emptyText) + `</p>`
+		if c.Pct != nil && *c.Pct > maxPct {
+			maxPct = *c.Pct
+		}
+	}
+	if summary == "" && maxPct >= 0 {
+		summary = fmt.Sprintf("%d%%", maxPct)
+		summaryLevel = levelForPct(maxPct)
+	}
+	if summary == "" {
+		summary, summaryLevel = q.Lines[0].Value, q.Lines[0].Level
+		for _, c := range q.Lines[1:] {
+			if c.Value != summary {
+				summary = fmt.Sprintf("%d claves", len(q.Lines))
+				summaryLevel = "gray"
+				break
+			}
+		}
 	}
 	var b strings.Builder
-	for _, c := range cards {
-		b.WriteString(`<div class="card"><div class="usage-head"><b>` + esc(c.Label) + `</b><span class="usage-value v-` + c.Level + `">` + esc(c.Value) + `</span></div>`)
+	b.WriteString(`<div class="card quota"><div class="usage-head"><h2>` + esc(q.Name) + `</h2><span class="usage-value v-` + summaryLevel + `">` + esc(summary) + `</span></div>`)
+	if q.Note != "" {
+		b.WriteString(`<p class="quota-note">` + esc(q.Note) + `</p>`)
+	}
+	for _, c := range q.Lines {
+		b.WriteString(`<div class="qline"><div class="qline-head"><span class="qline-label">` + esc(c.Label) + `</span>`)
+		if c.Hint != "" && !c.problem() {
+			b.WriteString(`<span class="qline-hint">` + esc(c.Hint) + `</span>`)
+		}
+		b.WriteString(`<span class="qline-value v-` + c.Level + `">` + esc(c.Value) + `</span></div>`)
 		if c.Pct != nil {
 			b.WriteString(barSVG(*c.Pct, c.Level))
 		}
-		if c.Detail != "" {
-			b.WriteString(`<p class="muted">` + esc(c.Detail) + `</p>`)
+		if c.problem() && c.Detail != "" {
+			b.WriteString(`<p class="qline-detail">` + esc(c.Detail) + `</p>`)
 		}
 		b.WriteString(`</div>`)
 	}
+	b.WriteString(`</div>`)
+	return b.String()
+}
+
+// alertsHTML pinta las alertas solo si hay alguna: sin fallos,
+// el panel no lleva ninguna zona de avisos.
+func alertsHTML(alerts []string) string {
+	seen := map[string]bool{}
+	var uniq []string
+	for _, a := range alerts {
+		a = strings.TrimSpace(a)
+		if a != "" && !seen[a] {
+			seen[a] = true
+			uniq = append(uniq, a)
+		}
+	}
+	if len(uniq) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString(`<div class="alerts" role="alert">`)
+	shown := uniq
+	if len(shown) > 8 {
+		shown = shown[:8]
+	}
+	for _, a := range shown {
+		b.WriteString(`<p class="notice err"><i data-lucide="zap"></i> ` + esc(a) + `</p>`)
+	}
+	if len(uniq) > len(shown) {
+		fmt.Fprintf(&b, `<p class="notice err">Y %d avisos más: revísalos en Claves API.</p>`, len(uniq)-len(shown))
+	}
+	b.WriteString(`</div>`)
 	return b.String()
 }
 
@@ -66,7 +142,8 @@ func tokenHarborCards(r *web.Request) []usageCard {
 		status := svc.TokenHarborAllowanceFor(r, key)
 		if status.Allowance == nil {
 			cards = append(cards, usageCard{Label: label, Value: "sin datos", Level: "danger",
-				Detail: "no se pudo leer la allowance: " + status.Err})
+				Detail: "no se pudo leer la allowance: " + status.Err,
+				Alert:  "TokenHarbor · " + label + ": no se pudo leer la cuota."})
 			continue
 		}
 		a := status.Allowance
@@ -104,8 +181,22 @@ func tokenHarborCards(r *web.Request) []usageCard {
 		if blocked {
 			parts = append(parts, why)
 		}
-		cards = append(cards, usageCard{Label: label, Value: value, Level: level, Pct: &pct,
-			Detail: strings.Join(parts, " · ")})
+		card := usageCard{Label: label, Value: value, Level: level, Pct: &pct,
+			Detail: strings.Join(parts, " · ")}
+		if reset, ok := a.ResetTime(); ok {
+			card.Hint = "se reinicia " + llmapi.FormatCountdown(time.Now(), reset)
+		} else if len(a.Models) > 0 {
+			card.Hint = fmt.Sprintf("%d modelos :free", len(a.Models))
+		}
+		switch {
+		case blocked:
+			card.Alert = "TokenHarbor · " + label + ": cupo free bloqueado o agotado."
+		case a.Activated && a.UsedPct >= 90:
+			card.Alert = fmt.Sprintf("TokenHarbor · %s: cuota al %d%%.", label, a.UsedPct)
+		case a.PlanExhausted:
+			card.Alert = "TokenHarbor · " + label + ": plan agotado."
+		}
+		cards = append(cards, card)
 	}
 	return cards
 }
@@ -141,8 +232,13 @@ func googleCards(r *web.Request) []usageCard {
 	detail := "estimación local vía GoLLM-API (Google no expone cuota por API) · quedan hoy: " +
 		strings.Join(parts, " · ") +
 		" · se reinicia " + llmapi.FormatCountdown(time.Now(), est.ResetAt) + " (medianoche Pacífico)"
-	return []usageCard{{Label: fmt.Sprintf("Google AI Studio · %d key(s)", est.Keys),
-		Value: fmt.Sprintf("%d%%", pct), Level: level, Pct: &pct, Detail: detail}}
+	card := usageCard{Label: fmt.Sprintf("%d key(s)", est.Keys),
+		Value: fmt.Sprintf("%d%%", pct), Level: level, Pct: &pct, Detail: detail,
+		Hint: "se reinicia " + llmapi.FormatCountdown(time.Now(), est.ResetAt)}
+	if pct >= 90 {
+		card.Alert = fmt.Sprintf("Google AI Studio: cuota estimada al %d%% de hoy.", pct)
+	}
+	return []usageCard{card}
 }
 
 // Cards de cuota de los providers oficiales del dueño (§48):
@@ -186,7 +282,8 @@ func xkiroCards(r *web.Request) []usageCard {
 				detail = "la respuesta no trae free_tokens"
 			}
 			cards = append(cards, usageCard{Label: label, Value: "sin datos",
-				Level: "danger", Detail: detail})
+				Level: "danger", Detail: detail,
+				Alert: "XKiro · " + label + ": no se pudo leer la cuota."})
 			continue
 		}
 		ft := usage.FreeTokens
@@ -214,8 +311,18 @@ func xkiroCards(r *web.Request) []usageCard {
 			parts = append(parts, fmt.Sprintf("mes %d/%d", *ft.UsedThisMonth, *ft.LimitPerMonth))
 		}
 		parts = append(parts, "se reinicia 00:00 UTC")
-		cards = append(cards, usageCard{Label: label, Value: value, Level: level,
-			Pct: &pct, Detail: strings.Join(parts, " · ")})
+		card := usageCard{Label: label, Value: value, Level: level,
+			Pct: &pct, Detail: strings.Join(parts, " · ")}
+		if ft.Remaining != nil {
+			card.Hint = fmt.Sprintf("quedan %d", *ft.Remaining)
+		}
+		switch {
+		case usage.FreeExhausted():
+			card.Alert = "XKiro · " + label + ": tokens free de hoy agotados."
+		case pct >= 90:
+			card.Alert = fmt.Sprintf("XKiro · %s: cuota al %d%% de hoy.", label, pct)
+		}
+		cards = append(cards, card)
 	}
 	return cards
 }
@@ -232,7 +339,8 @@ func numesCards(r *web.Request) []usageCard {
 		info, errText := svc.NumesKeyFor(r, key)
 		if errText != "" {
 			cards = append(cards, usageCard{Label: label, Value: "sin datos",
-				Level: "danger", Detail: "no se pudo leer la key: " + errText})
+				Level: "danger", Detail: "no se pudo leer la key: " + errText,
+				Alert: "Numes.ai · " + label + ": no se pudo leer la key."})
 			continue
 		}
 		d := info.Data
@@ -248,10 +356,12 @@ func numesCards(r *web.Request) []usageCard {
 			"mes " + money(d.UsageMonthly),
 			"total " + money(d.Usage),
 		}
-		card := usageCard{Label: label, Value: "sin límite", Level: "gray"}
+		card := usageCard{Label: label, Value: "sin límite", Level: "gray",
+			Hint: "hoy " + money(d.UsageDaily)}
 		if d.Disabled {
 			card.Value = "deshabilitada"
 			card.Level = "danger"
+			card.Alert = "Numes.ai · " + label + ": key deshabilitada."
 		} else if d.Limit != nil && *d.Limit > 0 && d.LimitRemaining != nil {
 			pct := int((*d.Limit - *d.LimitRemaining) * 100 / *d.Limit)
 			if pct < 0 {
@@ -263,6 +373,11 @@ func numesCards(r *web.Request) []usageCard {
 			card.Value = fmt.Sprintf("%d%%", pct)
 			card.Level = levelForPct(pct)
 			card.Pct = &pct
+			if pct >= 100 {
+				card.Alert = "Numes.ai · " + label + ": límite de la key agotado."
+			} else if pct >= 90 {
+				card.Alert = fmt.Sprintf("Numes.ai · %s: límite al %d%%.", label, pct)
+			}
 			reset := ""
 			if d.LimitReset != nil && *d.LimitReset != "" {
 				reset = " (" + *d.LimitReset + ")"
@@ -289,12 +404,160 @@ func nagaCards(r *web.Request) []usageCard {
 		"estimación local vía GoLLM-API (NagaAI solo expone saldo a provisioning key) · free compartido %d/%d hoy, %d/%d este minuto · se reinicia %s (UTC)",
 		est.UsedToday, est.LimitPerDay, est.UsedMinute, est.LimitPerMinute,
 		llmapi.FormatCountdown(time.Now(), est.ResetAt))
-	return []usageCard{{Label: fmt.Sprintf("NagaAI · %d key(s)", est.Keys),
-		Value: fmt.Sprintf("%d%%", pct), Level: levelForPct(pct), Pct: &pct, Detail: detail}}
+	card := usageCard{Label: fmt.Sprintf("%d key(s)", est.Keys),
+		Value: fmt.Sprintf("%d%%", pct), Level: levelForPct(pct), Pct: &pct, Detail: detail,
+		Hint: fmt.Sprintf("%d/%d hoy", est.UsedToday, est.LimitPerDay)}
+	if pct >= 90 {
+		card.Alert = fmt.Sprintf("NagaAI: cuota free estimada al %d%% de hoy.", pct)
+	}
+	return []usageCard{card}
 }
 
-// Dashboard es /panel: stats, mejores modelos, cupos TokenHarbor
-// y Google, clave unificada y endpoints con copiar.
+func platformDisplay(platform, groupLabel string) string {
+	switch platform {
+	case "tokenharbor":
+		return "TokenHarbor"
+	case "google":
+		return "Google AI Studio"
+	case "xkiro":
+		return "XKiro"
+	case "numes":
+		return "Numes.ai"
+	case "naga":
+		return "NagaAI"
+	case "custom":
+		if groupLabel != "" {
+			return groupLabel
+		}
+		return "custom"
+	}
+	return platform
+}
+
+func truncateText(text string, max int) string {
+	text = strings.TrimSpace(text)
+	runes := []rune(text)
+	if len(runes) > max {
+		return string(runes[:max]) + "…"
+	}
+	return text
+}
+
+// panelAlerts reúne solo fallos reales (§49): key rota o que no
+// descifra, cuota agotada o ilegible (Alert de cada línea) y
+// saturación reciente sin éxito posterior. Si todo va bien,
+// devuelve vacío y el panel no pinta avisos. La saturación no
+// marca la key como rota (§47): su diagnóstico en
+// last_health_error no cuenta como error de la key.
+func panelAlerts(r *web.Request, conn llmapi.Querier, quotas []providerQuota) []string {
+	var keyAlerts, quotaAlerts, saturationAlerts []string
+	saturated := map[string]bool{}
+
+	rows, err := conn.QueryContext(r, `SELECT id, platform, COALESCE(label, ''),
+		COALESCE(group_label, ''), encrypted_key, iv, auth_tag,
+		COALESCE(status, 'unknown'), COALESCE(last_health_error, '')
+		FROM api_keys WHERE enabled = 1 ORDER BY platform, id`)
+	if err == nil {
+		for rows.Next() {
+			var id int64
+			var platform, label, group, encrypted, iv, tag, status, health string
+			if err := rows.Scan(&id, &platform, &label, &group, &encrypted, &iv, &tag, &status, &health); err != nil {
+				continue
+			}
+			if label == "" {
+				label = fmt.Sprintf("key #%d", id)
+			}
+			provider := platformDisplay(platform, group)
+			if plain, err := freellmdb.DecryptSecret(encrypted, iv, tag); err != nil || plain == "" {
+				keyAlerts = append(keyAlerts, provider+" · "+label+": la clave no descifra; vuelve a pegarla en Claves API.")
+				continue
+			}
+			lowerHealth := strings.ToLower(health)
+			if strings.Contains(lowerHealth, "saturad") || strings.Contains(lowerHealth, "interrumpido") {
+				continue // diagnóstico de saturación, no key rota
+			}
+			if status == "invalid" || status == "error" {
+				msg := provider + " · " + label + ": clave en estado " + status + "."
+				if health != "" {
+					msg += " " + truncateText(health, 140)
+				}
+				keyAlerts = append(keyAlerts, msg)
+			}
+		}
+		rows.Close()
+	}
+
+	for _, q := range quotas {
+		for _, c := range q.Lines {
+			if c.Alert != "" {
+				quotaAlerts = append(quotaAlerts, c.Alert)
+			}
+		}
+	}
+
+	// Saturación reciente: intentos saturados en 6 h sin ningún
+	// éxito posterior en ese provider.
+	satRows, err := conn.QueryContext(r, `SELECT platform, COUNT(*), MAX(created_at)
+		FROM requests
+		WHERE error LIKE 'saturado (transitorio%'
+		  AND created_at >= datetime('now', '-6 hours')
+		GROUP BY platform ORDER BY platform`)
+	if err == nil {
+		type sat struct {
+			platform string
+			n        int64
+			last     string
+		}
+		var sats []sat
+		for satRows.Next() {
+			var one sat
+			if err := satRows.Scan(&one.platform, &one.n, &one.last); err == nil {
+				sats = append(sats, one)
+			}
+		}
+		satRows.Close()
+		for _, one := range sats {
+			var successes int64
+			_ = conn.QueryRowContext(r, `SELECT COUNT(*) FROM requests
+				WHERE platform = ? AND status = 'success' AND created_at > ?`,
+				one.platform, one.last).Scan(&successes)
+			if successes == 0 {
+				saturated[one.platform] = true
+				saturationAlerts = append(saturationAlerts, fmt.Sprintf(
+					"Saturación reciente en %s: %d intento(s) saturados en las últimas 6 h sin éxito posterior; es transitorio, no es error de la key.",
+					platformDisplay(one.platform, ""), one.n))
+			}
+		}
+	}
+	// Diagnóstico de saturación del sondeo de salud, también
+	// reciente y sin duplicar el aviso del provider.
+	healthRows, err := conn.QueryContext(r, `SELECT platform, COALESCE(group_label, ''), COUNT(*)
+		FROM api_keys
+		WHERE enabled = 1 AND last_health_error LIKE '%saturad%'
+		  AND last_checked_at >= datetime('now', '-6 hours')
+		GROUP BY platform, group_label ORDER BY platform`)
+	if err == nil {
+		for healthRows.Next() {
+			var platform, group string
+			var n int64
+			if err := healthRows.Scan(&platform, &group, &n); err != nil || saturated[platform] {
+				continue
+			}
+			saturated[platform] = true
+			saturationAlerts = append(saturationAlerts,
+				"Saturación reciente en "+platformDisplay(platform, group)+
+					": el sondeo de salud lo vio saturado en las últimas 6 h; es transitorio, no es error de la key.")
+		}
+		healthRows.Close()
+	}
+
+	return append(append(keyAlerts, quotaAlerts...), saturationAlerts...)
+}
+
+// Dashboard es /panel, desaturado (§49): fila esencial compacta,
+// alertas solo si algo falla, cuota agrupada por provider,
+// mejores modelos en lista corta y «Conectarte» plegado con la
+// clave unificada y los endpoints.
 func Dashboard(r *web.Request) *web.Response {
 	if currentUser(r) == nil {
 		return web.Redirect("/login")
@@ -314,58 +577,69 @@ func Dashboard(r *web.Request) *web.Response {
 	var unified string
 	_ = conn.QueryRowContext(r, "SELECT value FROM settings WHERE key = 'unified_api_key'").Scan(&unified)
 
-	var b strings.Builder
-	b.WriteString(heading("layout-dashboard", "Panel", "GoLLM-API · gateway de providers free. En <code>auto</code> se prueban primero tus favoritos y los mejores modelos free."))
-	b.WriteString(`<p class="key-actions"><button type="button" class="btn ghost" id="revealBtn"><i data-lucide="eye"></i> Revelar clave unificada</button> <button type="button" class="btn ghost" id="regenBtn"><i data-lucide="refresh-ccw"></i> Regenerar clave unificada</button></p>`)
-	fmt.Fprintf(&b, `<div class="grid">
-<div class="stat"><a href="/modelos"><b>%d</b><span>modelos habilitados de %d en el catálogo</span></a></div>
-<div class="stat"><a href="/claves-api"><b>%d</b><span>claves API habilitadas de %d guardadas</span></a></div>
-<div class="stat"><a href="/uso"><b>%d</b><span>peticiones hoy vía /v1</span></a></div>
-<div class="stat"><a href="/uso"><b>%d</b><span>tokens hoy (entrada + salida)</span></a></div>
-<div class="stat"><b id="keyMask">%s</b><span>clave unificada, la que usan tus clientes</span></div>
-</div>`, modelsEnabled, modelsTotal, keysEnabled, keysTotal, requestsToday, tokensToday, esc(freellmdb.MaskKey(unified)))
+	// Cuota agrupada por provider (datos reales existentes,
+	// cache 60 s en cada lector); sin keys, sin card.
+	quotas := []providerQuota{
+		{Name: "TokenHarbor", Note: "cupo free 7 días", Lines: tokenHarborCards(r)},
+		{Name: "XKiro", Note: "tokens free · se reinicia 00:00 UTC", Lines: xkiroCards(r)},
+		{Name: "Numes.ai", Note: "límite y gasto de la key", Lines: numesCards(r)},
+		{Name: "NagaAI", Note: "estimación local · free compartido", Lines: nagaCards(r)},
+		{Name: "Google AI Studio", Note: "estimación local · se reinicia medianoche Pacífico", Lines: googleCards(r)},
+	}
+	alerts := panelAlerts(r, conn, quotas)
 
-	// Mejores modelos 7d.
-	b.WriteString(`<div class="grid2"><div class="card"><h2>Mejores modelos</h2>`)
+	var b strings.Builder
+	b.WriteString(heading("layout-dashboard", "Panel", "Gateway de providers free. En <code>auto</code> se prueban primero tus favoritos y los mejores modelos free."))
+	b.WriteString(alertsHTML(alerts))
+	fmt.Fprintf(&b, `<div class="essencial">
+<div class="stat"><a href="/modelos"><b>%d</b><span>modelos habilitados de %d</span></a></div>
+<div class="stat"><a href="/claves-api"><b>%d</b><span>claves habilitadas de %d</span></a></div>
+<div class="stat"><a href="/uso"><b>%d</b><span>peticiones hoy</span></a></div>
+<div class="stat"><a href="/uso"><b>%d</b><span>tokens hoy</span></a></div>
+</div>`, modelsEnabled, modelsTotal, keysEnabled, keysTotal, requestsToday, tokensToday)
+
+	// Cuota por provider: una card por provider, keys en líneas
+	// pequeñas con barra; detalle solo si hay problema.
+	quotaHTML := ""
+	for _, q := range quotas {
+		quotaHTML += providerQuotaHTML(q)
+	}
+	if quotaHTML != "" {
+		b.WriteString(`<h2 class="section-title">Cuota por provider</h2><div class="quota-grid">` + quotaHTML + `</div>`)
+	}
+
+	// Mejores modelos 7d, lista corta.
+	b.WriteString(`<div class="card"><h2>Mejores modelos</h2>`)
 	best, _ := llmapi.BestModels(r, conn, 5)
 	favorites, _ := llmapi.FavoriteSet(r, conn)
 	if len(best) == 0 {
 		b.WriteString(`<p class="muted">Sin peticiones en 7 días: usa /v1 y aquí saldrán las estrellas.</p>`)
 	} else {
-		b.WriteString(`<table><tr><th>Modelo</th><th>Estrellas 7d</th><th class="n">Peticiones</th><th class="n">Latencia media</th></tr>`)
+		b.WriteString(`<ol class="best-list">`)
 		for _, m := range best {
 			name := m.DisplayName
 			if favorites[m.DBID] {
 				name = "★ " + name
 			}
-			fmt.Fprintf(&b, `<tr><td>%s<br><span class="muted">%s</span></td><td>%s %.1f</td><td class="n">%d</td><td class="n">%.0f ms</td></tr>`,
+			fmt.Fprintf(&b, `<li><span class="best-name">%s <span class="muted">%s</span></span><span class="best-meta">%s %.1f · %d pet. · %.0f ms</span></li>`,
 				esc(name), esc(m.Platform), llmapi.Stars(m.Rating), m.Rating.Score, m.Rating.Requests, m.Rating.AvgLatencyMs)
 		}
-		b.WriteString(`</table>`)
+		b.WriteString(`</ol>`)
 	}
-	b.WriteString(`</div><div>`)
-	b.WriteString(`<h2>TokenHarbor</h2>` + usageCardsHTML(tokenHarborCards(r),
-		"Sin claves de TokenHarbor: añade una en Claves API y aquí verás tu cupo gratuito de 7 días."))
-	if g := googleCards(r); len(g) > 0 {
-		b.WriteString(`<h2>Google AI Studio</h2>` + usageCardsHTML(g, ""))
-	}
-	if c := xkiroCards(r); len(c) > 0 {
-		b.WriteString(`<h2>XKiro</h2>` + usageCardsHTML(c, ""))
-	}
-	if c := numesCards(r); len(c) > 0 {
-		b.WriteString(`<h2>Numes.ai</h2>` + usageCardsHTML(c, ""))
-	}
-	if c := nagaCards(r); len(c) > 0 {
-		b.WriteString(`<h2>NagaAI</h2>` + usageCardsHTML(c, ""))
-	}
-	b.WriteString(`</div></div>`)
+	b.WriteString(`</div>`)
 
-	b.WriteString(`<div class="card"><h2>Endpoints para conectarte</h2>
-<p class="sub">Construidos desde el origen actual de esta página; en un VPS saldrá tu dominio. En tu cliente: Base URL la de abajo, API Key tu clave unificada, Modelo auto.</p>
+	// «Conectarte» plegado: clave unificada y endpoints, fuera de
+	// la vista hasta que se despliega.
+	b.WriteString(`<details class="card connect" id="connectBox">
+<summary><span class="connect-title"><i data-lucide="key-round"></i> Conectarte</span><span class="chev"><i data-lucide="chevron-right"></i></span></summary>
+<p class="sub">En tu cliente: Base URL la de abajo, API Key tu clave unificada, Modelo auto. Los endpoints se construyen desde el origen actual de esta página; en un VPS saldrá tu dominio.</p>
+<p class="key-line"><span class="muted">Clave unificada</span> <b id="keyMask">` + esc(freellmdb.MaskKey(unified)) + `</b></p>
+<p class="key-actions"><button type="button" class="btn ghost" id="revealBtn"><i data-lucide="eye"></i> Revelar / copiar</button> <button type="button" class="btn ghost" id="regenBtn"><i data-lucide="refresh-ccw"></i> Regenerar</button></p>
 <div class="ep-row"><pre class="code"><code id="epOpenAI"></code></pre><button type="button" class="btn ghost" data-copy="epOpenAI"><i data-lucide="copy"></i> Copiar</button></div>
 <div class="ep-row"><pre class="code"><code id="epAnthropic"></code></pre><button type="button" class="btn ghost" data-copy="epAnthropic"><i data-lucide="copy"></i> Copiar</button></div>
-</div>
-<div class="modal-back" id="keyModal" role="dialog" aria-modal="true" aria-labelledby="keyModalTitle">
+</details>
+`)
+	b.WriteString(`<div class="modal-back" id="keyModal" role="dialog" aria-modal="true" aria-labelledby="keyModalTitle">
 <div class="modal">
 <h2 id="keyModalTitle"><i data-lucide="key-round"></i> <span id="keyModalHeading">Clave unificada</span></h2>
 <p class="hint" id="keyModalHint"></p>
@@ -463,6 +737,7 @@ $("keySubmit").addEventListener("click", async () => {
   btn.disabled = false;
 });
 $("copyBtn").addEventListener("click", () => copyText($("keyValue").value, $("copyBtn")));
+if (location.hash === "#clave-revelar" || location.hash === "#clave-regenerar") $("connectBox").open = true;
 if (location.hash === "#clave-revelar") openKeyModal("reveal");
 if (location.hash === "#clave-regenerar") openKeyModal("regen");
 </script>`)

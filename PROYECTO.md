@@ -4030,3 +4030,58 @@ oficiales.
   y Naga estimada, Claves API y drill-down de los tres 200,
   playground lista los tres, iconos 200. Servidor real dejado
   corriendo en 127.0.0.1:8099.
+
+## 49. Panel desaturado experimental (2026-12-19)
+
+Orden del dueño: arriba lo esencial y compacto; la cuota
+agrupada por provider, no por key; clave unificada y endpoints
+plegados en «Conectarte»; mejores modelos en lista corta;
+alertas solo si algo falla. Commit separado y revertible para
+su veredicto visual, sin tocar routing ni datos.
+
+- **Fila esencial compacta**: modelos habilitados de total,
+  claves habilitadas de total, peticiones hoy y tokens hoy en
+  una fila de cuatro stats pequeños. La clave unificada ya no
+  ocupa un stat ni botones sueltos arriba.
+- **Cuota por provider**: una card por provider (TokenHarbor,
+  XKiro, Numes.ai, NagaAI, Google AI Studio) con resumen en la
+  cabecera («revisar» si algo falla; si no, el % más alto o el
+  valor común, p. ej. «sin límite») y las keys en líneas
+  pequeñas con etiqueta, un dato corto (reinicio, quedan, gasto
+  de hoy), valor y barra fina. El detalle largo de cada key
+  solo se pinta si hay problema; sin keys no hay card. Mismos
+  lectores reales de cuota de §48, con su cache de 60 s; Google
+  y Naga siguen etiquetados como estimación local.
+- **«Conectarte» plegado**: `details` accesible (summary con
+  icono y chevron, foco visible) con la clave unificada
+  enmascarada, revelar/copiar y regenerar con el modal
+  existente y los dos endpoints con copiar. Cerrado por
+  defecto; con `#clave-revelar`/`#clave-regenerar` se despliega
+  y abre el modal como antes.
+- **Mejores modelos**: lista corta de 5 (nombre, plataforma,
+  estrellas y nota, peticiones y latencia media en una línea),
+  sin tabla ancha.
+- **Alertas solo con fallos**: key habilitada en estado
+  `invalid`/`error` o que no descifra, cuota agotada, al 90 % o
+  más, deshabilitada o ilegible, y saturación reciente (6 h)
+  sin éxito posterior o vista por el sondeo de salud, sin
+  duplicar provider y sin marcar la key como rota (§47). Si
+  todo va bien, no hay zona de avisos. Máximo 8 alertas
+  visibles y resto resumido.
+- **Verificación**: `gofmt`, `go vet ./...` limpio y
+  `go test ./...` verde completo, con tests nuevos de agrupado
+  por provider, detalle solo con problema y alertas solo con
+  fallos (`handlers/panel/dashboard_test.go`). BD real en 8099
+  con binario nuevo: login demo 302, `/panel` 200 con
+  `no-store`, conteos idénticos antes y después (modelos
+  208/226, claves 11/11, peticiones hoy 30, tokens hoy
+  190048), 5 cards de provider con 8 líneas de key y 6 barras
+  (las 2 de Numes sin límite no llevan barra), una única
+  alerta real (una key de TokenHarbor al 98 %) con su detalle
+  solo en esa línea, mejores modelos 5 en lista y cero tablas,
+  «Conectarte» cerrado con clave y endpoints dentro, cero
+  estilos inline, cero placeholders de icono sin reemplazar y
+  los 3 scripts inline parsean con `node --check`. Sin
+  navegador headless: no hay capturas; queda el veredicto
+  visual del dueño con el servidor real corriendo en
+  127.0.0.1:8099. Sin gastar cuota real de chat.
