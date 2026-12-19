@@ -21,6 +21,7 @@ import (
 	"halogenhq.dev/halogen/accounts"
 
 	"app/internal/gollmauth"
+	"app/internal/icons"
 	"app/models"
 )
 
@@ -41,7 +42,7 @@ func Show(r *web.Request) *web.Response {
 			return auth.RedirectIntended("/admin")
 		}
 	}
-	return web.HTML(page(r, "", ""))
+	return web.HTML(icons.Inline(page(r, "", "")))
 }
 
 // Store verifies username + password and starts a session. The
@@ -55,8 +56,8 @@ func Store(r *web.Request) *web.Response {
 	ip := r.IP()
 
 	if locked := limiter.LockedFor(email, ip); locked > 0 {
-		res := web.HTML(page(r, email,
-			"Too many failed attempts. Try again in a few minutes."))
+		res := web.HTML(icons.Inline(page(r, email,
+			"Demasiados intentos fallidos. Inténtalo de nuevo en unos minutos.")))
 		res.WithStatus(http.StatusTooManyRequests)
 		res.WithHeader("Retry-After", strconv.Itoa(int(locked.Round(time.Second).Seconds())))
 		return res
@@ -68,7 +69,7 @@ func Store(r *web.Request) *web.Response {
 	}
 	if user == nil {
 		limiter.RecordFailure(email, ip)
-		res := web.HTML(page(r, email, "These credentials do not match our records."))
+		res := web.HTML(icons.Inline(page(r, email, "Las credenciales no coinciden con nuestros registros.")))
 		res.WithStatus(http.StatusUnauthorized)
 		return res
 	}
@@ -134,11 +135,11 @@ func page(r *web.Request, email, problem string) string {
 		alert = fmt.Sprintf(`<p class="alert" role="alert">%s</p>`, html.EscapeString(problem))
 	}
 	return fmt.Sprintf(`<!DOCTYPE html>
-<html lang="en">
+<html lang="es">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sign in · GoLLM-API</title>
+<title>Iniciar sesión · GoLLM-API</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <style>
 :root{color-scheme:dark}
@@ -177,8 +178,6 @@ button .lucide{width:18px;height:18px}
 <button type="submit"><i data-lucide="log-in"></i> Entrar</button>
 </form>
 </main>
-<script src="https://unpkg.com/lucide@0.525.0/dist/umd/lucide.min.js" defer></script>
-<script>window.addEventListener("DOMContentLoaded",function(){if(window.lucide)lucide.createIcons()});</script>
 </body>
 </html>`, alert, html.EscapeString(token), html.EscapeString(email))
 }

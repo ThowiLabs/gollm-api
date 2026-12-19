@@ -143,6 +143,7 @@ internal/
   analytics/   Agregaciones de uso
   shell/       Sidebar compartido de las páginas propias
   brand/       Identidad visual embebida
+  icons/       Iconos Lucide embebidos como SVG inline
   platformicons/ Favicons de plataformas embebidos
 routes/      Definición de rutas web y /v1
 tests/       Tests de feature
@@ -164,13 +165,15 @@ pseudo-versiones; no se actualiza una sin la otra.
 
 ## Estado
 
-Funcional para uso personal: chat, embeddings, responses, messages, media,
-búsqueda, panel, playground, backups y sincronización de catálogo están
-implementados y verificados con mocks y copias de la base de datos. Quedan
-fuera, de momento: el subsistema decision/specialist del original, la
-herramienta `web_search` dentro de chat, el flujo de login OIDC (la
-configuración se valida y se guarda, el login no) y los adaptadores media
-nativos (hoy un genérico compatible con OpenAI).
+Funcional para uso personal: chat (con la herramienta `web_search`
+ejecutada por el gateway en chat, responses y messages), embeddings,
+responses, messages, media, búsqueda, decision/specialist, panel,
+playground, backups y sincronización de catálogo están implementados y
+verificados con mocks y copias de la base de datos. Quedan aparcados, de
+momento: el flujo de login OIDC (la configuración se valida y se guarda
+cifrada, el login no) y los adaptadores media nativos (hoy un genérico
+compatible con OpenAI). El foco actual es el LLM de texto; ver
+`RULES.md`.
 
 ## Licencia y atribución
 

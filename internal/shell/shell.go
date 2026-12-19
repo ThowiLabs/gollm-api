@@ -3,13 +3,15 @@
 // live outside /admin because Halogen's renderer treats sidebar
 // URLs under the panel path as Inertia visits, so they cannot
 // reuse the panel sidebar; this shell mirrors it instead: same
-// entries, same order, same dark-lime look, Lucide icons from the
-// pinned CDN the own pages already load.
+// entries, same order, same dark-lime look, Lucide icons embedded
+// as inline SVG (internal/icons; no CDN).
 package shell
 
 import (
 	"html"
 	"strings"
+
+	"app/internal/icons"
 )
 
 // Item is one sidebar entry. Key identifies the active page.
@@ -79,7 +81,7 @@ document.addEventListener("DOMContentLoaded",function(){var b=document.getElemen
 </script>`
 
 // MenuButton opens the drawer on mobile; hidden on desktop.
-const MenuButton = `<button type="button" class="g-menu" onclick="gToggleSide()" title="Menú" aria-label="Abrir menú"><i data-lucide="panel-left"></i></button>`
+var MenuButton = `<button type="button" class="g-menu" onclick="gToggleSide()" title="Menú" aria-label="Abrir menú">` + icons.SVG("panel-left") + `</button>`
 
 // Sidebar renders the full navigation with active highlighted and
 // a logout form (POST /logout with the session CSRF token).
@@ -93,12 +95,12 @@ func Sidebar(active, csrfToken string) string {
 		if it.Key == active {
 			cls, current = ` class="active"`, ` aria-current="page"`
 		}
-		b.WriteString(`<a href="` + it.URL + `"` + cls + current + `><i data-lucide="` + it.Icon + `"></i>` + it.Label + `</a>`)
+		b.WriteString(`<a href="` + it.URL + `"` + cls + current + `>` + icons.SVG(it.Icon) + it.Label + `</a>`)
 	}
 	b.WriteString(`</nav>
 <div class="g-foot"><form method="post" action="/logout"><input type="hidden" name="_token" value="` +
 		html.EscapeString(csrfToken) +
-		`"><button type="submit"><i data-lucide="log-out"></i>Cerrar sesión</button></form></div>
+		`"><button type="submit">` + icons.SVG("log-out") + `Cerrar sesión</button></form></div>
 </aside><div id="gBackdrop"></div>`)
 	return b.String()
 }

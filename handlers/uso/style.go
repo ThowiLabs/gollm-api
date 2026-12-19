@@ -31,6 +31,4 @@ button:hover{background:#b6f04d}button .lucide{width:18px;height:18px}
 .alert.ok{background:#16210a;border:1px solid #3f6212;color:#d9f99d}
 .alert.warn{background:#2a2110;border:1px solid #713f12;color:#fde68a}
 </style>
-<script src="https://unpkg.com/lucide@0.525.0/dist/umd/lucide.min.js" defer></script>
-<script>window.addEventListener("DOMContentLoaded",function(){if(window.lucide)lucide.createIcons()});</script>
 `

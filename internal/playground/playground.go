@@ -746,7 +746,7 @@ func (s *Service) Send(ctx context.Context, req SendRequest, emit func(Event) er
 		if content != "" {
 			content += "\n\n"
 		}
-		content += "📎 " + name + ":\n```\n" + file.Content + "\n```"
+		content += "[Adjunto: " + name + "]" + ":\n```\n" + file.Content + "\n```"
 	}
 	if len(req.PDFs) > 4 {
 		return fmt.Errorf("playground: máximo 4 PDF por mensaje")
@@ -763,7 +763,7 @@ func (s *Service) Send(ctx context.Context, req SendRequest, emit func(Event) er
 		if content != "" {
 			content += "\n\n"
 		}
-		content += "📎 " + name + ":\n```\n" + text + "\n```"
+		content += "[Adjunto: " + name + "]" + ":\n```\n" + text + "\n```"
 	}
 	refs, err := s.storeImages(ctx, req.Images)
 	if err != nil {

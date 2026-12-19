@@ -202,7 +202,7 @@ func baselineMigrateModelsV12(tx *sql.Tx) error {
 //     qwen/qwen3-coder-480b-a35b-instruct (full id — discovered via /v1/models)
 //   - mistral: mistral-small-latest (Small 4), ministral-8b-latest (edge 8B)
 //   - cohere: command-a-reasoning-08-2025, command-r-08-2024. README ToS
-//     table marks Cohere "❌ Avoid for personal use" — these rows expand
+//     table marks Cohere "Avoid for personal use" — these rows expand
 //     fallback coverage but inherit the same caveat.
 //   - ollama: qwen3-coder-next (~80B-A3B coder)
 //
@@ -323,7 +323,7 @@ func baselineMigrateModelsV13(tx *sql.Tx) error {
 		{"mistral", "mistral-small-latest", "Mistral Small 4", 14, 8, "Medium", 2, nil, 500000, nil, "~50-100M", 262144},
 		{"mistral", "ministral-8b-latest", "Ministral 3 8B", 28, 8, "Small", 2, nil, 500000, nil, "~50-100M", 262144},
 
-		// Cohere — trial 20 RPM / 1000 RPM total. ToS table marks ❌ Avoid for personal use.
+		// Cohere — trial 20 RPM / 1000 RPM total. ToS table marks Avoid for personal use.
 		{"cohere", "command-a-reasoning-08-2025", "Command A Reasoning (08-2025)", 13, 11, "Large", 20, 33, nil, nil, "~1-2M", 256000},
 		{"cohere", "command-r-08-2024", "Command R (08-2024)", 25, 11, "Medium", 20, 33, nil, nil, "~1-2M", 131072},
 

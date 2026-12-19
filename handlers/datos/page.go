@@ -4,20 +4,21 @@ import (
 	"html"
 	"strings"
 
+	"app/internal/icons"
 	"app/internal/shell"
 )
 
 // page renders the Datos UI: export/import keys, backups,
 // declarative config and catalog sync, all in the original
-// formats. Same dark-lime design and pinned Lucide CDN as the
-// playground and login.
+// formats. Same dark-lime design as the playground and login;
+// Lucide icons embedded as inline SVG, no CDN.
 func page(csrfToken string) string {
 	s := strings.ReplaceAll(pageHTML, "__CSRF__", html.EscapeString(csrfToken))
 	s = strings.Replace(s, "__SHELL_STYLE__", shell.Style, 1)
 	s = strings.Replace(s, "__SIDEBAR__", shell.Sidebar("datos", csrfToken), 1)
 	s = strings.Replace(s, "__MENU_BUTTON__", shell.MenuButton, 1)
 	s = strings.Replace(s, "__SHELL_SCRIPT__", shell.Script, 1)
-	return s
+	return icons.Inline(s)
 }
 
 const pageHTML = `<!DOCTYPE html>
@@ -27,7 +28,6 @@ const pageHTML = `<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Datos · GoLLM-API</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-<script src="https://unpkg.com/lucide@0.525.0/dist/umd/lucide.min.js"></script>
 <style>
 :root{--bg:#0c0f0a;--card:#141a10;--border:#2a331f;--text:#e8f0dc;--muted:#9db08a;--lime:#a3e635;--danger:#f87171}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
@@ -122,7 +122,7 @@ __SIDEBAR__
 
 <section>
   <h2><i data-lucide="file-json"></i>Config declarativa</h2>
-  <p class="hint">Documento JSON del original completo (admin, oidc, license, keys, customProviders, models, fallback, routing). Se aplica con upsert, como al arrancar el original con FREEAPI_CONFIG_JSON (también se aplica desde el entorno al arrancar el servidor). admin solo crea la primera cuenta; oidc se valida y almacena cifrado (el login OIDC aún no está portado); license se valida contra el servicio de catálogo y se almacena. Exige contraseña.</p>
+  <p class="hint">Documento JSON del original completo (admin, oidc, license, keys, customProviders, models, fallback, routing). Se aplica con upsert, como al arrancar el original con FREEAPI_CONFIG_JSON (también se aplica desde el entorno al arrancar el servidor). admin solo crea la primera cuenta; oidc se valida y almacena cifrado (login OIDC aparcado, no habilita acceso todavía); license se valida contra el servicio de catálogo y se almacena. Exige contraseña.</p>
   <div class="row">
     <input type="file" id="declFile" accept=".json,.jsonc">
     <label>Contraseña <input type="password" id="declPassword" autocomplete="current-password"></label>
@@ -133,7 +133,7 @@ __SIDEBAR__
 
 <section>
   <h2><i data-lucide="refresh-ccw"></i>Catálogo firmado</h2>
-  <p class="hint">Sincronización manual con el feed firmado de FreeLLMAPI (verificación Ed25519). Sin licencia premium llega el snapshot mensual gratuito. Actualiza modelos de chat, embeddings, quirks y modelos media (imagen/audio/transcripción enrutables) sin pisar tus enabled, favoritos, orden auto ni las filas TokenHarbor. Search/video/decision no se aplican.</p>
+  <p class="hint">Sincronización manual con el feed firmado de FreeLLMAPI (verificación Ed25519). Sin licencia premium llega el snapshot mensual gratuito. Actualiza modelos de chat, embeddings, quirks y modelos media, de búsqueda, decision y specialist sin pisar tus enabled, favoritos, orden auto ni las filas TokenHarbor. Video no se aplica.</p>
   <div class="row">
     <button id="catSyncBtn"><i data-lucide="refresh-ccw"></i>Sincronizar ahora</button>
     <span class="badge" id="catState">estado…</span>
@@ -146,7 +146,7 @@ __SHELL_SCRIPT__
 <script>
 const CSRF = "__CSRF__";
 const $ = id => document.getElementById(id);
-function icons(){ if (window.lucide) lucide.createIcons(); }
+function icons(){ /* iconos SVG inline en el HTML; nada que crear */ }
 async function api(path, opts) {
   opts = opts || {};
   opts.headers = Object.assign({"X-CSRF-TOKEN": CSRF}, opts.headers || {});

@@ -350,7 +350,7 @@ func TestResponsesUnsupportedClearErrors(t *testing.T) {
 	svc := surfaceService(store)
 	cases := []string{
 		`{"model":"local","input":"x","previous_response_id":"resp_1"}`,
-		`{"model":"local","input":"x","tools":[{"type":"web_search"}]}`,
+		`{"model":"local","input":"x","tools":[{"type":"file_search"}]}`,
 		`{"model":"local","input":[{"type":"computer_call"}]}`,
 		`{"input":"x"}`,
 	}

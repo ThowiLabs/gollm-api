@@ -15,16 +15,18 @@ import (
 // SSE event stream.
 //
 // Supported: input as string or items (message, function_call,
-// function_call_output; reasoning items are accepted and dropped,
-// as a stateless gateway cannot replay another model's trace),
-// instructions, function tools, tool_choice, parallel_tool_calls,
+// function_call_output, web_search_call replay; reasoning items
+// are accepted and dropped, as a stateless gateway cannot replay
+// another model's trace), instructions, function tools, the
+// built-in web_search tool served from the search pool
+// (websearch_surfaces.go), tool_choice, parallel_tool_calls,
 // temperature/top_p, max_output_tokens, text.format
 // (json_object/json_schema -> response_format), reasoning.effort
 // (-> reasoning_effort), input_image parts, streaming.
 // Not supported, with a clear 400 instead of silence:
 // previous_response_id (no stored responses), background mode,
-// built-in tools (web_search, file_search, computer, ...),
-// input_file parts, and unknown input item types. `store` and
+// other built-in tools (file_search, computer, ...), input_file
+// parts, and unknown input item types. `store` and
 // `metadata` are accepted and ignored: responses are not stored
 // or retrievable here.
 
@@ -84,6 +86,15 @@ func responsesToChat(req *responsesRequest) ([]byte, *Result) {
 		return fail("background mode is not supported", "unsupported_parameter")
 	}
 	var messages []map[string]any
+	// A replayed web_search_call becomes a note merged into the
+	// next assistant message (or its own, at the end).
+	searchNote := ""
+	flushSearchNote := func() {
+		if searchNote != "" {
+			messages = append(messages, map[string]any{"role": "assistant", "content": searchNote})
+			searchNote = ""
+		}
+	}
 	if req.Instructions != nil && *req.Instructions != "" {
 		messages = append(messages, map[string]any{"role": "system", "content": *req.Instructions})
 	}
@@ -113,6 +124,14 @@ func responsesToChat(req *responsesRequest) ([]byte, *Result) {
 				content, res := responsesContent(item["content"])
 				if res != nil {
 					return nil, res
+				}
+				if role == "assistant" && searchNote != "" {
+					if text, ok := content.(string); ok {
+						content = searchNote + "\n" + text
+						searchNote = ""
+					} else {
+						flushSearchNote()
+					}
 				}
 				messages = append(messages, map[string]any{"role": role, "content": content})
 			case itemType == "function_call":
@@ -145,6 +164,19 @@ func responsesToChat(req *responsesRequest) ([]byte, *Result) {
 				} else {
 					messages = append(messages, map[string]any{"role": "tool", "tool_call_id": callID, "content": content})
 				}
+			case itemType == "web_search_call":
+				rawItem := map[string]any{}
+				for k, v := range item {
+					var decoded any
+					_ = json.Unmarshal(v, &decoded)
+					rawItem[k] = decoded
+				}
+				if note := webSearchCallToText(rawItem); note != "" {
+					if searchNote != "" {
+						searchNote += "\n"
+					}
+					searchNote += note
+				}
 			case itemType == "reasoning":
 				// Accepted and dropped: a stateless gateway cannot
 				// replay another model's reasoning trace.
@@ -154,6 +186,7 @@ func responsesToChat(req *responsesRequest) ([]byte, *Result) {
 			}
 		}
 	}
+	flushSearchNote()
 	if len(messages) == 0 {
 		return fail("Invalid request: `input` must contain at least one message", "invalid_request")
 	}
@@ -213,7 +246,13 @@ func responsesToChat(req *responsesRequest) ([]byte, *Result) {
 				Type string `json:"type"`
 				Name string `json:"name"`
 			}
-			if json.Unmarshal(req.ToolChoice, &choice) != nil || choice.Type != "function" || choice.Name == "" {
+			if json.Unmarshal(req.ToolChoice, &choice) != nil {
+				return fail("unsupported tool_choice: use \"auto\", \"none\", \"required\" or {type:\"function\",name}", "unsupported_parameter")
+			}
+			if responsesWebSearchType.MatchString(choice.Type) {
+				choice.Type, choice.Name = "function", webSearchToolName
+			}
+			if choice.Type != "function" || choice.Name == "" {
 				return fail("unsupported tool_choice: use \"auto\", \"none\", \"required\" or {type:\"function\",name}", "unsupported_parameter")
 			}
 			chat["tool_choice"] = map[string]any{"type": "function", "function": map[string]any{"name": choice.Name}}
@@ -412,8 +451,10 @@ func responsesToolsEcho(req *responsesRequest) []map[string]any {
 	return tools
 }
 
-// Responses runs one Responses API request through the chat engine.
-func (s *Service) Responses(ctx context.Context, raw []byte) Result {
+// responsesOnce runs one Responses API request through the chat
+// engine. Responses (websearch_surfaces.go) wraps it with the
+// agent web-search loop.
+func (s *Service) responsesOnce(ctx context.Context, raw []byte) Result {
 	var req responsesRequest
 	if err := json.Unmarshal(raw, &req); err != nil || strings.TrimSpace(req.Model) == "" {
 		return responsesError(400, "Invalid request: `model` is required and the body must be JSON", "invalid_request")

@@ -33,8 +33,11 @@ import (
 // temperature/top_p/stop_sequences, max_tokens (default 4096
 // when omitted, as the original tolerates), thinking budget ->
 // reasoning_effort, streaming, reasoning_content -> thinking
-// block on the way out. Not supported, clear 400: document
-// blocks, server tools (web_search_*, etc.), unknown block types.
+// block on the way out, the web_search_* server tool served from
+// the search pool (websearch_surfaces.go) and replayed
+// server_tool_use / web_search_tool_result blocks. Not supported,
+// clear 400: document blocks, other server tools, unknown block
+// types.
 // top_k and cache_control are accepted and ignored (documented);
 // metadata.user_id maps to the chat `user` field.
 
@@ -183,7 +186,13 @@ func messagesToChat(req *messagesRequest) (chatBody []byte, plainText string, fa
 	if len(req.Tools) > 0 {
 		var tools []map[string]any
 		for _, tool := range req.Tools {
-			if tool.Type != "" && tool.Type != "custom" {
+			if anthropicWebSearchType.MatchString(tool.Type) {
+				// Served by the web-search loop; here (count_tokens,
+				// inner turns) it is the canonical function tool.
+				tool.Name = webSearchToolName
+				tool.Description = webSearchDescription
+				tool.InputSchema, _ = json.Marshal(webSearchParameters)
+			} else if tool.Type != "" && tool.Type != "custom" {
 				return fail(fmt.Sprintf("unsupported tool type %q: server tools are not supported, only custom function tools", tool.Type), "unsupported_tool")
 			}
 			if tool.Name == "" {
@@ -401,6 +410,22 @@ func anthropicMessageToChat(msg anthropicMsg) ([]map[string]any, []string, *Resu
 				}
 				out = append(out, map[string]any{"role": "user", "content": imgParts})
 			}
+		case "server_tool_use", "web_search_tool_result":
+			// Replayed agent search: text the routed model can read.
+			rawBlock := map[string]any{}
+			for k, v := range block {
+				var decoded any
+				_ = json.Unmarshal(v, &decoded)
+				rawBlock[k] = decoded
+			}
+			text := serverToolUseToText(rawBlock)
+			if blockType == "web_search_tool_result" {
+				text = webSearchResultToText(rawBlock)
+			}
+			if text != "" {
+				texts = append(texts, text)
+				parts = append(parts, map[string]any{"type": "text", "text": text})
+			}
 		case "thinking", "redacted_thinking":
 			// Dropped: the signature belongs to real Anthropic
 			// models and cannot be verified or replayed here.
@@ -521,8 +546,10 @@ func anthropicContentBlocks(ans *chatAnswer) []map[string]any {
 	return blocks
 }
 
-// Messages runs one Anthropic Messages request through the chat engine.
-func (s *Service) Messages(ctx context.Context, raw []byte) Result {
+// messagesOnce runs one Anthropic Messages request through the
+// chat engine. Messages (websearch_surfaces.go) wraps it with the
+// agent web-search loop.
+func (s *Service) messagesOnce(ctx context.Context, raw []byte) Result {
 	var req messagesRequest
 	if err := json.Unmarshal(raw, &req); err != nil {
 		return messagesError(400, "Invalid request: body must be JSON", "invalid_request")

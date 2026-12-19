@@ -17,6 +17,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/internal/gollmauth"
+	"app/internal/icons"
 	"app/internal/shell"
 	"app/models"
 )
@@ -136,8 +137,6 @@ button:hover{background:#b6f04d}button .lucide{width:18px;height:18px}
 #keyValue{font-family:ui-monospace,Consolas,monospace}
 #copyBtn.copied{background:#36521c;color:#d9f99d}
 </style>
-<script src="https://unpkg.com/lucide@0.525.0/dist/umd/lucide.min.js" defer></script>
-<script>window.addEventListener("DOMContentLoaded",function(){if(window.lucide)lucide.createIcons()});</script>
 `
 
 func page(r *web.Request, user *models.User, problem, notice string) string {
@@ -148,7 +147,7 @@ func page(r *web.Request, user *models.User, problem, notice string) string {
 	if notice != "" {
 		alert = fmt.Sprintf(`<p class="alert ok" role="status">%s</p>`, html.EscapeString(notice))
 	}
-	return fmt.Sprintf(`<!DOCTYPE html>
+	return icons.Inline(fmt.Sprintf(`<!DOCTYPE html>
 <html lang="es"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Cuenta · GoLLM-API</title>
@@ -289,5 +288,5 @@ if (location.hash === "#clave-regenerar") openKeyModal("regen");
 </script>
 </body></html>`, styleBlock, shell.Style, shell.Sidebar("cuenta", csrf(r)),
 		shell.MenuButton, html.EscapeString(user.Email), html.EscapeString(maskedUnifiedKey(r)),
-		alert, html.EscapeString(csrf(r)), shell.Script, html.EscapeString(csrf(r)))
+		alert, html.EscapeString(csrf(r)), shell.Script, html.EscapeString(csrf(r))))
 }

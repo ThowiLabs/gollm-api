@@ -16,6 +16,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/internal/analytics"
+	"app/internal/icons"
 	"app/internal/shell"
 	"app/models"
 )
@@ -169,5 +170,5 @@ func page(rep *analytics.Report, csrfToken string) string {
 		rep.Days, on7, on30, rep.Requests, pct(rep.SuccessRate()), rep.Tokens,
 		rep.AvgLatency, rep.P95Latency, daily.String(),
 		groupRows(rep.ByPlatform, maxPlatform), groupRows(rep.TopModels, maxModel), errTable, searchCard+decisionCard)
-	return head + body
+	return icons.Inline(head + body)
 }

@@ -1777,7 +1777,7 @@ contraseñas en ningún log.
 - Máx 4 PDF por mensaje y 10 MB decodificados por PDF; el texto
   extraído se capa a 100 KB (corte seguro en runes, con marca de
   truncado) y va inline igual que un archivo de texto
-  (`📎 nombre.pdf:` + bloque), así que persiste en el transcript sin
+  (`[Adjunto: nombre.pdf]` + bloque), así que persiste en el transcript sin
   cambio de esquema —el original no tiene PDF—. Chip con icono
   `file-type`, nombre y tamaño; `accept` incluye
   `application/pdf,.pdf`.
@@ -2716,3 +2716,113 @@ VPS como los favicons de plataformas (§30).
   las plataformas nuevas usan favicon generado (inicial) hasta
   descargar los suyos; kilo toolcall manda Bearer si la key no
   es `no-key` (el original no manda auth en kilo).
+## §34 Ronda D2 recortada: web_search en chat, RULES.md e iconos sin CDN
+
+- **Foco del dueño (2026-12-19)**: de momento solo LLM de texto, bien
+  pulido; no implementar muchas cosas a la vez. La ronda D2 quedó
+  recortada a `web_search` en chat (parte del chat de texto) y
+  `RULES.md` con su limpieza. **El login OIDC queda aparcado**: no se
+  escribió código OIDC nuevo en esta ronda; la configuración
+  `gollm_oidc_config` sigue validándose y guardándose cifrada como en
+  §27, sin habilitar acceso, y los textos de Datos y de la config
+  declarativa ahora lo dicen como aparcado. No se empezó nada nuevo de
+  media, decision ni search.
+- **`web_search` ejecutada por el gateway**
+  (`internal/llmapi/websearch.go`, `websearch_surfaces.go`): si el
+  cliente declara la herramienta y hay capacidad de búsqueda (algún
+  engine habilitado con key usable, el `searchAvailable()` del
+  original sobre `media_models`/`api_keys`), el modelo enrutado ve una
+  función plana `web_search` con la descripción y el schema canónicos
+  del original (`query` requerido, sin propiedades extra); cuando la
+  llama, el gateway busca con el subsistema de §28 (`RunSearch`, 10
+  hits pedidos, 5 al modelo/cliente), le devuelve los resultados como
+  mensaje tool y repite hasta que responde. Límites del original:
+  5 búsquedas por defecto, techo 20 (`max_uses` en Anthropic,
+  `max_tool_calls` en Responses/chat), query de 400 caracteres,
+  extracto de 1200 por hit, turnos `maxSearches + 2`. Filtros de
+  dominio `allowed_domains`/`blocked_domains` con normalización,
+  match por host/subdominio y prefijo de path, y acotado `site:` en la
+  query cuando hay 1-5 dominios permitidos. Los fallos de búsqueda no
+  rompen la petición: vuelven in-band (`invalid_tool_input`,
+  `query_too_long`, `max_uses_exceeded`, `too_many_requests`,
+  `unavailable`) para que el modelo continúe. Si el modelo llama a la
+  vez `web_search` y una herramienta del cliente, la búsqueda se
+  difiere y se devuelve la herramienta del cliente, como el original.
+  El usage se suma entre turnos; cada búsqueda se registra por
+  `RunSearch` en `search_requests` (y su fila en `requests`) y cada
+  turno de modelo en `requests`, igual que una petición normal.
+- **Superficies**: Responses (`web_search`, `web_search_preview` y
+  variantes fechadas) devuelve el item `web_search_call` (`ws_...`,
+  `action.sources`) antes del mensaje, como el original; Anthropic
+  (`web_search_YYYYMMDD`) devuelve bloques `server_tool_use`
+  (`srvtoolu_...`) + `web_search_tool_result` con
+  `encrypted_content` propio `fllm1.` y
+  `usage.server_tool_use.web_search_requests` contando solo éxitos.
+  El replay de ambas superficies se convierte a texto legible
+  (`[Searched the web for: ...]`, `[Web search results]` con el
+  extracto decodificado si el blob es propio). Sin capacidad de
+  búsqueda se replica el original: Responses descarta la herramienta,
+  Anthropic la pasa al modelo como función de schema vacío sin
+  `server_tool_use` en usage. `count_tokens` acepta la server tool
+  como función canónica en vez de rechazarla.
+- **`RULES.md`** en la raíz: reglas de desarrollo y diseño vigentes
+  (foco en LLM de texto, igualdad solo BD + export/import, binario
+  estático `CGO_ENABLED=0`, sin CDN, iconos Lucide embebidos SVG y
+  favicons de plataforma, panel 100 % español, sidebar en todas las
+  páginas, marca GoLLM-API, nada de emojis, JS inline que parsea,
+  markdown seco sin relleno, campos opcionales cuando el usuario no
+  conoce el dato, verificación en vivo con mock sin gastar cuota,
+  commit por cambio verificado sin push sin orden). El README
+  actualiza su estado (decision/specialist y `web_search` ya entran;
+  OIDC y media nativo aparcados) y su estructura (`internal/icons`).
+- **Limpieza para cumplir RULES.md**: fuera los emojis reales — el
+  símbolo de prohibido en dos comentarios de
+  `internal/freellmdb/baseline_c.go` y el clip de adjuntos del
+  playground, que ahora se marca `[Adjunto: nombre]` en el transcript.
+  Quedan solo las excepciones documentadas: ★/☆ como dato de
+  favorito/estrellas y el emoji sembrado del perfil Default en la
+  migración del original, que se conserva por igualdad Nivel B.
+  Barrido final: 183 archivos, 38 líneas, todas de esas dos
+  excepciones.
+- **Iconos sin CDN** (`internal/icons`): login, datos, cuenta y uso
+  cargaban Lucide desde `unpkg.com`; ahora los 30 iconos usados viajan
+  embebidos como SVG inline en el binario (sidebar y botón de menú del
+  shell incluidos), sin depender de red ni de `createIcons()`. De paso
+  el login queda 100 % en español (`lang="es"`, título y mensajes de
+  error) y los hints de Datos reflejan el estado real (OIDC aparcado;
+  el sync de catálogo ya aplica media/búsqueda/decision/specialist,
+  video no). Grep final de CDN: solo queda la mención en el test del
+  playground que lo prohíbe.
+- **Verificación**: `go vet ./...` limpio; `go test ./...` verde salvo
+  el `TestTheWelcomePageRenders` heredado del esqueleto. Tests nuevos:
+  5 en `internal/llmapi` (chat ejecuta y responde con usage sumado,
+  stream y sin capacidad, Responses item/stream/sin capacidad,
+  Anthropic bloques/`max_uses`/dominios/stream/sin capacidad, replay
+  y filtro de dominios) y 1 en `internal/icons`; el caso
+  `web_search` del test de superficies que esperaba 400 pasa a
+  `file_search`, porque `web_search` ya se sirve o se descarta. En
+  vivo con copia de la BD real + mocks locales (sin cuota real),
+  **33/33 checks**: login 200 sin CDN, con icono SVG inline, sin botón
+  OIDC y en español; login demo redirige a `/admin`; `/admin`,
+  `/playground`, `/datos`, `/uso` y `/cuenta` 200 sin CDN y con
+  iconos SVG; chat, Responses y Messages con `web_search` ejecutan la
+  búsqueda mock y responden con los resultados (usage sumado 30/8,
+  `web_search_call` con sources, bloques server tool con el dominio
+  bloqueado filtrado y `web_search_requests: 1`); stream de chat SSE
+  completo con `[DONE]`. El mock recibió 8 llamadas de chat (4 turnos
+  con resultado tool) y 4 búsquedas reales; la copia registró
+  `search_requests` 0→4 y `requests` 11→23. La BD real no se tocó
+  durante la verificación (usuarios 1, modelos 116, keys 3,
+  requests 11, search_requests 0, settings 14).
+- **Desviaciones exactas** (sin fingir): `web_search` en
+  `/v1/chat/completions` es una extensión deliberada — en el original
+  solo existe como built-in de Responses y server tool de Anthropic;
+  en chat se acepta declarada como función del cliente (conservando su
+  schema si lo trae) o como built-in, y sin capacidad la función del
+  cliente se le devuelve tal cual. El streaming de las tres
+  superficies se sintetiza al final tras los turnos no-streaming: no
+  hay heartbeat (`ping` en Anthropic, commit diferido en Responses) ni
+  tokens progresivos durante la búsqueda. No hay login OIDC, reauth,
+  exchange ni logout contra el IdP: aparcado por orden del dueño. La
+  herramienta MCP `web_search` del original no se portó. El playground
+  no gana toggle de `web_search` en esta ronda.

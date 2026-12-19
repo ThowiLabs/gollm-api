@@ -812,7 +812,7 @@ func ApplyDeclarativeConfig(ctx context.Context, q Querier, raw []byte) (Declara
 		}
 		result.OIDC = true
 		result.Notes = append(result.Notes,
-			"oidc: configuración validada y almacenada (secreto cifrado); el login OIDC aún no está portado en GoLLM-API, así que no habilita acceso todavía")
+			"oidc: configuración validada y almacenada (secreto cifrado); el login OIDC está aparcado en GoLLM-API, así que no habilita acceso todavía")
 	}
 	if config.License != nil {
 		activated, err := applyDeclLicense(ctx, q, *config.License, warn)

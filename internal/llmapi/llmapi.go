@@ -166,6 +166,10 @@ type Service struct {
 	// SampleBeta draws profile-strategy reliability; nil means
 	// Thompson sampling (tests inject a deterministic draw).
 	SampleBeta func(alpha, beta float64) float64
+	// webSearchInner marks an inner turn of the agent web-search
+	// loop (websearch.go): the surface runs plain, without
+	// re-entering the loop.
+	webSearchInner bool
 }
 
 func (s *Service) decrypt(k Key) (string, error) {
@@ -336,10 +340,11 @@ func (s *Service) usableKeys(keys []Key) []Key {
 	return out
 }
 
-// Chat runs one chat completion. Failover happens only before the
-// upstream accepts: once a streaming response is handed back, its
-// bytes are the answer, good or truncated.
-func (s *Service) Chat(ctx context.Context, raw []byte) Result {
+// chatOnce runs one chat completion. Failover happens only before
+// the upstream accepts: once a streaming response is handed back,
+// its bytes are the answer, good or truncated. Chat (websearch.go)
+// wraps it with the agent web-search loop.
+func (s *Service) chatOnce(ctx context.Context, raw []byte) Result {
 	var req chatRequest
 	if err := json.Unmarshal(raw, &req); err != nil || req.Model == "" {
 		return Result{Status: 400, Body: ErrorBody("model is required and the body must be JSON", "invalid_request_error", "invalid_model")}
