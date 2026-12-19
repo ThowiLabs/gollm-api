@@ -69,7 +69,7 @@ func Show(r *web.Request) *web.Response {
 var settingFields = []struct {
 	key, label, help, placeholder string
 }{
-	{"routing_strategy", "Estrategia global de enrutado (auto)", "priority, balanced, smartest, fastest o reliable. Vacío = priority (orden manual con favoritos primero).", "priority"},
+	{"routing_strategy", "Estrategia global de enrutado (auto)", "priority, balanced, smartest, fastest o reliable. Vacío = mejores modelos free primero (favoritos, calidad, medición, límites free y contexto).", "priority"},
 	{"key_selection_strategy", "Selección de key entre varias del mismo proveedor", "auto = bandit por key (fiabilidad y velocidad medidas; sin datos, rotación), round-robin = rotación estricta, least-remaining = primero la key con más cuota restante. Vacío = auto.", "auto"},
 	{"fallback_time_budget_ms", "Presupuesto de reintento (ms)", "Tiempo total de failover: los dos primeros intentos siempre corren; desde el tercero no se empieza ninguno con el presupuesto agotado y uno silencioso se aborta al vencer. Vacío = 45000, 0 = sin presupuesto.", "45000"},
 	{"fallback_attempt_silent_ms", "Ventana silenciosa por intento (ms)", "Un stream abierto que no envía ningún byte en esta ventana se aborta como detenido y se pasa al siguiente candidato. Vacío = 60000, 0 = apagado.", "60000"},

@@ -130,6 +130,13 @@ func Options() laravel.Options {
 			if seedDB, err := freellmdb.Open(path); err == nil {
 				inserted, err := llmapi.EnsureTokenHarborModels(context.Background(), seedDB)
 				if err == nil {
+					// Google vigente para usuarios nuevos y
+					// 2.5 muertos deshabilitados (§42).
+					var gInserted int
+					gInserted, err = llmapi.EnsureGoogleModels(context.Background(), seedDB)
+					inserted += gInserted
+				}
+				if err == nil {
 					// Repair profile chains that predate a seeded
 					// or synced model (Default follows the whole
 					// catalog): without this, auto:Default misses

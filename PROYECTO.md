@@ -3561,3 +3561,43 @@ API» preseleccionado y la ayuda de pegar la key de AI Studio.
   `TestPageGroupedMarkup`: formCard sin `data-crear`, selectores
   solo de botón, sin `autofocus` y `.focus(` exactamente 3
   veces (apertura del formulario + Enter en el buscador).
+
+## §42. Uso Google AI Studio, mejores free primero y Gemini vigente (2026-12-19)
+
+- **Google no tiene endpoint de cuota con API key.** Evidencia:
+  foro oficial de Google AI (2026-12-01) — sin API pública, sin
+  scope OAuth y sin headers de rate-limit para leer cuota/uso
+  restante de una key de AI Studio; el uso vive en las páginas
+  Rate Limit / Usage de AI Studio y en Cloud Monitoring, por
+  proyecto (los límites son por proyecto, no por key, y el rpd
+  reinicia a medianoche del Pacífico). No se inventa el dato:
+  card «Google AI Studio» en el dashboard solo si hay key
+  google, con estimación local (límites free del catálogo menos
+  uso registrado vía GoLLM-API en `rate_limit_usage` desde la
+  medianoche del Pacífico, barra real y quedan hoy por modelo).
+  Si la key se usa fuera, la estimación se queda corta y la
+  card lo dice.
+- **Mejores modelos free primero en `auto` pelado**
+  (`OrderBestFreeFirst`): favoritos del dueño, rutas free antes
+  que probables de pago (TokenHarbor/OpenRouter sin `:free` al
+  final) y puntuación calidad del catálogo 55 % + medición 7
+  días 20 % + holgura de límites free 15 % + contexto 10 %,
+  menos penalización viva por fallos. Perfiles conservan su
+  orden/estrategia; sticky, presupuesto y selección de key
+  (§40) intactos. Con estrategia global, este orden es la base.
+- **Gemini vigente para usuarios nuevos.** Error real del dueño
+  con su key: 404 «gemini-2.5-flash-lite is no longer available
+  to new users… use gemini-3.5-flash-lite». Google limita la
+  familia 2.5 a usuarios previos; desde 2026-12-01
+  `gemini-2.5-flash` enruta a 3.5 Flash-Lite y `2.5-pro` a 3.8
+  Flash, pero `2.5-flash-lite` no enruta. `EnsureGoogleModels`
+  (arranque y tras sync de catálogo, semilla idempotente
+  `source='gollm'`, igualdad BD intacta) siembra/habilita la
+  lista vigente de texto free del catálogo firmado 2026.12.19
+  (3.8/3.7/3.6/3.5 Flash, 3.5/3.1 Flash-Lite, 3 Flash Preview,
+  alias latest, Gemma 4; límites 10-15 rpm/20 rpd/250k tpm,
+  Gemma 1000 rpd, contexto 1.048.576 / 32.768) y deshabilita
+  los muertos para nuevos (2.5-flash, 2.5-flash-lite, 2.5-pro,
+  3.1-flash-lite-preview, 3.1-pro-preview) aunque el feed los
+  traiga enabled. Nada se borra. `auto` ya no intenta modelos
+  muertos de Google.

@@ -687,15 +687,19 @@ func (s *Service) chatOnce(ctx context.Context, raw []byte) Result {
 			if err != nil {
 				return Result{Status: 500, Body: ErrorBody(err.Error(), "server_error", "store_error")}
 			}
-			candidates = favoritesFirst(auto, favoriteIDs)
-			// Global routing strategy (settings.routing_strategy):
-			// bare auto can use the same bandit presets as profiles.
+			// Mejores modelos free primero (§42): favoritos,
+			// rutas free antes que probables de pago, y
+			// puntuación calidad/medición/límites/contexto.
+			// Con estrategia global, este orden es la base y
+			// el preset puntúa encima.
+			var stats map[int64]ModelStats
+			if pcs, ok := s.Store.(ProfileChainStore); ok {
+				stats, _ = pcs.RoutingStats(ctx, auto)
+			}
+			now := s.now()
+			candidates = OrderBestFreeFirst(auto, favoriteIDs, stats,
+				func(id int64) float64 { return ModelPenalty(id, now) })
 			if strategy := strings.ToLower(strings.TrimSpace(s.setting(ctx, "routing_strategy"))); strategy != "" && strategy != "priority" {
-				var stats map[int64]ModelStats
-				if pcs, ok := s.Store.(ProfileChainStore); ok {
-					stats, _ = pcs.RoutingStats(ctx, candidates)
-				}
-				now := s.now()
 				candidates = OrderProfileChain(candidates, strategy, stats,
 					func(id int64) float64 { return ModelPenalty(id, now) }, s.SampleBeta)
 			}

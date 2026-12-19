@@ -223,6 +223,7 @@ func TestSilentStreamFailsOverFast(t *testing.T) {
 }
 
 func TestFallbackBudgetHedgeAbortAndStop(t *testing.T) {
+	resetPenalties()
 	resetKeyRouting()
 	resetStickySessions()
 	fail := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -1053,6 +1053,10 @@ func SyncCatalog(ctx context.Context, pool *sql.DB, force bool) CatalogSyncResul
 	if err := tx.Commit(); err != nil {
 		return fail(err)
 	}
+	// El feed aún trae la familia Gemini 2.5 enabled, pero una
+	// key nueva recibe 404 de Google: reaplicar la lista
+	// vigente/muerta tras cada sync (§42).
+	_, _ = llmapi.EnsureGoogleModels(ctx, pool)
 	_ = setSetting(ctx, pool, "catalog_applied_version", catalog.Version)
 	_ = setSetting(ctx, pool, "catalog_applied_tier", catalog.Tier)
 	_ = setSetting(ctx, pool, "catalog_applied_json", string(body))

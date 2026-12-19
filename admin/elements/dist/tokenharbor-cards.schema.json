@@ -1,7 +1,7 @@
 {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "title": "TokenHarborCardsData",
-    "description": "Lo que el widget TokenHarbor del dashboard pasa al elemento gollm-tokenharbor como data: una card por clave con su barra de cupo.",
+    "description": "Lo que los widgets de cupo del dashboard pasan al elemento gollm-tokenharbor como data: una card por clave con su barra de cupo, y texto opcional sin cards.",
     "type": "object",
     "properties": {
         "cards": {
@@ -9,17 +9,48 @@
             "items": {
                 "type": "object",
                 "properties": {
-                    "label": { "type": "string" },
-                    "value": { "type": "string" },
-                    "pct": { "type": ["integer", "null"], "minimum": 0, "maximum": 100 },
-                    "level": { "type": "string", "enum": ["ok", "warn", "danger", "gray"] },
-                    "detail": { "type": "string" }
+                    "label": {
+                        "type": "string"
+                    },
+                    "value": {
+                        "type": "string"
+                    },
+                    "pct": {
+                        "type": [
+                            "integer",
+                            "null"
+                        ],
+                        "minimum": 0,
+                        "maximum": 100
+                    },
+                    "level": {
+                        "type": "string",
+                        "enum": [
+                            "ok",
+                            "warn",
+                            "danger",
+                            "gray"
+                        ]
+                    },
+                    "detail": {
+                        "type": "string"
+                    }
                 },
-                "required": ["label", "value", "level", "detail"],
+                "required": [
+                    "label",
+                    "value",
+                    "level",
+                    "detail"
+                ],
                 "additionalProperties": false
             }
+        },
+        "empty": {
+            "type": "string"
         }
     },
-    "required": ["cards"],
+    "required": [
+        "cards"
+    ],
     "additionalProperties": false
 }

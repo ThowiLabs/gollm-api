@@ -59,8 +59,13 @@ class TokenHarborCards extends HTMLElement {
         const cards = this.#data.cards || [];
         const wrap = el('div', 'g-th');
         if (cards.length === 0) {
-            wrap.append(el('p', 'g-th-empty',
-                'Sin claves de TokenHarbor: añade una en Claves API y aquí verás tu cupo gratuito de 7 días.'));
+            const empty = this.#data.empty;
+            if (empty === undefined) {
+                wrap.append(el('p', 'g-th-empty',
+                    'Sin claves de TokenHarbor: añade una en Claves API y aquí verás tu cupo gratuito de 7 días.'));
+            } else if (empty) {
+                wrap.append(el('p', 'g-th-empty', empty));
+            }
         }
         for (const card of cards) {
             const box = el('div', 'g-th-card');

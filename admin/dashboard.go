@@ -157,6 +157,10 @@ type tokenHarborCard struct {
 // es elements/dist/tokenharbor-cards.schema.json.
 type tokenHarborCards struct {
 	Cards []tokenHarborCard `json:"cards"`
+	// Empty es el texto sin cards; vacío = no pintar nada
+	// (Google sin key). TokenHarbor lo deja vacío y el elemento
+	// usa su texto por defecto.
+	Empty *string `json:"empty,omitempty"`
 }
 
 func (tokenHarborCards) Component() string { return "TokenHarborCards" }
@@ -266,6 +270,69 @@ func (TokenHarborAllowance) Content(ctx context.Context, _ *widgets.Context[mode
 	return widgets.NewCustom(tokenHarborCards{Cards: cards}), nil
 }
 
+// GoogleAllowance es la card de Google AI Studio: Google no
+// expone endpoint de cuota/uso con API key (§42), así que es
+// estimación local (límites free del catálogo menos uso vía
+// GoLLM-API hoy, reinicio a medianoche del Pacífico), con la
+// misma barra real que TokenHarbor. Sin key google, sin card:
+// se devuelve una card vacía que el elemento no pinta.
+type GoogleAllowance struct{}
+
+func (GoogleAllowance) Heading(ctx context.Context, _ *widgets.Context[models.User, struct{}]) string {
+	est, err := llmapi.GoogleUsage(ctx, db.From(ctx), time.Now())
+	if err != nil || est.Keys == 0 {
+		return ""
+	}
+	return "Google AI Studio"
+}
+
+func (GoogleAllowance) Content(ctx context.Context, _ *widgets.Context[models.User, struct{}]) (*widgets.Custom[tokenHarborCards], error) {
+	est, err := llmapi.GoogleUsage(ctx, db.From(ctx), time.Now())
+	if err != nil {
+		return nil, err
+	}
+	if est.Keys == 0 || len(est.Models) == 0 {
+		empty := ""
+		return widgets.NewCustom(tokenHarborCards{Empty: &empty}), nil
+	}
+	pct := 0
+	if est.LimitRequests > 0 {
+		pct = int(est.UsedRequests * 100 / est.LimitRequests)
+		if pct > 100 {
+			pct = 100
+		}
+	}
+	color := usageOK
+	switch {
+	case pct >= 90:
+		color = usageDanger
+	case pct >= 70:
+		color = usageWarn
+	}
+	// Detalle por modelo con rpd conocido, mejor primero: lo que
+	// queda hoy de cada uno. La estimación es solo de lo que
+	// pasó por GoLLM-API; Google no da el dato por API.
+	var parts []string
+	for _, m := range est.Models {
+		if left := m.RemainingRequests(); left != nil {
+			parts = append(parts, fmt.Sprintf("%s %d/%d", m.DisplayName, *left, *m.RPDLimit))
+		}
+		if len(parts) == 4 {
+			break
+		}
+	}
+	detail := "estimación local vía GoLLM-API (Google no expone cuota por API) · quedan hoy: " +
+		strings.Join(parts, " · ") +
+		" · se reinicia " + llmapi.FormatCountdown(time.Now(), est.ResetAt) + " (medianoche Pacífico)"
+	return widgets.NewCustom(tokenHarborCards{Cards: []tokenHarborCard{{
+		Label:  fmt.Sprintf("Google AI Studio · %d key(s)", est.Keys),
+		Value:  fmt.Sprintf("%d%%", pct),
+		Pct:    &pct,
+		Level:  color,
+		Detail: detail,
+	}}}), nil
+}
+
 // endpointsData es el data del widget Endpoints: vacío a
 // propósito, porque las base URL se construyen en el navegador
 // desde location.origin (el host real, nunca hardcodeado), igual
@@ -302,6 +369,8 @@ func HomeDashboard() *halogen.Dashboard[models.User, struct{}] {
 			widgets.New[models.User, struct{}, *widgets.StatsOverview](Overview{}).ColumnSpanFull(),
 			widgets.New[models.User, struct{}, *widgets.StatsOverview](BestModels{}),
 			widgets.New[models.User, struct{}, *widgets.Custom[tokenHarborCards]](TokenHarborAllowance{}).
+				Poll(time.Minute),
+			widgets.New[models.User, struct{}, *widgets.Custom[tokenHarborCards]](GoogleAllowance{}).
 				Poll(time.Minute),
 			widgets.New[models.User, struct{}, *widgets.Custom[endpointsData]](Endpoints{}).ColumnSpanFull(),
 		).

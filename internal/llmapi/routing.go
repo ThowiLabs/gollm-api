@@ -467,3 +467,10 @@ func decayedPenalty(e *penaltyEntry, now time.Time) float64 {
 	}
 	return math.Max(0, e.penalty-float64(steps))
 }
+
+// resetPenalties clears the live penalty map (tests).
+func resetPenalties() {
+	penalties.Lock()
+	defer penalties.Unlock()
+	penalties.byModel = map[int64]*penaltyEntry{}
+}
