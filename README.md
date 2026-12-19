@@ -94,7 +94,31 @@ comparten el mismo sidebar: playground (`/playground`), uso (`/uso`), datos
 de catálogo firmado), ajustes (`/ajustes`: estrategia global, caps de
 max_tokens por proveedor/modelo, caché exacta, perfiles de cliente con
 system prompt forzado, tokens de URL, emulación Ollama, MCP) y cuenta
-(`/cuenta`: contraseña y clave unificada).
+(`/cuenta`: usuario, contraseña y sesión; la clave unificada y los
+endpoints viven en el Panel).
+
+### Ranking global de modelos
+
+La calidad de cada modelo se edita en un solo archivo,
+`ranking-modelos.txt` (en la raíz del proyecto, junto al ejecutable o
+donde apunte `GOLLM_RANKING_FILE`), una nota de 0 a 100 por nombre de
+modelo:
+
+```
+kimi-k2.6 = 95
+gemini-3.1-pro-preview = 97
+gpt-oss-120b = 80
+```
+
+Cada provider que tenga ese modelo hereda la nota; no se repite por
+provider. El nombre se normaliza (sin prefijo de provider, sin
+`:free` ni fecha final) y una línea cubre variantes que empiezan por
+ese nombre salvo que exista una más específica. El archivo trae una
+semilla generada desde el catálogo. Al pulsar «Reordenar por calidad»
+en Orden auto, `auto` se ordena por esa nota (50 %), la medición local
+de 7 días (20 %), la holgura de límites free (15 %), el contexto
+(10 %) y la velocidad (5 %); un modelo sin línea cae a la calidad del
+catálogo. Editar el archivo no exige reiniciar.
 
 El acceso es con usuario y contraseña contra las tablas `users`/`sessions`
 del original. No hay registro público: el administrador se crea por CLI.

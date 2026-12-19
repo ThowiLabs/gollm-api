@@ -38,7 +38,10 @@ import (
 //  3. Rutas probablemente de pago antes que eso pero tras las
 //     free: TokenHarbor sin sufijo :free y OpenRouter sin :free
 //     cobran; el resto del catálogo es free-tier del original.
-//  4. Puntuación 0..1: calidad del catálogo (tier +
+//  4. Puntuación 0..1: ranking global editable
+//     (ranking-modelos.txt, una nota por nombre de modelo
+//     heredada por cada provider; sin línea, calidad del
+//     catálogo: tier +
 //     intelligence_rank; para importados custom sin rank útil
 //     se estima por familia/versión del nombre, ver
 //     estimatedQuality) 50 %, rendimiento medido 7 días
@@ -91,6 +94,12 @@ func LikelyNonChatRoute(m Model) bool {
 // which put a Qwen Max behind every Small catalog model.
 // When the tier is known, the catalog rank rules as before.
 func qualityComposite(m Model) float64 {
+	// Ranking global editable (ranking-modelos.txt): una nota
+	// por nombre de modelo, heredada por todos los providers.
+	// Manda sobre tier/intelligence_rank del catálogo.
+	if score, ok := GlobalRankingScore(m); ok {
+		return 500 + 35*score
+	}
 	if _, known := map[string]bool{
 		"Frontier": true, "Large": true, "Medium": true, "Small": true,
 	}[m.SizeLabel]; known {

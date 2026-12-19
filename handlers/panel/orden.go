@@ -158,7 +158,7 @@ func OrdenAuto(r *web.Request) *web.Response {
 		noticeHTML(r.URL.Query().Get("error"), r.URL.Query().Get("ok")) +
 		`<div class="card"><form method="post" action="/orden-auto/reordenar">` + csrfField(r) +
 		`<button type="submit" class="btn">Reordenar por calidad</button> ` +
-		`<span class="muted">Reescribe las prioridades de esta cadena y de los perfiles de mejor a peor: favoritos ★, calidad/intelligence_rank (estimada por nombre en importados custom), medición 7 días, límites free, contexto y velocidad. No borra ni habilita/deshabilita modelos; después puedes ajustar a mano.</span></form></div>` +
+		`<span class="muted">Reescribe las prioridades de esta cadena y de los perfiles de mejor a peor: favoritos ★, ranking global de ranking-modelos.txt (una nota por nombre de modelo, heredada por cada provider; edítalo y vuelve a pulsar), medición local 7 días, holgura de límites free, contexto y velocidad. Sin línea en el archivo, calidad del catálogo. No borra ni habilita/deshabilita modelos; después puedes ajustar a mano.</span></form></div>` +
 		chainTableHTML(r, rows, "/orden-auto", "") + pagerHTML("/orden-auto", "", pageNum, 25, total)
 	return page(r, "fallback", "Orden auto", body)
 }

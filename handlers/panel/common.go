@@ -65,10 +65,10 @@ func heading(icon, title, sub string) string {
 func noticeHTML(errText, okText string) string {
 	var b strings.Builder
 	if errText != "" {
-		b.WriteString(`<p class="notice err">` + esc(errText) + `</p>`)
+		b.WriteString(`<p class="notice err" role="alert">` + esc(errText) + `</p>`)
 	}
 	if okText != "" {
-		b.WriteString(`<p class="notice ok">` + esc(okText) + `</p>`)
+		b.WriteString(`<p class="notice ok" role="status">` + esc(okText) + `</p>`)
 	}
 	return b.String()
 }
@@ -120,7 +120,7 @@ const styleBlock = `<style>
 :root{color-scheme:dark}*{box-sizing:border-box}
 body{font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Inter,Arial,sans-serif;background:#0a0c0a;color:#e8ede4;margin:0}
 main{max-width:1180px;margin:0 auto;padding:28px 20px 56px}
-h1{font-size:26px;margin:0 0 6px;display:flex;align-items:center;gap:10px}
+h1{font-size:24px;margin:0 0 6px;display:flex;align-items:center;gap:10px}
 h1 .lucide{width:26px;height:26px;color:#a3e635}
 h2{font-size:17px;margin:0 0 10px}
 .sub{color:#9aa695;margin:0 0 18px;font-size:14px;line-height:1.5}
@@ -171,4 +171,17 @@ details.edit{margin-top:6px}details.edit summary{cursor:pointer;color:#a3e635;fo
 .check{display:flex;gap:8px;align-items:center;font-size:14px;color:#e8ede4}
 .platform-cell{display:flex;gap:9px;align-items:center}
 .platform-cell img{width:20px;height:20px;border-radius:5px;pointer-events:none}
+.modal-back{display:none;position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.62);place-items:center;padding:18px}
+.modal-back.open{display:grid}
+.modal{background:#10130f;border:1px solid #232a20;border-radius:18px;max-width:34rem;width:100%;padding:22px;box-shadow:0 24px 70px rgba(0,0,0,.55)}
+.modal h2{margin:0 0 8px;font-size:1.15rem;display:flex;gap:9px;align-items:center}
+.modal h2 .lucide{color:#a3e635}
+.modal .hint{color:#9aa695;margin:0 0 16px;line-height:1.55}
+.modal .row{display:flex;gap:10px;flex-wrap:wrap;justify-content:flex-end;margin-top:6px}
+.modal label{display:block;font-size:.85rem;margin:0 0 .35rem;color:#c6cfc0;font-weight:600}
+.modal input{width:100%;padding:.68rem .8rem;margin:0 0 1rem;border-radius:11px;border:1px solid #232a20;background:#151a14;color:inherit;font:inherit}
+#keyValue{font-family:ui-monospace,Consolas,monospace}
+#copyBtn.copied{background:#36521c;color:#d9f99d}
+.key-actions{display:flex;gap:10px;flex-wrap:wrap;margin:0 0 14px}
+@media(max-width:720px){table{display:block;overflow-x:auto;white-space:nowrap}}
 </style>`

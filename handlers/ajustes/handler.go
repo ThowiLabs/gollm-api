@@ -222,6 +222,8 @@ th,td{text-align:left;padding:.5rem .6rem;border-bottom:1px solid #1c221a}
 th{color:#9aa695;font-weight:600}
 .row{display:flex;gap:8px;flex-wrap:wrap}
 .mono{font-family:ui-monospace,Consolas,monospace;font-size:.85rem}
+.mt14{margin-top:14px}
+@media(max-width:720px){table{display:block;overflow-x:auto;white-space:nowrap}}
 </style>`
 
 func page(r *web.Request, problem, notice string) string {
@@ -300,7 +302,7 @@ func page(r *web.Request, problem, notice string) string {
 <div class="card"><h2><i data-lucide="users"></i> Perfiles de cliente</h2>
 <p class="sub">Segunda credencial solo-inferencia (sk-cp-…) con system prompt forzado por el servidor. La key completa se muestra solo al crearla o rotarla.</p>
 <table><tr><th>Nombre</th><th>Estado</th><th>System prompt</th><th></th></tr>%s</table>
-<form method="post" action="/ajustes/client-profiles" style="margin-top:14px">
+<form method="post" action="/ajustes/client-profiles" class="mt14">
 <input type="hidden" name="_token" value="%s">
 <label for="cp_name">Nombre</label><input id="cp_name" name="name" required>
 <label for="cp_prompt">System prompt forzado</label><textarea id="cp_prompt" name="system_prompt" rows="3"></textarea>
@@ -309,7 +311,7 @@ func page(r *web.Request, problem, notice string) string {
 <div class="card"><h2><i data-lucide="key-round"></i> Tokens de URL</h2>
 <p class="sub">Inferencia sin cabeceras: POST /v1/t/{token}/chat/completions (también responses y messages). Revocables; nunca leen /v1/usage.</p>
 <table><tr><th>Etiqueta</th><th>Token</th><th>Estado</th><th>Último uso</th><th></th></tr>%s</table>
-<form method="post" action="/ajustes/url-tokens" style="margin-top:14px">
+<form method="post" action="/ajustes/url-tokens" class="mt14">
 <input type="hidden" name="_token" value="%s">
 <label for="ut_label">Etiqueta</label><input id="ut_label" name="label">
 <button type="submit"><i data-lucide="plus"></i> Crear token</button>

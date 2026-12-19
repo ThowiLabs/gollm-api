@@ -10,12 +10,12 @@ import (
 	"go.laravel.com/db"
 	"go.laravel.com/web"
 
-	"app/internal/freellmdb"
 	"app/internal/gollmauth"
 	"app/models"
 )
 
-// Unified key reveal/regenerate for the Cuenta modal. Halogen's
+// Unified key reveal/regenerate for the Panel modal (the account
+// page itself carries no keys or endpoints). Halogen's
 // action modal can collect the password but its result is a
 // notification: there is no supported way to then open a second
 // modal with a read-only copyable field (form.TextInput.Copyable
@@ -24,15 +24,6 @@ import (
 // the same session and scrypt reauth as before. The clear key is
 // only ever in the JSON response to the reauthenticated request:
 // never logged, never in the page markup.
-
-func maskedUnifiedKey(r *web.Request) string {
-	var unified string
-	if err := db.From(r).QueryRowContext(r,
-		"SELECT value FROM settings WHERE key = 'unified_api_key'").Scan(&unified); err != nil {
-		return "—"
-	}
-	return freellmdb.MaskKey(unified)
-}
 
 func keyJSONError(status int, message string) *web.Response {
 	res := web.JSON(map[string]any{"error": message})

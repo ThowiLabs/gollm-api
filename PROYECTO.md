@@ -3862,3 +3862,60 @@ retiro de Halogen en el commit de esta sección):
   ya usado en el router y el dashboard; Google AI Studio
   no expone endpoint de uso, §42): el resto sigue con
   headroom local de ventanas rpm/rpd/tpm/tpd.
+
+## 46. Pulido de páginas, Cuenta solo cuenta, sidebar colapsable y ranking global (2026-12-19)
+
+- **Cuenta solo cuenta**: `/cuenta` lleva usuario, cambiar
+  contraseña y sesión/cerrar sesión. La clave unificada
+  (revelar/regenerar con reauth y copiar) y los endpoints
+  salieron de Cuenta y viven en el Panel: botones que abren
+  el modal en el propio dashboard (antes enlazaban a
+  `/cuenta#clave-revelar`), bloque de endpoints con copiar
+  que ya no destruye el icono y restaura la etiqueta. Los
+  POST de reauth siguen en `/cuenta/key/reveal|regenerate`;
+  en el markup de Cuenta no queda ni clave ni endpoint.
+- **Sidebar ocultar/mostrar** como el de la librería
+  anterior: botón en la cabecera de todas las vistas propias
+  y del playground; en escritorio colapsa a iconos (68 px,
+  etiquetas ocultas, tooltip por entrada), estado persistente
+  en `localStorage` (`gollm-sidebar`, restaurado antes de
+  pintar el contenido) y en móvil sigue el drawer con
+  backdrop. `aria-expanded`/`aria-controls` en el botón.
+- **Pulido página por página** (Panel, Modelos, Perfiles,
+  Orden auto, Modelos de perfil, Claves API, Uso, Datos,
+  Ajustes, Cuenta, Playground, Login): h1 a 24 px con icono
+  en todas (Datos lo llevaba fuera del h1; Claves 22 y Panel
+  26), padding de `main` común en Claves/Datos, cero estilos
+  inline en el markup servido (Ajustes, Datos, Uso —barras
+  por `data-w`—, Cuenta y el modal del Panel con `hidden`),
+  tablas con scroll horizontal en móvil (Panel, Ajustes,
+  Uso, Datos), `focus-visible` en shell y login, roles
+  `alert`/`status` en avisos del Panel, clase duplicada del
+  botón de salir del playground corregida y `[hidden]`
+  blindado contra `display:flex`. Títulos, vacíos, español e
+  iconos revisados; `no-store` en todas.
+- **Ranking global de modelos**: un solo archivo editable,
+  `ranking-modelos.txt` en la raíz (junto al ejecutable o
+  `GOLLM_RANKING_FILE`), una nota de 0 a 100 por nombre de
+  modelo (`kimi-k2.6 = 95`). Cada provider que tenga ese
+  modelo hereda la nota, sin repetir por provider: el nombre
+  se normaliza (sin prefijo, sin `:free` ni fecha) y una
+  línea cubre variantes salvo línea más específica. Semilla
+  de 156 modelos generada desde el catálogo (tier +
+  intelligence_rank). «Reordenar por calidad» ordena `auto`
+  por ranking global (50 %) + medición local 7 días (20 %) +
+  holgura free (15 %) + contexto (10 %) + velocidad (5 %);
+  sin línea, calidad del catálogo. Se relee al cambiar el
+  archivo, sin reiniciar. Formato documentado en el propio
+  archivo, en el README y junto al botón de Orden auto.
+  Test `TestGlobalRankingInheritsAcrossProviders`.
+- **Verificación**: `go vet ./...` limpio, `go test ./...`
+  verde completo. BD real en 8099: login 302 y las 11 rutas
+  propias 200 con `no-store`, toggle presente en todas,
+  cero `style=` en el markup, JS inline parsea en todas,
+  Cuenta sin clave/endpoints y Panel con modal y endpoints.
+  Sin navegador headless: no hay capturas; el colapso y el
+  modal se verificaron por markup/CSS/JS servidos. Conteos
+  intactos salvo una clave API creada por el dueño durante
+  la ronda (api_keys 10 → 11, visto en el log del servidor).
+  Servidor real dejado corriendo en 127.0.0.1:8099.

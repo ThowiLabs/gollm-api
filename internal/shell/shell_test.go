@@ -29,7 +29,8 @@ func TestSidebar(t *testing.T) {
 	}
 	for _, want := range []string{
 		`action="/logout"`, `value="tok123"`, "Cerrar sesión",
-		`<a href="/datos" class="active" aria-current="page">`,
+		`<a href="/datos" title="Datos" class="active" aria-current="page">`,
+		`<span class="g-label">Datos</span>`, `gollm-sidebar`, `g-collapsed`,
 		"GoLLM-API",
 	} {
 		if !strings.Contains(s, want) {

@@ -51,8 +51,9 @@ var Items = []Item{
 // before </body>. The sidebar is sticky on desktop and an
 // off-canvas drawer (MenuButton + backdrop) on mobile.
 const Style = `<style>
+[hidden]{display:none!important}
 body.gshell{display:flex;margin:0;min-height:100vh}
-.g-side{width:248px;flex:none;position:sticky;top:0;height:100dvh;display:flex;flex-direction:column;background:#10130f;border-right:1px solid #232a20;color:#e8ede4;font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Inter,Arial,sans-serif;z-index:30}
+.g-side{width:248px;flex:none;transition:width .2s ease;position:sticky;top:0;height:100dvh;display:flex;flex-direction:column;background:#10130f;border-right:1px solid #232a20;color:#e8ede4;font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Inter,Arial,sans-serif;z-index:30}
 .g-brand{padding:18px 18px 12px;display:flex;align-items:center;gap:10px}
 .g-brand .g-mark{width:32px;height:32px;flex:none;display:block}
 .g-brand .g-name{font-weight:700;letter-spacing:.01em}
@@ -69,9 +70,17 @@ body.gshell{display:flex;margin:0;min-height:100vh}
 .g-foot button:hover{color:#ffb4c0;border-color:#6e2430;background:#2b1416}
 .g-foot button .lucide{width:17px;height:17px}
 .g-main{flex:1;min-width:0;height:100vh;overflow-y:auto}
-.g-menu{display:none;background:transparent;border:1px solid #232a20;color:#9aa695;border-radius:10px;padding:8px 10px;cursor:pointer;align-items:center}
+.g-menu{display:inline-flex;flex:none;background:transparent;border:1px solid #232a20;color:#9aa695;border-radius:10px;padding:8px 10px;cursor:pointer;align-items:center}
 .g-menu .lucide{width:18px;height:18px}
 #gBackdrop{display:none}
+.g-nav a:focus-visible,.g-foot button:focus-visible,.g-menu:focus-visible{outline:2px solid #65a30d;outline-offset:2px}
+@media(min-width:861px){
+body.g-collapsed .g-side{width:68px}
+body.g-collapsed .g-label,body.g-collapsed .g-brand-text{display:none}
+body.g-collapsed .g-brand{justify-content:center;padding:18px 0 12px}
+body.g-collapsed .g-nav a{justify-content:center;padding:9px 0}
+body.g-collapsed .g-foot button{justify-content:center;padding:9px 0}
+}
 @media(max-width:860px){
 .g-side{position:fixed;inset:0 auto 0 0;transform:translateX(-102%);transition:transform .22s ease;box-shadow:24px 0 60px rgba(0,0,0,.5)}
 .g-side.open{transform:none}
@@ -81,33 +90,36 @@ body.gshell{display:flex;margin:0;min-height:100vh}
 }
 </style>`
 
-// Script wires the mobile drawer (MenuButton + backdrop).
+// Script wires MenuButton: collapse to icons on desktop (persisted
+// in localStorage "gollm-sidebar"), off-canvas drawer on mobile.
 const Script = `<script>
-function gToggleSide(){var s=document.getElementById("gSide"),b=document.getElementById("gBackdrop");if(s)s.classList.toggle("open");if(b)b.classList.toggle("open");}
-document.addEventListener("DOMContentLoaded",function(){var b=document.getElementById("gBackdrop");if(b)b.addEventListener("click",gToggleSide);});
+function gSyncSideBtn(){var c=document.body.classList.contains("g-collapsed");document.querySelectorAll(".g-menu").forEach(function(b){b.setAttribute("aria-expanded",c?"false":"true");b.title=c?"Mostrar menú":"Ocultar menú";});}
+function gToggleSide(){if(window.innerWidth<=860){var s=document.getElementById("gSide"),b=document.getElementById("gBackdrop");if(s)s.classList.toggle("open");if(b)b.classList.toggle("open");return;}var c=document.body.classList.toggle("g-collapsed");try{localStorage.setItem("gollm-sidebar",c?"collapsed":"open");}catch(e){}gSyncSideBtn();}
+document.addEventListener("DOMContentLoaded",function(){var b=document.getElementById("gBackdrop");if(b)b.addEventListener("click",gToggleSide);gSyncSideBtn();});
 </script>`
 
-// MenuButton opens the drawer on mobile; hidden on desktop.
-var MenuButton = `<button type="button" class="g-menu" onclick="gToggleSide()" title="Menú" aria-label="Abrir menú">` + icons.SVG("panel-left") + `</button>`
+// MenuButton toggles the sidebar on every page: collapse on
+// desktop, drawer on mobile.
+var MenuButton = `<button type="button" class="g-menu" onclick="gToggleSide()" title="Ocultar menú" aria-label="Ocultar o mostrar el menú" aria-expanded="true" aria-controls="gSide">` + icons.SVG("panel-left") + `</button>`
 
 // Sidebar renders the full navigation with active highlighted and
 // a logout form (POST /logout with the session CSRF token).
 func Sidebar(active, csrfToken string) string {
 	var b strings.Builder
 	b.WriteString(`<aside class="g-side" id="gSide">
-<div class="g-brand"><img class="g-mark" src="/favicon.svg" alt="GoLLM-API" width="32" height="32"><div><div class="g-name">GoLLM-API</div><div class="g-sub">gateway de providers free</div></div></div>
+<div class="g-brand"><img class="g-mark" src="/favicon.svg" alt="GoLLM-API" width="32" height="32"><div class="g-brand-text"><div class="g-name">GoLLM-API</div><div class="g-sub">gateway de providers free</div></div></div>
 <nav class="g-nav" aria-label="Principal">`)
 	for _, it := range Items {
 		cls, current := "", ""
 		if it.Key == active {
 			cls, current = ` class="active"`, ` aria-current="page"`
 		}
-		b.WriteString(`<a href="` + it.URL + `"` + cls + current + `>` + icons.SVG(it.Icon) + it.Label + `</a>`)
+		b.WriteString(`<a href="` + it.URL + `" title="` + it.Label + `"` + cls + current + `>` + icons.SVG(it.Icon) + `<span class="g-label">` + it.Label + `</span></a>`)
 	}
 	b.WriteString(`</nav>
 <div class="g-foot"><form method="post" action="/logout"><input type="hidden" name="_token" value="` +
 		html.EscapeString(csrfToken) +
-		`"><button type="submit">` + icons.SVG("log-out") + `Cerrar sesión</button></form></div>
-</aside><div id="gBackdrop"></div>`)
+		`"><button type="submit">` + icons.SVG("log-out") + `<span class="g-label">Cerrar sesión</span></button></form></div>
+</aside><div id="gBackdrop"></div><script>try{if(localStorage.getItem("gollm-sidebar")==="collapsed")document.body.classList.add("g-collapsed");}catch(e){}</script>`)
 	return b.String()
 }

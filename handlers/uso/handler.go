@@ -67,7 +67,7 @@ func groupRows(groups []analytics.Group, max int64) string {
 		if max > 0 {
 			width = int(100 * g.Requests / max)
 		}
-		fmt.Fprintf(&b, `<tr><td>%s</td><td class="n">%d</td><td><div class="bar"><i style="width:%d%%"></i></div></td><td class="n">%s</td><td class="n">%d</td><td class="n">%.0f ms</td></tr>`,
+		fmt.Fprintf(&b, `<tr><td>%s</td><td class="n">%d</td><td><div class="bar"><i data-w="%d"></i></div></td><td class="n">%s</td><td class="n">%d</td><td class="n">%.0f ms</td></tr>`,
 			html.EscapeString(g.Name), g.Requests, width, pct(g.SuccessRate()), g.Tokens, g.AvgLatency)
 	}
 	return b.String()
@@ -96,7 +96,7 @@ func page(rep *analytics.Report, csrfToken string) string {
 		if maxDay > 0 {
 			width = int(100 * d.Requests / maxDay)
 		}
-		fmt.Fprintf(&daily, `<tr><td>%s</td><td class="n">%d</td><td><div class="bar"><i style="width:%d%%"></i></div></td><td class="n">%d</td><td class="n">%d</td></tr>`,
+		fmt.Fprintf(&daily, `<tr><td>%s</td><td class="n">%d</td><td><div class="bar"><i data-w="%d"></i></div></td><td class="n">%d</td><td class="n">%d</td></tr>`,
 			d.Date, d.Requests, width, d.Success, d.Tokens)
 	}
 	errTable := `<p class="muted">Sin errores en la ventana.</p>`
@@ -166,7 +166,7 @@ func page(rep *analytics.Report, csrfToken string) string {
 <div class="card"><h2>Top modelos</h2>
 <table><tr><th>Modelo servido</th><th class="n">Peticiones</th><th></th><th class="n">Éxito</th><th class="n">Tokens</th><th class="n">Latencia media</th></tr>%s</table></div>
 <div class="card"><h2>Errores recientes</h2>%s</div>
-%s</main></div>`+shell.Script+`</body></html>`,
+%s</main></div><script>document.querySelectorAll(".bar i[data-w]").forEach(function(el){el.style.width=el.dataset.w+"%%";});</script>`+shell.Script+`</body></html>`,
 		rep.Days, on7, on30, rep.Requests, pct(rep.SuccessRate()), rep.Tokens,
 		rep.AvgLatency, rep.P95Latency, daily.String(),
 		groupRows(rep.ByPlatform, maxPlatform), groupRows(rep.TopModels, maxModel), errTable, searchCard+decisionCard)

@@ -701,9 +701,9 @@ func modalView() string {
 const styleBlock = `<style>
 :root{--bg:#0c0f0a;--card:#141a10;--card2:#1a2113;--border:#2a331f;--text:#e8f0dc;--muted:#9db08a;--lime:#a3e635;--danger:#f87171;--warn:#fbbf24}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
-main{max-width:1080px;margin:0 auto;padding:24px;display:grid;gap:16px}
+main{max-width:1080px;margin:0 auto;padding:28px 20px 48px;display:grid;gap:16px}
 .top{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-.top h1{font-size:22px;margin:0;display:flex;align-items:center;gap:9px;flex:1}
+.top h1{font-size:24px;margin:0;display:flex;align-items:center;gap:9px;flex:1}
 .top h1 svg{width:24px;height:24px;color:var(--lime)}
 h2{font-size:17px;margin:10px 0 0;display:flex;align-items:center;gap:8px}
 h3{font-size:15px;margin:0}h3 a{color:var(--text);text-decoration:none}h3 a:hover{color:var(--lime)}

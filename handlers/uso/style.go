@@ -30,5 +30,6 @@ button:hover{background:#b6f04d}button .lucide{width:18px;height:18px}
 .alert.bad{background:#2b1416;border:1px solid #6e2430;color:#ffb4c0}
 .alert.ok{background:#16210a;border:1px solid #3f6212;color:#d9f99d}
 .alert.warn{background:#2a2110;border:1px solid #713f12;color:#fde68a}
+@media(max-width:720px){table{display:block;overflow-x:auto;white-space:nowrap}}
 </style>
 `

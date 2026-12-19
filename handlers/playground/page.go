@@ -24,7 +24,7 @@ func page(csrfToken string) string {
 		if it.Key == "playground" {
 			cls, current = ` class="active"`, ` aria-current="page"`
 		}
-		nav.WriteString(`<a href="` + it.URL + `"` + cls + current + `>` + icons.SVG(it.Icon) + it.Label + `</a>`)
+		nav.WriteString(`<a href="` + it.URL + `" title="` + it.Label + `"` + cls + current + `>` + icons.SVG(it.Icon) + `<span class="pg-label">` + it.Label + `</span></a>`)
 	}
 	out := strings.ReplaceAll(pageHTML, "__NAV__", nav.String())
 	return strings.ReplaceAll(out, "__CSRF__", html.EscapeString(csrfToken))
@@ -48,6 +48,7 @@ const pageHTML = `<!DOCTYPE html>
   --radius:14px;
 }
 *{box-sizing:border-box}
+[hidden]{display:none!important}
 html,body{height:100%}
 body{
   margin:0; display:flex; background:var(--bg); color:var(--text);
@@ -60,7 +61,7 @@ button:disabled{opacity:.45; cursor:wait}
 
 /* ---------- sidebar ---------- */
 aside{
-  width:248px; flex:none; display:flex; flex-direction:column;
+  width:248px; transition:width .2s ease; flex:none; display:flex; flex-direction:column;
   height:100dvh; min-height:0;
   background:var(--panel); border-right:1px solid var(--line);
 }
@@ -122,7 +123,14 @@ main{flex:1; display:flex; flex-direction:column; min-width:0; background:
 }
 .ghost:hover{color:var(--text); border-color:#33402c; background:var(--panel2)}
 .ghost.on{color:var(--lime); border-color:var(--user-line)}
-#sideBtn{display:none}
+#sideBtn{display:inline-block;flex:none}
+@media(min-width:861px){
+  body.collapsed aside{width:68px}
+  body.collapsed .pg-label,body.collapsed .brand-text{display:none}
+  body.collapsed .brand{justify-content:center;padding:18px 0 12px}
+  body.collapsed .nav a{justify-content:center;padding:9px 0}
+  body.collapsed #newBtn,body.collapsed .logout-btn{justify-content:center;padding-left:0;padding-right:0}
+}
 select,input[type=number]{
   background:var(--panel2); color:var(--text); border:1px solid var(--line);
   border-radius:10px; padding:8px 10px; font:inherit; font-size:14px;
@@ -392,22 +400,23 @@ label{font-size:13px; color:var(--muted); display:flex; gap:7px; align-items:cen
 </style>
 </head>
 <body>
+<script>try{if(localStorage.getItem("gollm-sidebar")==="collapsed")document.body.classList.add("collapsed");}catch(e){}</script>
 <aside id="side">
   <div class="brand">
     <img class="mark" src="/favicon.svg" alt="GoLLM-API">
-    <div>
+    <div class="brand-text">
       <div class="name">GoLLM-API</div>
       <div class="sub">gateway de providers free</div>
     </div>
   </div>
-  <div class="side-actions"><button id="newBtn"><svg class="lucide lucide-square-pen" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"/></svg> Nueva conversación</button></div>
+  <div class="side-actions"><button id="newBtn"><svg class="lucide lucide-square-pen" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"/></svg> <span class="pg-label">Nueva conversación</span></button></div>
   <nav class="nav" aria-label="Principal">__NAV__</nav>
-  <div class="side-foot"><form method="post" action="/logout"><input type="hidden" name="_token" value="__CSRF__"><button type="submit" class="ghost" class="ghost logout-btn"><svg class="lucide lucide-log-out" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/></svg> Cerrar sesión</button></form></div>
+  <div class="side-foot"><form method="post" action="/logout"><input type="hidden" name="_token" value="__CSRF__"><button type="submit" class="ghost logout-btn" title="Cerrar sesión"><svg class="lucide lucide-log-out" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/></svg> <span class="pg-label">Cerrar sesión</span></button></form></div>
 </aside>
 <div id="backdrop"></div>
 <main>
   <div class="toolbar">
-    <button class="ghost" id="sideBtn" title="Menú"><svg class="lucide lucide-panel-left" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></svg></button>
+    <button class="ghost" id="sideBtn" type="button" title="Ocultar menú" aria-label="Ocultar o mostrar el menú" aria-expanded="true" aria-controls="side"><svg class="lucide lucide-panel-left" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></svg></button>
     <span class="title">Playground</span>
     <img id="modelIcon" class="picon" alt="" width="22" height="22" hidden>
     <select id="model" title="Modelo"></select>
@@ -765,9 +774,13 @@ function growInput() {
 }
 
 $("newBtn").onclick = newConversation;
+function syncSideBtn(){var c=document.body.classList.contains("collapsed");$("sideBtn").setAttribute("aria-expanded",c?"false":"true");$("sideBtn").title=c?"Mostrar menú":"Ocultar menú";}
+syncSideBtn();
 $("sideBtn").onclick = () => {
-  $("side").classList.toggle("open");
-  $("backdrop").classList.toggle("open");
+  if (window.innerWidth <= 860) { $("side").classList.toggle("open"); $("backdrop").classList.toggle("open"); return; }
+  var c = document.body.classList.toggle("collapsed");
+  try { localStorage.setItem("gollm-sidebar", c ? "collapsed" : "open"); } catch (e) {}
+  syncSideBtn();
 };
 $("backdrop").onclick = closeSide;
 $("settingsBtn").onclick = () => {

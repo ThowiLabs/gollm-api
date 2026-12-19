@@ -168,13 +168,13 @@ func Dashboard(r *web.Request) *web.Response {
 
 	var b strings.Builder
 	b.WriteString(heading("layout-dashboard", "Panel", "GoLLM-API · gateway de providers free. En <code>auto</code> se prueban primero tus favoritos y los mejores modelos free."))
-	b.WriteString(`<p><a class="btn ghost" href="/cuenta#clave-revelar"><i data-lucide="eye"></i> Revelar clave unificada</a> <a class="btn ghost" href="/cuenta#clave-regenerar"><i data-lucide="refresh-ccw"></i> Regenerar clave unificada</a></p>`)
+	b.WriteString(`<p class="key-actions"><button type="button" class="btn ghost" id="revealBtn"><i data-lucide="eye"></i> Revelar clave unificada</button> <button type="button" class="btn ghost" id="regenBtn"><i data-lucide="refresh-ccw"></i> Regenerar clave unificada</button></p>`)
 	fmt.Fprintf(&b, `<div class="grid">
 <div class="stat"><a href="/modelos"><b>%d</b><span>modelos habilitados de %d en el catálogo</span></a></div>
 <div class="stat"><a href="/claves-api"><b>%d</b><span>claves API habilitadas de %d guardadas</span></a></div>
 <div class="stat"><a href="/uso"><b>%d</b><span>peticiones hoy vía /v1</span></a></div>
 <div class="stat"><a href="/uso"><b>%d</b><span>tokens hoy (entrada + salida)</span></a></div>
-<div class="stat"><b>%s</b><span>clave unificada, la que usan tus clientes</span></div>
+<div class="stat"><b id="keyMask">%s</b><span>clave unificada, la que usan tus clientes</span></div>
 </div>`, modelsEnabled, modelsTotal, keysEnabled, keysTotal, requestsToday, tokensToday, esc(freellmdb.MaskKey(unified)))
 
 	// Mejores modelos 7d.
@@ -208,16 +208,106 @@ func Dashboard(r *web.Request) *web.Response {
 <div class="ep-row"><pre class="code"><code id="epOpenAI"></code></pre><button type="button" class="btn ghost" data-copy="epOpenAI"><i data-lucide="copy"></i> Copiar</button></div>
 <div class="ep-row"><pre class="code"><code id="epAnthropic"></code></pre><button type="button" class="btn ghost" data-copy="epAnthropic"><i data-lucide="copy"></i> Copiar</button></div>
 </div>
+<div class="modal-back" id="keyModal" role="dialog" aria-modal="true" aria-labelledby="keyModalTitle">
+<div class="modal">
+<h2 id="keyModalTitle"><i data-lucide="key-round"></i> <span id="keyModalHeading">Clave unificada</span></h2>
+<p class="hint" id="keyModalHint"></p>
+<div id="keyStepPassword">
+<label for="keyPassword">Contraseña</label>
+<input id="keyPassword" type="password" autocomplete="current-password">
+<p class="notice err" id="keyError" role="alert" hidden></p>
+<div class="row">
+<button type="button" class="btn ghost" data-close>Cancelar</button>
+<button type="button" class="btn" id="keySubmit">Confirmar</button>
+</div>
+</div>
+<div id="keyStepValue" hidden>
+<label for="keyValue">Tu clave unificada</label>
+<input id="keyValue" type="text" readonly autocomplete="off" spellcheck="false">
+<div class="row">
+<button type="button" class="btn ghost" data-close>Cerrar</button>
+<button type="button" class="btn" id="copyBtn"><i data-lucide="copy"></i> <span>Copiar</span></button>
+</div>
+</div>
+</div>
+</div>
 <script>
-document.getElementById("epOpenAI").textContent = window.location.origin + "/v1";
-document.getElementById("epAnthropic").textContent = window.location.origin;
-document.querySelectorAll("[data-copy]").forEach(function(btn){
-  btn.addEventListener("click", function(){
-    var text = document.getElementById(btn.getAttribute("data-copy")).textContent;
-    if (navigator.clipboard) { navigator.clipboard.writeText(text); }
-    btn.textContent = "Copiado";
-  });
+const CSRF = "` + esc(csrf(r)) + `";
+const $ = id => document.getElementById(id);
+$("epOpenAI").textContent = location.origin + "/v1";
+$("epAnthropic").textContent = location.origin;
+async function copyText(text, btn) {
+  let ok = false;
+  try { await navigator.clipboard.writeText(text); ok = true; }
+  catch (e) {
+    const ta = document.createElement("textarea");
+    ta.value = text; document.body.appendChild(ta); ta.select();
+    try { ok = document.execCommand("copy"); } catch (e2) {}
+    ta.remove();
+  }
+  if (ok && btn) {
+    const label = btn.querySelector("span") || btn;
+    const old = label.textContent;
+    label.textContent = "Copiado";
+    btn.classList.add("copied");
+    setTimeout(() => { label.textContent = old; btn.classList.remove("copied"); }, 1800);
+  }
+  return ok;
+}
+document.querySelectorAll("[data-copy]").forEach(btn => {
+  btn.addEventListener("click", () => copyText($(btn.dataset.copy).textContent, btn));
 });
+let keyMode = "reveal";
+function openKeyModal(mode) {
+  keyMode = mode;
+  $("keyModalHeading").textContent = mode === "regen" ? "Regenerar clave unificada" : "Revelar clave unificada";
+  $("keyModalHint").textContent = mode === "regen"
+    ? "La clave actual dejará de funcionar al instante. Confirma tu contraseña para generar una nueva."
+    : "Confirma tu contraseña para ver la clave completa.";
+  $("keySubmit").textContent = mode === "regen" ? "Regenerar" : "Revelar";
+  $("keyStepPassword").hidden = false;
+  $("keyStepValue").hidden = true;
+  $("keyError").hidden = true;
+  $("keyPassword").value = "";
+  $("keyModal").classList.add("open");
+  setTimeout(() => $("keyPassword").focus(), 30);
+}
+function closeKeyModal() {
+  $("keyModal").classList.remove("open");
+  $("keyValue").value = "";
+  $("keyPassword").value = "";
+}
+$("revealBtn").addEventListener("click", () => openKeyModal("reveal"));
+$("regenBtn").addEventListener("click", () => openKeyModal("regen"));
+document.querySelectorAll("[data-close]").forEach(b => b.addEventListener("click", closeKeyModal));
+$("keyModal").addEventListener("click", e => { if (e.target === $("keyModal")) closeKeyModal(); });
+document.addEventListener("keydown", e => { if (e.key === "Escape") closeKeyModal(); });
+$("keyPassword").addEventListener("keydown", e => { if (e.key === "Enter") $("keySubmit").click(); });
+$("keySubmit").addEventListener("click", async () => {
+  const btn = $("keySubmit");
+  btn.disabled = true;
+  try {
+    const res = await fetch(keyMode === "regen" ? "/cuenta/key/regenerate" : "/cuenta/key/reveal", {
+      method: "POST",
+      headers: {"Content-Type": "application/json", "X-CSRF-TOKEN": CSRF},
+      body: JSON.stringify({password: $("keyPassword").value}),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.key) throw new Error(data.error || ("Error " + res.status));
+    $("keyValue").value = data.key;
+    $("keyStepPassword").hidden = true;
+    $("keyStepValue").hidden = false;
+    if (keyMode === "regen") $("keyMask").textContent = data.key.slice(0, 4) + "..." + data.key.slice(-4);
+    setTimeout(() => $("keyValue").select(), 30);
+  } catch (e) {
+    $("keyError").textContent = e.message;
+    $("keyError").hidden = false;
+  }
+  btn.disabled = false;
+});
+$("copyBtn").addEventListener("click", () => copyText($("keyValue").value, $("copyBtn")));
+if (location.hash === "#clave-revelar") openKeyModal("reveal");
+if (location.hash === "#clave-regenerar") openKeyModal("regen");
 </script>`)
 	return page(r, "panel", "Panel", b.String())
 }

@@ -159,6 +159,7 @@ font-weight:700;cursor:pointer;font:inherit;display:flex;align-items:center;just
 button:hover{background:#b6f04d}
 button .lucide{width:18px;height:18px}
 .alert{background:#2b1416;border:1px solid #6e2430;color:#ffb4c0;border-radius:11px;padding:.6rem .8rem;font-size:.9rem}
+:focus-visible{outline:2px solid #65a30d;outline-offset:2px}
 </style>
 </head>
 <body>

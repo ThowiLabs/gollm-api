@@ -32,8 +32,9 @@ const pageHTML = `<!DOCTYPE html>
 :root{--bg:#0c0f0a;--card:#141a10;--border:#2a331f;--text:#e8f0dc;--muted:#9db08a;--lime:#a3e635;--danger:#f87171}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
 header{display:flex;align-items:center;gap:12px;padding:16px 24px;border-bottom:1px solid var(--border)}
-header h1{font-size:20px;margin:0}header a{color:var(--muted);text-decoration:none;font-size:14px}
-main{max-width:980px;margin:0 auto;padding:24px;display:grid;gap:20px}
+header h1{font-size:24px;margin:0;display:flex;align-items:center;gap:10px}
+h1 .lucide{width:26px;height:26px;color:var(--lime,#a3e635)}header a{color:var(--muted);text-decoration:none;font-size:14px}
+main{max-width:980px;margin:0 auto;padding:28px 20px 48px;display:grid;gap:20px}
 section{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:20px}
 section h2{margin:0 0 6px;font-size:17px;display:flex;align-items:center;gap:8px}
 section h2 svg{width:20px;height:20px;color:var(--lime)}
@@ -55,6 +56,8 @@ th{color:var(--muted);font-weight:600}
 .out.error{color:var(--danger)}
 .badge{border:1px solid var(--border);border-radius:999px;padding:1px 8px;font-size:11px;color:var(--muted)}
 .badge.dup{color:var(--danger);border-color:var(--danger)}
+.mt12{margin-top:12px}.mt16{margin-top:16px}.subhead{margin:18px 0 6px;font-size:15px}.num-sm{width:70px}.num-md{width:80px}
+@media(max-width:720px){table{display:block;overflow-x:auto;white-space:nowrap}}
 </style>
 __SHELL_STYLE__
 </head>
@@ -63,7 +66,7 @@ __SIDEBAR__
 <div class="g-main">
 <header>
   __MENU_BUTTON__
-  <i data-lucide="database"></i><h1>Datos</h1>
+  <h1><i data-lucide="database"></i>Datos</h1>
 </header>
 <main>
 <section>
@@ -87,7 +90,7 @@ __SIDEBAR__
     <button id="impDirectBtn" class="secondary"><i data-lucide="zap"></i>Importar directo (1 archivo)</button>
   </div>
   <div id="impTable"></div>
-  <div class="row" id="impActions" style="display:none;margin-top:12px">
+  <div class="row mt12" id="impActions" hidden>
     <button id="impSelectedBtn"><i data-lucide="check"></i>Importar selección</button>
   </div>
   <div class="out" id="impOut"></div>
@@ -102,19 +105,19 @@ __SIDEBAR__
     <button id="bkListBtn" class="secondary"><i data-lucide="refresh-cw"></i>Actualizar lista</button>
   </div>
   <div id="bkTable"></div>
-  <div class="row" style="margin-top:16px">
+  <div class="row mt16">
     <label>Restaurar desde archivo <input type="file" id="bkUpload" accept=".sql,.txt"></label>
     <label>Confirmación <input type="text" id="bkConfirm" placeholder="RESTAURAR"></label>
     <button id="bkRestoreUploadBtn" class="danger"><i data-lucide="history"></i>Restaurar archivo</button>
   </div>
   <div class="out" id="bkOut"></div>
-  <h3 style="margin:18px 0 6px;font-size:15px">Backups automáticos</h3>
+  <h3 class="subhead">Backups automáticos</h3>
   <p class="hint">El servidor los crea solo, en proceso, a la hora local indicada cada N días (mismo formato dump 1, origen «scheduled»). La retención poda los automáticos más viejos; los manuales y pre-restore nunca se borran solos. Retención 0 = conservar todos.</p>
   <div class="row">
     <label><input type="checkbox" id="schedEnabled"> Activados</label>
     <label>Hora <input type="time" id="schedTime" value="03:00"></label>
-    <label>Cada <input type="number" id="schedInterval" min="1" max="365" value="1" style="width:70px"> días</label>
-    <label>Retención <input type="number" id="schedRetention" min="0" max="1000" value="10" style="width:80px"></label>
+    <label>Cada <input type="number" id="schedInterval" min="1" max="365" value="1" class="num-sm"> días</label>
+    <label>Retención <input type="number" id="schedRetention" min="0" max="1000" value="10" class="num-md"></label>
     <button id="schedSaveBtn" class="secondary"><i data-lucide="save"></i>Guardar programación</button>
   </div>
   <div class="out" id="schedOut">cargando programación…</div>
@@ -200,7 +203,7 @@ $("impPreviewBtn").onclick = async () => {
     });
     html += "</table>";
     $("impTable").innerHTML = html;
-    $("impActions").style.display = previewKeys.length ? "flex" : "none";
+    $("impActions").hidden = !previewKeys.length;
     show("impOut", data.total + " detectadas, " + data.duplicates + " duplicadas" + (data.skipped.length ? "\nOmitidas: " + data.skipped.join(" · ") : ""));
   } catch (e) { show("impOut", e.message, true); }
 };
