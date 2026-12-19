@@ -149,7 +149,8 @@ td.n,th.n{text-align:right}
 .iconbtn{background:transparent;border:1px solid #2c3628;color:#9aa695;border-radius:999px;padding:6px 10px;cursor:pointer;font:inherit;font-size:13px;display:inline-flex;align-items:center;gap:5px}
 .iconbtn:hover{color:#a3e635;border-color:#365314}
 .iconbtn .lucide{width:15px;height:15px}
-.iconbtn.fav{color:#facc15;border-color:#713f12}
+.iconbtn.fav{color:#facc15;border-color:#a16207;background:#292006}
+.iconbtn.fav .lucide{fill:#facc15}
 form.inline{display:inline}
 .filters{display:flex;gap:10px;flex-wrap:wrap;margin:0 0 14px;align-items:end}
 label.f{display:flex;flex-direction:column;gap:5px;font-size:13px;color:#9aa695}

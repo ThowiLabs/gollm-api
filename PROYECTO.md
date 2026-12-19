@@ -4106,3 +4106,11 @@ su veredicto visual, sin tocar routing ni datos.
   para móvil, donde el sidebar es drawer fuera de pantalla y
   el logo no es alcanzable; en escritorio ya no hay toggle
   duplicado. Drawer y backdrop móviles intactos.
+
+## 51. Iconos invisibles: favorito y subir/bajar (2026-12-19)
+
+- Reporte del dueño: en /modelos el botón de marcar favorito era invisible, y subir/bajar en Modelos de perfil también.
+- Causa exacta: esos botones nacen como placeholder data-lucide star / arrow-up / arrow-down, que icons.Inline sustituye por el SVG embebido solo si el nombre existe en el mapa de internal/icons. Esos tres nombres no estaban: el placeholder quedaba sin reemplazar y el botón solo-icono salía vacío. No era CSS ni opacidad. Afectaba a /modelos (favorito), Orden auto y Modelos de perfil (subir/bajar).
+- Corrección: iconos star, arrow-up, arrow-down (y file-text/file-type de playground) añadidos al mapa Lucide embebido; favorito activo con estrella rellena amarilla y fondo.
+- Auditoría permanente TestTodosLosIconosUsadosExisten: escanea handlers y shell, extrae todo nombre data-lucide y de heading, y exige SVG con cuerpo. Ningún otro nombre usado faltaba.
+

@@ -50,6 +50,11 @@ var inner = map[string]string{
 	"chevron-left":      "<path d=\"m15 18-6-6 6-6\"/>",
 	"chevron-right":     "<path d=\"m9 18 6-6-6-6\"/>",
 	"x":                 "<path d=\"M18 6 6 18\"/> <path d=\"m6 6 12 12\"/>",
+	"star":              "<polygon points=\"12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2\"/>",
+	"arrow-up":          "<path d=\"m5 12 7-7 7 7\"/> <path d=\"M12 19V5\"/>",
+	"arrow-down":        "<path d=\"M12 5v14\"/> <path d=\"m19 12-7 7-7-7\"/>",
+	"file-text":         "<path d=\"M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z\"/> <path d=\"M14 2v4a2 2 0 0 0 2 2h4\"/> <path d=\"M10 9H8\"/> <path d=\"M16 13H8\"/> <path d=\"M16 17H8\"/>",
+	"file-type":         "<path d=\"M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z\"/> <path d=\"M14 2v4a2 2 0 0 0 2 2h4\"/> <path d=\"M9 13v-1h6v1\"/> <path d=\"M12 12v6\"/> <path d=\"M11 18h2\"/>",
 }
 
 // SVG renders one icon, or "" for an unknown name.
