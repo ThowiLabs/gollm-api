@@ -5,14 +5,32 @@ import (
 	"testing"
 )
 
+// TestSidebar: el shell único lleva las mismas entradas y orden
+// en todas las páginas propias (§43).
 func TestSidebar(t *testing.T) {
 	s := Sidebar("datos", "tok123")
+	wantOrder := []string{
+		`href="/panel"`, `href="/playground"`, `href="/claves-api"`,
+		`href="/modelos"`, `href="/perfiles"`, `href="/orden-auto"`,
+		`href="/modelos-perfil"`, `href="/uso"`, `href="/datos"`,
+		`href="/ajustes"`, `href="/cuenta"`,
+	}
+	pos := -1
+	for _, want := range wantOrder {
+		i := strings.Index(s, want)
+		if i < 0 {
+			t.Errorf("sidebar missing %q", want)
+			continue
+		}
+		if i < pos {
+			t.Errorf("sidebar entry %q out of order", want)
+		}
+		pos = i
+	}
 	for _, want := range []string{
-		`href="/admin"`, `href="/playground"`, `href="/claves-api"`,
-		`href="/admin/models"`, `href="/admin/profiles"`, `href="/admin/fallback"`,
-		`href="/admin/profile-models"`, `href="/uso"`, `href="/datos"`, `href="/cuenta"`,
 		`action="/logout"`, `value="tok123"`, "Cerrar sesión",
 		`<a href="/datos" class="active" aria-current="page">`,
+		"GoLLM-API",
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("sidebar missing %q", want)
@@ -21,12 +39,8 @@ func TestSidebar(t *testing.T) {
 	if n := strings.Count(s, `class="active"`); n != 1 {
 		t.Errorf("active entries = %d, want 1", n)
 	}
-	// Foco LLM de texto: estas opciones no salen en el sidebar
-	// (recursos/endpoints siguen registrados, solo sin item).
 	for _, banned := range []string{
-		`href="/admin/media-models"`, `href="/admin/search-engines"`,
-		`href="/admin/decision-models"`, `href="/admin/specialist-models"`,
-		"Modelos media", "Búsqueda", "Decisiones", "Especialistas",
+		"/admin/", "Modelos media", "Búsqueda", "Decisiones", "Especialistas",
 	} {
 		if strings.Contains(s, banned) {
 			t.Errorf("sidebar still contains %q", banned)

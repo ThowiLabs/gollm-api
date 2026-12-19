@@ -17,6 +17,7 @@ import (
 	"app/handlers/cuenta"
 	"app/handlers/datos"
 	"app/handlers/login"
+	"app/handlers/panel"
 	"app/handlers/playground"
 	"app/handlers/spike"
 	"app/handlers/uso"
@@ -128,6 +129,35 @@ func Web(route *routing.Router, cfg *config.Config) {
 	cl.Put("/keys/{id}", claves.Update)
 	cl.Delete("/keys/{id}", claves.Delete)
 	cl.Post("/keys/{id}/probar", claves.Probe)
+
+	// Panel y Modelos: páginas propias con shell único (§43),
+	// antes dashboard/recurso Halogen.
+	pn := route.Prefix("/panel").Middleware(auth.Authenticate{})
+	pn.Get("", panel.Dashboard).Name("panel")
+	md := route.Prefix("/modelos").Middleware(auth.Authenticate{})
+	md.Get("", panel.Modelos).Name("modelos")
+	md.Post("/{id}/favorito", panel.ModeloFavorito)
+	md.Post("/{id}/habilitado", panel.ModeloHabilitado)
+	md.Post("/{id}", panel.ModeloGuardar)
+	pf := route.Prefix("/perfiles").Middleware(auth.Authenticate{})
+	pf.Get("", panel.Perfiles).Name("perfiles")
+	pf.Post("", panel.PerfilCrear)
+	pf.Post("/{id}", panel.PerfilGuardar)
+	pf.Post("/{id}/borrar", panel.PerfilBorrar)
+	oa := route.Prefix("/orden-auto").Middleware(auth.Authenticate{})
+	oa.Get("", panel.OrdenAuto).Name("orden-auto")
+	oa.Post("/{id}/subir", panel.OrdenAutoMover(-1))
+	oa.Post("/{id}/bajar", panel.OrdenAutoMover(1))
+	oa.Post("/{id}/habilitado", panel.OrdenAutoHabilitado)
+	oa.Post("/{id}", panel.OrdenAutoGuardar)
+	mp := route.Prefix("/modelos-perfil").Middleware(auth.Authenticate{})
+	mp.Get("", panel.ModelosPerfil).Name("modelos-perfil")
+	mp.Post("", panel.ModelosPerfilCrear)
+	mp.Post("/{id}/subir", panel.ModelosPerfilMover(-1))
+	mp.Post("/{id}/bajar", panel.ModelosPerfilMover(1))
+	mp.Post("/{id}/habilitado", panel.ModelosPerfilHabilitado)
+	mp.Post("/{id}/borrar", panel.ModelosPerfilBorrar)
+	mp.Post("/{id}", panel.ModelosPerfilGuardar)
 
 	// Uso: read-only analytics over requests. Cuenta: own
 	// password change. Both top-level own pages like Datos.

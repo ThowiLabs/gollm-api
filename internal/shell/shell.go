@@ -23,13 +23,13 @@ type Item struct {
 // (the panel brand), then the resources and own pages in their
 // NavigationSort order.
 var Items = []Item{
-	{"panel", "Panel", "/admin", "layout-dashboard"},
+	{"panel", "Panel", "/panel", "layout-dashboard"},
 	{"playground", "Playground", "/playground", "messages-square"},
 	{"api-keys", "Claves API", "/claves-api", "key-round"},
-	{"models", "Modelos", "/admin/models", "sparkles"},
-	{"profiles", "Perfiles", "/admin/profiles", "users"},
-	{"fallback", "Orden auto", "/admin/fallback", "route"},
-	{"profile-models", "Modelos de perfil", "/admin/profile-models", "list-ordered"},
+	{"models", "Modelos", "/modelos", "sparkles"},
+	{"profiles", "Perfiles", "/perfiles", "users"},
+	{"fallback", "Orden auto", "/orden-auto", "route"},
+	{"profile-models", "Modelos de perfil", "/modelos-perfil", "list-ordered"},
 	{"uso", "Uso", "/uso", "activity"},
 	{"datos", "Datos", "/datos", "database"},
 	{"ajustes", "Ajustes", "/ajustes", "zap"},
