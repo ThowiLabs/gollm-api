@@ -90,7 +90,7 @@ func TestPlaygroundPageAndModelsSignedIn(t *testing.T) {
 	}
 	if !strings.Contains(string(res.Body), "Playground") ||
 		!strings.Contains(string(res.Body), "/playground/chat") ||
-		!strings.Contains(string(res.Body), "--lime:#a3e635") ||
+		!strings.Contains(string(res.Body), "--lime:#6750a4") ||
 		!strings.Contains(string(res.Body), "composer") ||
 		!strings.Contains(string(res.Body), "lucide-paperclip") ||
 		!strings.Contains(string(res.Body), "application/pdf") ||

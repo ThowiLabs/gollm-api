@@ -39,19 +39,20 @@ const pageHTML = `<!DOCTYPE html>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <style>
 :root{
-  color-scheme:dark;
-  --bg:#0a0c0a; --panel:#10130f; --panel2:#151a14; --line:#232a20;
-  --text:#e8ede4; --muted:#9aa695; --faint:#6b7567;
-  --lime:#a3e635; --lime-dim:#65a30d; --lime-ink:#16210a;
-  --user:#1d2b12; --user-line:#36521c;
-  --err-bg:#2b1416; --err-line:#6e2430; --err-text:#ffb4c0;
-  --radius:14px;
+  color-scheme:light;
+  --bg:#fdf7ff; --panel:#f7f1fa; --panel2:#f1ecf4; --line:#cac4d0;
+  --text:#1d1b20; --muted:#49454f; --faint:#79747e;
+  --lime:#6750a4; --lime-dim:#6750a4; --lime-ink:#ffffff;
+  --user:#eaddff; --user-line:#cac4d0;
+  --err-bg:#ffdad6; --err-line:#ba1a1a; --err-text:#601410;
+  --radius:18px;
 }
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#141218;--panel:#1d1a22;--panel2:#211f26;--line:#49454f;--text:#e6e0e9;--muted:#cac4d0;--faint:#938f99;--lime:#d0bcff;--lime-dim:#d0bcff;--lime-ink:#381e72;--user:#4f378b;--user-line:#49454f;--err-bg:#601410;--err-line:#ffb4ab;--err-text:#ffdad6}}
 *{box-sizing:border-box}
 html,body{height:100%}
 body{
   margin:0; display:flex; background:var(--bg); color:var(--text);
-  font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Inter,Arial,sans-serif;
+  font-family:Inter,Roboto,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Arial,sans-serif;
   font-size:15px; line-height:1.55; -webkit-font-smoothing:antialiased;
 }
 button{font:inherit; cursor:pointer}
@@ -60,7 +61,7 @@ button:disabled{opacity:.45; cursor:wait}
 
 /* ---------- sidebar ---------- */
 aside{
-  width:248px; flex:none; display:flex; flex-direction:column;
+  width:252px; flex:none; display:flex; flex-direction:column;
   height:100dvh; min-height:0;
   background:var(--panel); border-right:1px solid var(--line);
 }

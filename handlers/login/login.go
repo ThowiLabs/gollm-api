@@ -139,25 +139,26 @@ func page(r *web.Request, email, problem string) string {
 <title>Iniciar sesión · GoLLM-API</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <style>
-:root{color-scheme:dark}
+:root{color-scheme:light;--ms-primary:#6750a4;--ms-surface:#fdf7ff;--ms-lowest:#fff;--ms-low:#f7f1fa;--ms-on:#1d1b20;--ms-variant:#49454f;--ms-outline:#79747e;--ms-ov:#cac4d0}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--ms-primary:#d0bcff;--ms-surface:#141218;--ms-lowest:#1d1a22;--ms-low:#211f26;--ms-on:#e6e0e9;--ms-variant:#cac4d0;--ms-outline:#938f99;--ms-ov:#49454f}}
 *{box-sizing:border-box}
-body{font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Inter,Arial,sans-serif;
-background:radial-gradient(800px 400px at 50%% -10%%,rgba(163,230,53,.09),transparent 60%%),#0a0c0a;
-color:#e8ede4;display:grid;place-items:center;min-height:100vh;margin:0;padding:20px}
-main{background:#10130f;border:1px solid #232a20;border-radius:18px;padding:2rem;width:min(23rem,94vw);
-box-shadow:0 24px 60px rgba(0,0,0,.45)}
+body{font-family:Inter,Roboto,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Arial,sans-serif;
+background:var(--ms-surface);
+color:var(--ms-on);display:grid;place-items:center;min-height:100vh;margin:0;padding:20px}
+main{background:var(--ms-lowest);border:1px solid var(--ms-ov);border-radius:18px;padding:2rem;width:min(23rem,94vw);
+box-shadow:0 1px 2px #211a2b14,0 6px 18px #211a2b0d}
 .mark{width:52px;height:52px;display:block;margin-bottom:14px}
 h1{font-size:1.35rem;margin:0 0 .25rem;letter-spacing:-.01em}
-p.sub{color:#9aa695;margin:0 0 1.5rem;font-size:.92rem}
-label{display:block;font-size:.85rem;margin:0 0 .35rem;color:#c6cfc0;font-weight:600}
+p.sub{color:var(--ms-variant);margin:0 0 1.5rem;font-size:.92rem}
+label{display:block;font-size:.85rem;margin:0 0 .35rem;color:var(--ms-variant);font-weight:600}
 input{width:100%%;box-sizing:border-box;padding:.68rem .8rem;margin:0 0 1rem;border-radius:11px;
-border:1px solid #232a20;background:#151a14;color:inherit;font:inherit}
-input:focus{outline:2px solid #65a30d;outline-offset:1px;border-color:transparent}
-button{width:100%%;padding:.72rem;border:0;border-radius:11px;background:#a3e635;color:#16210a;
+border:1px solid var(--ms-outline);background:var(--ms-lowest);color:inherit;font:inherit}
+input:focus{outline:2px solid var(--ms-primary);outline-offset:1px;border-color:transparent}
+button{width:100%%;padding:.72rem;border:0;border-radius:999px;background:var(--ms-primary);color:#fff;
 font-weight:700;cursor:pointer;font:inherit;display:flex;align-items:center;justify-content:center;gap:8px}
-button:hover{background:#b6f04d}
+button:hover{filter:brightness(1.08)}
 button .lucide{width:18px;height:18px}
-.alert{background:#2b1416;border:1px solid #6e2430;color:#ffb4c0;border-radius:11px;padding:.6rem .8rem;font-size:.9rem}
+.alert{background:#ffdad6;border:1px solid #ba1a1a;color:#601410;border-radius:11px;padding:.6rem .8rem;font-size:.9rem}
 </style>
 </head>
 <body>

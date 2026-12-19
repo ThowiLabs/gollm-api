@@ -62,6 +62,34 @@ body.gshell{display:flex;margin:0;min-height:100vh}
 .g-menu{display:none;background:transparent;border:1px solid #232a20;color:#9aa695;border-radius:10px;padding:8px 10px;cursor:pointer;align-items:center}
 .g-menu .lucide{width:18px;height:18px}
 #gBackdrop{display:none}
+
+/* Material Studio experimental (material-ui-kit del dueño):
+   Material 3 claro por defecto, oscuro por preferencia del
+   sistema. Commit de diseño separado y revertible. */
+:root{--ms-primary:#6750a4;--ms-on-primary:#fff;--ms-primary-container:#eaddff;--ms-on-primary-container:#21005d;--ms-surface:#fdf7ff;--ms-lowest:#fff;--ms-low:#f7f1fa;--ms-container:#f1ecf4;--ms-high:#ece6f0;--ms-on-surface:#1d1b20;--ms-variant:#49454f;--ms-outline:#79747e;--ms-outline-variant:#cac4d0;--ms-shadow:0 1px 2px #211a2b14,0 6px 18px #211a2b0d;--ms-radius:18px;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--ms-primary:#d0bcff;--ms-on-primary:#381e72;--ms-primary-container:#4f378b;--ms-on-primary-container:#eaddff;--ms-surface:#141218;--ms-lowest:#0f0d13;--ms-low:#1d1a22;--ms-container:#211f26;--ms-high:#2b2930;--ms-on-surface:#e6e0e9;--ms-variant:#cac4d0;--ms-outline:#938f99;--ms-outline-variant:#49454f;color-scheme:dark}}
+body.gshell{background:var(--ms-surface);color:var(--ms-on-surface);font-family:Inter,Roboto,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Arial,sans-serif}
+.g-side{width:252px;background:var(--ms-low);border-right:1px solid var(--ms-outline-variant);color:var(--ms-on-surface);font-family:Inter,Roboto,ui-sans-serif,system-ui,sans-serif}
+.g-brand .g-sub{color:var(--ms-variant)}
+.g-nav a{color:var(--ms-variant);border-radius:999px;padding:9px 14px}
+.g-nav a:hover{background:var(--ms-container);color:var(--ms-on-surface)}
+.g-nav a.active{background:var(--ms-primary-container);color:var(--ms-on-primary-container)}
+.g-foot{border-top:1px solid var(--ms-outline-variant)}
+.g-foot button{border:1px solid var(--ms-outline-variant);color:var(--ms-variant);border-radius:999px}
+.g-foot button:hover{color:var(--ms-on-primary-container);border-color:var(--ms-outline);background:var(--ms-primary-container)}
+.g-menu{border:1px solid var(--ms-outline-variant);color:var(--ms-variant);border-radius:999px}
+.g-main{background:var(--ms-surface);color:var(--ms-on-surface)}
+.g-main a{color:var(--ms-primary)}
+.g-main h1 .lucide,.g-main h2 .lucide{color:var(--ms-primary)}
+.g-main .card,.g-main .stat,.g-main .modal{background:var(--ms-lowest);border:1px solid var(--ms-outline-variant);border-radius:var(--ms-radius);box-shadow:var(--ms-shadow);color:var(--ms-on-surface)}
+.g-main .muted,.g-main .sub{color:var(--ms-variant)}
+.g-main .btn,.g-main button.btn{background:var(--ms-primary);color:var(--ms-on-primary);border:0;border-radius:999px;box-shadow:var(--ms-shadow)}
+.g-main .btn-ghost{background:transparent;color:var(--ms-primary);border:1px solid var(--ms-outline);border-radius:999px}
+.g-main input,.g-main select,.g-main textarea{background:var(--ms-lowest);color:var(--ms-on-surface);border:1px solid var(--ms-outline);border-radius:12px}
+.g-main input:focus,.g-main select:focus,.g-main textarea:focus{outline:2px solid var(--ms-primary);border-color:var(--ms-primary)}
+.g-main table th,.g-main table td{border-color:var(--ms-outline-variant)}
+.g-main .badge{border-radius:999px}
+
 @media(max-width:860px){
 .g-side{position:fixed;inset:0 auto 0 0;transform:translateX(-102%);transition:transform .22s ease;box-shadow:24px 0 60px rgba(0,0,0,.5)}
 .g-side.open{transform:none}
