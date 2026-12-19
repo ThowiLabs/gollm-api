@@ -74,6 +74,15 @@ type Report struct {
 	SearchSuccessRate float64
 	SearchAvgLatency  float64
 	SearchByEngine    []Group
+	// Decision (ronda D1): decision_requests aggregates, same
+	// shape as search. Specialist traffic rides requests with
+	// request_type translation/summarization (already counted).
+	DecisionTotal       int64
+	DecisionToday       int64
+	DecisionAttempts    int64
+	DecisionSuccessRate float64
+	DecisionAvgLatency  float64
+	DecisionByModel     []Group
 }
 
 // SuccessRate is 0..100, or -1 with no requests.
@@ -249,6 +258,39 @@ func Load(ctx context.Context, q Querier, days int, now time.Time) (*Report, err
 				var g Group
 				if engineRows.Scan(&g.Name, &g.Requests, &g.Success, &g.Tokens, &g.AvgLatency) == nil {
 					rep.SearchByEngine = append(rep.SearchByEngine, g)
+				}
+			}
+		}
+	}
+	// Decision aggregates; missing table is not fatal.
+	var decisionOK int64
+	if err := q.QueryRowContext(ctx, `
+		SELECT COUNT(*),
+		       COALESCE(SUM(CASE WHEN status = 'ok' THEN 1 ELSE 0 END), 0),
+		       COALESCE(AVG(latency_ms), 0)
+		FROM decision_requests WHERE date(created_at) >= date('now', ?)`, since).
+		Scan(&rep.DecisionAttempts, &decisionOK, &rep.DecisionAvgLatency); err == nil {
+		rep.DecisionTotal = decisionOK
+		if rep.DecisionAttempts > 0 {
+			rep.DecisionSuccessRate = math.Round(1000*float64(decisionOK)/float64(rep.DecisionAttempts)) / 10
+		}
+		_ = q.QueryRowContext(ctx, `
+			SELECT COUNT(*) FROM decision_requests
+			WHERE status = 'ok' AND created_at >= datetime('now', 'start of day')`).
+			Scan(&rep.DecisionToday)
+		modelRows, err := q.QueryContext(ctx, `
+			SELECT model_id, COUNT(*),
+			       COALESCE(SUM(CASE WHEN status = 'ok' THEN 1 ELSE 0 END), 0),
+			       COALESCE(SUM(input_tokens), 0), COALESCE(AVG(latency_ms), 0)
+			FROM decision_requests
+			WHERE date(created_at) >= date('now', ?)
+			GROUP BY model_id ORDER BY COUNT(*) DESC, model_id`, since)
+		if err == nil {
+			defer modelRows.Close()
+			for modelRows.Next() {
+				var g Group
+				if modelRows.Scan(&g.Name, &g.Requests, &g.Success, &g.Tokens, &g.AvgLatency) == nil {
+					rep.DecisionByModel = append(rep.DecisionByModel, g)
 				}
 			}
 		}

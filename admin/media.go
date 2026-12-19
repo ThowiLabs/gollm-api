@@ -37,8 +37,8 @@ func MediaModels() *Resource[models.MediaModel] {
 		NavigationIcon(schema.IconImages).
 		NavigationSort(7).
 		QueryFunc(func(_ context.Context, query *model.Builder[models.MediaModel], _ *models.User) *model.Builder[models.MediaModel] {
-			// Search engines have their own Búsqueda resource.
-			return query.WhereNe("modality", "search")
+			// Search/decision/specialist rows have their own resources.
+			return query.WhereIn("modality", []string{"image", "audio", "transcription"})
 		}).
 		Policy(Policy[models.MediaModel]{
 			Owner:   "MediaModelPolicy",

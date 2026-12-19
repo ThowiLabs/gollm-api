@@ -23,9 +23,10 @@ import (
 // same settings keys, same apply rules for the registries gollm-api
 // serves (chat models, embeddings, quirks, and since ronda B the
 // image/audio/transcription media rows the generic media adapter
-// can route, and since ronda C the searchEngines registry).
-// Video/decision/specialist registries are not applied; those rows
-// are counted as skipped in the result detail. Platforms gollm-api cannot
+// can route, since ronda C the searchEngines registry, and
+// since ronda D1 the decisionModels/specialistTextModels
+// registries). Only the video registry is not applied; those
+// rows are counted as skipped in the result detail. Platforms gollm-api cannot
 // route are skipped like the original's hasProvider gate (with
 // gollm-api's smaller provider set), and source='gollm'
 // TokenHarbor rows, source='user' rows, favorites and fallback
@@ -124,6 +125,26 @@ type catalogSearchEngine struct {
 	PremiumSince string `json:"premiumSince"`
 }
 
+type catalogDecisionModel struct {
+	Platform      string `json:"platform"`
+	ModelID       string `json:"modelId"`
+	DisplayName   string `json:"displayName"`
+	Priority      int    `json:"priority"`
+	Enabled       bool   `json:"enabled"`
+	QuotaLabel    string `json:"quotaLabel"`
+	ContextWindow *int64 `json:"contextWindow"`
+	PremiumSince  string `json:"premiumSince"`
+}
+
+type catalogSpecialistModel struct {
+	Platform    string `json:"platform"`
+	ModelID     string `json:"modelId"`
+	DisplayName string `json:"displayName"`
+	Task        string `json:"task"`
+	Enabled     bool   `json:"enabled"`
+	QuotaLabel  string `json:"quotaLabel"`
+}
+
 type catalogDocument struct {
 	Version             string                 `json:"version"`
 	GeneratedAt         string                 `json:"generatedAt"`
@@ -136,10 +157,15 @@ type catalogDocument struct {
 	// searchEngines snapshot (existing rows stay alone), non-nil
 	// (possibly empty) when it does (prune applies).
 	SearchEngines []catalogSearchEngine `json:"searchEngines"`
-	// Registries gollm-api does not apply (counted for the report).
-	VideoModels          []json.RawMessage `json:"videoModels"`
-	DecisionModels       []json.RawMessage `json:"decisionModels"`
-	SpecialistTextModels []json.RawMessage `json:"specialistTextModels"`
+	// Decision models (ronda D1): nil when absent (rows stay),
+	// non-nil snapshot prunes catalog decision rows.
+	DecisionModels []catalogDecisionModel `json:"decisionModels"`
+	// Specialist text models (ronda D1): absent = empty snapshot
+	// in the original (a downgrade revokes catalog specialist
+	// rows), so this is applied whenever present or not.
+	SpecialistTextModels []catalogSpecialistModel `json:"specialistTextModels"`
+	// Registry gollm-api does not apply (counted for the report).
+	VideoModels []json.RawMessage `json:"videoModels"`
 }
 
 // CatalogCounts mirrors the original counts.
@@ -241,6 +267,7 @@ func applyCatalog(ctx context.Context, q Querier, catalog catalogDocument) (Cata
 	inEmbeddingCatalog := map[string]bool{}
 	inMediaCatalog := map[string]bool{}
 	inSearchCatalog := map[string]bool{}
+	inDecisionCatalog := map[string]bool{}
 	// Dedicated transcription rows are authoritative over legacy
 	// audio listings of the same platform:model (original rule).
 	dedicatedTranscriptions := map[string]bool{}
@@ -488,6 +515,145 @@ func applyCatalog(ctx context.Context, q Querier, catalog catalogDocument) (Cata
 			}
 		}
 	}
+	// Specialist text models (ronda D1): modality is the task,
+	// priority 0, meta null; unknown (platform, model, task)
+	// triples are skipped. A catalog without the registry revokes
+	// catalog specialist rows (original downgrade rule).
+	specialistIDs := map[string]bool{}
+	for _, m := range catalog.SpecialistTextModels {
+		if llmapi.SpecialistTask(m.Platform, m.ModelID) != m.Task {
+			counts.SkippedUnknownPlatform++
+			continue
+		}
+		if isTombstoned(ctx, q, "media", m.Platform, m.ModelID) {
+			continue
+		}
+		specialistIDs[m.Platform+":"+m.ModelID] = true
+		var rowID int64
+		var rowEnabled int
+		var rowSource string
+		err := q.QueryRowContext(ctx,
+			`SELECT id, enabled, source FROM media_models WHERE platform = ? AND model_id = ? AND endpoint_scope = ''`,
+			m.Platform, m.ModelID).Scan(&rowID, &rowEnabled, &rowSource)
+		if err != nil && err != sql.ErrNoRows {
+			return counts, err
+		}
+		if err == nil && rowSource == "user" {
+			continue
+		}
+		if err == nil {
+			enabledInt := rowEnabled
+			if !m.Enabled {
+				enabledInt = 0
+			}
+			if _, err := q.ExecContext(ctx, `
+				UPDATE media_models SET display_name = ?, modality = ?, priority = 0,
+					quota_label = ?, enabled = ?, meta_json = NULL
+				WHERE id = ?`,
+				m.DisplayName, m.Task, m.QuotaLabel, enabledInt, rowID); err != nil {
+				return counts, err
+			}
+			counts.Updated++
+		} else {
+			if _, err := q.ExecContext(ctx, `
+				INSERT INTO media_models
+					(platform, model_id, display_name, modality, priority, enabled, quota_label, meta_json, source)
+				VALUES (?, ?, ?, ?, 0, ?, ?, NULL, 'catalog')`,
+				m.Platform, m.ModelID, m.DisplayName, m.Task, boolArg(m.Enabled), m.QuotaLabel); err != nil {
+				return counts, err
+			}
+			counts.Inserted++
+		}
+	}
+	specCandidates, err := q.QueryContext(ctx, `
+		SELECT id, platform, model_id FROM media_models
+		WHERE modality IN ('translation', 'summarization') AND source = 'catalog'`)
+	if err != nil {
+		return counts, err
+	}
+	type specCandidate struct {
+		id       int64
+		platform string
+		modelID  string
+	}
+	var specPrune []specCandidate
+	for specCandidates.Next() {
+		var c specCandidate
+		if err := specCandidates.Scan(&c.id, &c.platform, &c.modelID); err != nil {
+			specCandidates.Close()
+			return counts, err
+		}
+		if !specialistIDs[c.platform+":"+c.modelID] {
+			specPrune = append(specPrune, c)
+		}
+	}
+	specCandidates.Close()
+	if err := specCandidates.Err(); err != nil {
+		return counts, err
+	}
+	for _, c := range specPrune {
+		if _, err := q.ExecContext(ctx, `DELETE FROM media_models WHERE id = ?`, c.id); err != nil {
+			return counts, err
+		}
+		counts.Removed++
+	}
+	// Decision models (ronda D1): optional full snapshot like
+	// search; meta mirrors the original (contextWindow/premiumSince).
+	if catalog.DecisionModels != nil {
+		for _, m := range catalog.DecisionModels {
+			if !llmapi.IsDecisionPlatform(m.Platform) || m.Platform == "custom" {
+				counts.SkippedUnknownPlatform++
+				continue
+			}
+			if isTombstoned(ctx, q, "media", m.Platform, m.ModelID) {
+				continue
+			}
+			inDecisionCatalog[m.Platform+":"+m.ModelID] = true
+			meta := map[string]any{}
+			if m.ContextWindow != nil {
+				meta["contextWindow"] = *m.ContextWindow
+			}
+			if m.PremiumSince != "" {
+				meta["premiumSince"] = m.PremiumSince
+			}
+			metaJSON, _ := json.Marshal(meta)
+			var rowID int64
+			var rowEnabled int
+			var rowSource string
+			err := q.QueryRowContext(ctx,
+				`SELECT id, enabled, source FROM media_models WHERE platform = ? AND model_id = ? AND endpoint_scope = ''`,
+				m.Platform, m.ModelID).Scan(&rowID, &rowEnabled, &rowSource)
+			if err != nil && err != sql.ErrNoRows {
+				return counts, err
+			}
+			if err == nil && rowSource == "user" {
+				continue
+			}
+			if err == nil {
+				enabledInt := rowEnabled
+				if !m.Enabled {
+					enabledInt = 0
+				}
+				if _, err := q.ExecContext(ctx, `
+					UPDATE media_models SET display_name = ?, modality = 'decision', priority = ?,
+						quota_label = ?, enabled = ?, meta_json = ?
+					WHERE id = ?`,
+					m.DisplayName, m.Priority, m.QuotaLabel, enabledInt, string(metaJSON), rowID); err != nil {
+					return counts, err
+				}
+				counts.Updated++
+			} else {
+				if _, err := q.ExecContext(ctx, `
+					INSERT INTO media_models
+						(platform, model_id, display_name, modality, priority, enabled, quota_label, meta_json, source)
+					VALUES (?, ?, ?, 'decision', ?, ?, ?, ?, 'catalog')`,
+					m.Platform, m.ModelID, m.DisplayName, m.Priority, boolArg(m.Enabled), m.QuotaLabel, string(metaJSON)); err != nil {
+					return counts, err
+				}
+				counts.Inserted++
+			}
+		}
+	}
 	if catalog.Embeddings != nil {
 		for _, m := range catalog.Embeddings {
 			if !routablePlatforms[m.Platform] {
@@ -701,6 +867,37 @@ func applyCatalog(ctx context.Context, q Querier, catalog catalogDocument) (Cata
 			counts.Removed++
 		}
 	}
+	// Prune decision models only when the catalog carries the
+	// decisionModels snapshot; custom rows are never pruned.
+	if catalog.DecisionModels != nil {
+		decisionCandidates, err := q.QueryContext(ctx, `
+			SELECT id, platform, model_id FROM media_models
+			WHERE modality = 'decision' AND source = 'catalog'`)
+		if err != nil {
+			return counts, err
+		}
+		var decisionPrune []candidate
+		for decisionCandidates.Next() {
+			var c candidate
+			if err := decisionCandidates.Scan(&c.id, &c.platform, &c.modelID); err != nil {
+				decisionCandidates.Close()
+				return counts, err
+			}
+			if llmapi.IsDecisionPlatform(c.platform) && c.platform != "custom" && !inDecisionCatalog[c.platform+":"+c.modelID] {
+				decisionPrune = append(decisionPrune, c)
+			}
+		}
+		decisionCandidates.Close()
+		if err := decisionCandidates.Err(); err != nil {
+			return counts, err
+		}
+		for _, c := range decisionPrune {
+			if _, err := q.ExecContext(ctx, `DELETE FROM media_models WHERE id = ?`, c.id); err != nil {
+				return counts, err
+			}
+			counts.Removed++
+		}
+	}
 	// Quirks replace wholesale.
 	if _, err := q.ExecContext(ctx, `DELETE FROM quirk_targets`); err != nil {
 		return counts, err
@@ -861,11 +1058,10 @@ func SyncCatalog(ctx context.Context, pool *sql.DB, force bool) CatalogSyncResul
 	_ = setSetting(ctx, pool, "catalog_applied_json", string(body))
 	_ = setSetting(ctx, pool, "catalog_last_sync_ms", fmt.Sprint(time.Now().UnixMilli()))
 	_ = setSetting(ctx, pool, "catalog_last_error", "")
-	skippedRegistries := len(catalog.VideoModels) +
-		len(catalog.DecisionModels) + len(catalog.SpecialistTextModels)
+	skippedRegistries := len(catalog.VideoModels)
 	detail := ""
 	if skippedRegistries > 0 {
-		detail = fmt.Sprintf("%d video/decision/specialist rows not applied (surfaces not built in gollm-api; image/audio/transcription media and search engines applied)", skippedRegistries)
+		detail = fmt.Sprintf("%d video rows not applied (surface not built in gollm-api; image/audio/transcription media, search engines, decision models and specialist text models applied)", skippedRegistries)
 	}
 	return CatalogSyncResult{OK: true, Action: "applied", Version: catalog.Version, Tier: catalog.Tier, Counts: &counts, Detail: detail}
 }

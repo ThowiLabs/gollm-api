@@ -266,6 +266,68 @@ func SearchEngines(r *web.Request) *web.Response {
 	return web.JSON(rawJSON(body))
 }
 
+// Decisions serves POST /v1/decisions and its /v1/systemone
+// alias (decision models, ronda D1).
+func Decisions(r *web.Request) *web.Response {
+	svc, denied := authorizeOpenAI(r)
+	if denied != nil {
+		return denied
+	}
+	raw, failRes := readBody(r)
+	if failRes != nil {
+		return failRes
+	}
+	return resultResponse(svc.Decisions(r, raw))
+}
+
+// DecisionModels serves GET /v1/decisions/models.
+func DecisionModels(r *web.Request) *web.Response {
+	svc, denied := authorizeOpenAI(r)
+	if denied != nil {
+		return denied
+	}
+	body, err := svc.DecisionModelsBody(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	return web.JSON(rawJSON(body))
+}
+
+// TextModels serves GET /v1/text/models (specialists).
+func TextModels(r *web.Request) *web.Response {
+	svc, denied := authorizeOpenAI(r)
+	if denied != nil {
+		return denied
+	}
+	body, err := svc.TextModelsBody(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	return web.JSON(rawJSON(body))
+}
+
+// TextTranslate serves POST /v1/text/translate.
+func TextTranslate(r *web.Request) *web.Response {
+	return specialistHandler(r, "translation")
+}
+
+// TextSummarize serves POST /v1/text/summarize.
+func TextSummarize(r *web.Request) *web.Response {
+	return specialistHandler(r, "summarization")
+}
+
+func specialistHandler(r *web.Request, task string) *web.Response {
+	svc, denied := authorizeOpenAI(r)
+	if denied != nil {
+		return denied
+	}
+	raw, failRes := readBody(r)
+	if failRes != nil {
+		return failRes
+	}
+	return resultResponse(svc.Specialist(r, task, raw))
+}
+
 // Speech serves POST /v1/audio/speech: raw audio bytes out, like
 // OpenAI; errors keep the JSON envelope.
 func Speech(r *web.Request) *web.Response {

@@ -35,9 +35,9 @@ import (
 // nvidia, cohere, cloudflare account-scoped, siliconflow,
 // openrouter, ...). Catalog media rows for platforms without a
 // generic route are not applied (counted skipped), and a pinned
-// row with no route answers 501 instead of pretending. Video,
-// search, decision and specialist surfaces stay unbuilt (search
-// parked by the owner).
+// row with no route answers 501 instead of pretending. Video
+// stays unbuilt; search (ronda C) and decision/specialist
+// (ronda D1, PROYECTO.md §33) have their own surfaces.
 
 // MediaModel is one media_models row as routing needs it.
 type MediaModel struct {
@@ -52,6 +52,9 @@ type MediaModel struct {
 	MetaJSON      string
 	EndpointScope string
 	Source        string
+	// DecisionFormat is media_models.decision_format (custom
+	// decision rows: 'decide'|'systemone', empty = decide).
+	DecisionFormat string
 }
 
 // MediaStore is the optional Store extension for media.

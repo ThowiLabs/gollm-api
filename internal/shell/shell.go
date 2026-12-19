@@ -30,6 +30,8 @@ var Items = []Item{
 	{"profile-models", "Modelos de perfil", "/admin/profile-models", "list-ordered"},
 	{"media-models", "Modelos media", "/admin/media-models", "images"},
 	{"search-engines", "Búsqueda", "/admin/search-engines", "search"},
+	{"decision-models", "Decisiones", "/admin/decision-models", "scale"},
+	{"specialist-models", "Especialistas", "/admin/specialist-models", "languages"},
 	{"uso", "Uso", "/uso", "activity"},
 	{"datos", "Datos", "/datos", "database"},
 	{"cuenta", "Cuenta", "/cuenta", "circle-user-round"},

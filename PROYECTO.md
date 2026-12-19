@@ -2615,3 +2615,104 @@ VPS como los favicons de plataformas (§30).
   TTFT y failover, no solo generación) y los tokens se persisten
   en meta (`inputTokens`/`outputTokens`, extras como keyLabel)
   para que sobreviva a la recarga.
+
+## §33 Ronda D1: decision/specialist del original
+
+- **Decision** (`POST /v1/decisions`, `POST /v1/systemone`,
+  `GET /v1/decisions/models`, auth Bearer key unificada):
+  request System One (`state` + `questions` choice/noul/score,
+  1..64, instructions requeridas) o extracción Clairic
+  (`state` texto + `fields` text/number), exactamente uno de los
+  dos; respuesta `{object:"decision", model, provider, answers,
+  usage, model_version?, truncated?}` y errores con el formato
+  del original (`Invalid request: …`, `decision error: …`,
+  códigos `no_decision_keys` / `decision_keys_cooling_down` /
+  `quota_exceeded` / `decision_format_mismatch`, `Retry-After`).
+  Cadena por prioridad de `media_models` (modality `decision`),
+  pin por model_id con errores 400 del original, auto excluye
+  nyckel/meganova (solo pin), Clairic solo extracción y
+  extracción solo Clairic, failover entre keys y modelos,
+  400/422 de un modelo salta al siguiente sin quemar keys,
+  cooldowns 429=60s o Retry-After, 401/403=1h, 402=12h
+  (fuente credit), caps mensuales con estimación de 500 tokens.
+- **Adaptadores decision** (formas del original):
+  60db (con chequeo de plan free), nyckel (sentiment pin-only,
+  credencial clientId:clientSecret:functionId, allowance local
+  100/mes en settings), munito, meganova (rerank), kilo y
+  OpenRouter toolcall (tool_choice required, coste 0 exigido),
+  nutrient, tanod (zero-shot keyless), silvr (solo noul),
+  google, classifierdev (keyless, identidad jev-1.13.0), halx
+  (keyless), aisense (keyless), blockrun, apinex, beatapi,
+  cloudflare (key account_id:api_token) + extracción Clairic,
+  OpenRouter alpha y custom en formatos `decide` (una llamada
+  por pregunta a `{base_url}/decide`) y `systemone`
+  (`{base_url}/systemone`), con error de formato guiado.
+  Extensión deliberada como en búsqueda: el `base_url` guardado
+  en una key de plataforma se respeta (relay/mock).
+- **Logging decision como el original**: solo
+  `decision_requests` (ok/error, latencia, preguntas, tokens,
+  client_agent en la prueba del panel) + liquidación directa en
+  `key_monthly_usage` al servir. NO se escribe fila en
+  `requests` (el original lo evita a propósito para no ensuciar
+  la analítica de chat). La key que sirve se sella healthy.
+- **Specialist** (`GET /v1/text/models`,
+  `POST /v1/text/translate`, `POST /v1/text/summarize`): mapa
+  cerrado plataforma/modelo/tarea del original (cohere, tanod,
+  blaze, ovh keyless, cloudflare m2m100/indictrans2, xkiro),
+  modelo exacto requerido sin failover ni auto, validación
+  strict, stream solo OVH (SSE upstream tal cual), respuesta
+  `{model, task, output}`, logging en `requests` con
+  `request_type` translation/summarization y tokens estimados.
+- **Panel** (español): recursos Halogen «Decisiones»
+  (`/admin/decision-models`) y «Especialistas»
+  (`/admin/specialist-models`) con alta/edición, key atada y
+  formato para custom, claves y decisiones del mes por fila y
+  acción «Probar (1 decisión)» fijada a la fila
+  (client_agent dashboard); sidebar del shell y nav del
+  playground; plataformas decision/specialist en el selector de
+  keys con notas de formato (nyckel, cloudflare, sin key);
+  tarjeta «Decisiones» en `/uso` agregando `decision_requests`.
+  El recurso Media queda solo image/audio/transcription.
+- **Catálogo**: `decisionModels` y `specialistTextModels` del
+  snapshot se aplican (gate por plataforma con adaptador / mapa
+  specialist, meta contextWindow/premiumSince en decision,
+  fila user no se pisa, apagado local gana, poda decision solo
+  con snapshot presente y specialist siempre contra el set
+  aplicado, como el original). El detalle del sync ya solo
+  declara video como no aplicado.
+- **Probes de key**: plataformas decision/specialist-only ya no
+  caen en «sin adaptador» (keyless = healthy con `no-key`,
+  nyckel valida formato, 60db chequea plan, resto GET /models;
+  custom atada a filas decision recibe la pregunta de formato
+  sin log).
+- **Verificación**: `go vet ./...` limpio; `go test ./...`
+  verde salvo el preexistente `TestTheWelcomePageRenders`
+  (tests nuevos: 7 en llmapi con mocks por adaptador/failover/
+  validación/pins/Clairic/specialist + 1 de catálogo). En vivo
+  con copia de la BD real + mock local (sin cuota real),
+  **22/22 checks**: decisión auto 200 con failover de key mala
+  a buena, systemone custom 200, lista de modelos, Clairic sin
+  key 503 `no_decision_keys`, validación 400, sin auth 401,
+  text/models, traducción tanod mock 200, summarize
+  desconocido 404, login demo, `/admin`,
+  `/admin/decision-models`, `/admin/specialist-models`, `/uso`
+  y `/playground` 200 con contenido, logging
+  `decision_requests` (error+ok+ok), liquidación mensual y fila
+  specialist en `requests`. Sin captura visual (sin navegador
+  headless): markup/props.
+- **Desviaciones exactas** (sin fingir): no se porta el routing
+  de chat por decisión del original (estrategia de perfil
+  `decision`, #1354); no hay metering de neuronas Cloudflare
+  (cap diario por cuenta) ni en decision ni en el resto; la API
+  dashboard `/api/decisions/*` y el registro custom
+  `/api/media/custom` no se replican como API (el recurso
+  Halogen cubre alta/toggle/prueba; no hay caja «Try it» libre
+  ni conteo en tarjetas como la página React); el 403 de perfil
+  con system prompt en specialist no se aplica (el handler no
+  resuelve perfil); ip/user-agent/agent de cliente no se
+  guardan en los logs (solo client_agent dashboard en la
+  prueba); el probe periódico custom con memoria de verificados
+  no corre en segundo plano (solo al probar la key en el panel);
+  las plataformas nuevas usan favicon generado (inicial) hasta
+  descargar los suyos; kilo toolcall manda Bearer si la key no
+  es `no-key` (el original no manda auth en kilo).

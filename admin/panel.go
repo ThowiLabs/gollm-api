@@ -56,7 +56,7 @@ func Panel() *halogen.Panel[models.User] {
 		FormattingLocale("es-MX").Timezone("America/Mexico_City").
 		WithoutLogin().
 		Dashboards(HomeDashboard()).
-		Resources(APIKeys(), Models(), Profiles(), Fallback(), ProfileModels(), MediaModels(), SearchEngines()).
+		Resources(APIKeys(), Models(), Profiles(), Fallback(), ProfileModels(), MediaModels(), SearchEngines(), DecisionModels(), SpecialistModels()).
 		// The playground is the application's own page (streaming
 		// chat needs more than a Halogen custom page's JSON
 		// handlers); this item links it into the sidebar. The URL

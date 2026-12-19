@@ -45,6 +45,9 @@ func (s *Service) ProbeKey(ctx context.Context, key Key) ProbeResult {
 	if IsSearchPlatform(key.Platform) {
 		return s.probeSearchKey(ctx, key, plain)
 	}
+	if result, handled := s.probeDecisionKey(ctx, key, plain); handled {
+		return result
+	}
 	platform, ok := Platforms[key.Platform]
 	if !ok {
 		return ProbeResult{Status: "error", Error: fmt.Sprintf("plataforma %q sin adaptador", key.Platform)}

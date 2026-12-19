@@ -172,6 +172,35 @@ func apiKeyPlatformOptions() []form.SelectOption {
 		}
 		options = append(options, form.Option(p.Platform, label))
 	}
+	seen := map[string]bool{}
+	for _, name := range llmapi.PlatformNames() {
+		seen[name] = true
+	}
+	for _, p := range llmapi.SearchPlatforms {
+		seen[p.Platform] = true
+	}
+	for _, p := range llmapi.DecisionPlatforms {
+		if seen[p.Platform] {
+			continue
+		}
+		seen[p.Platform] = true
+		label := p.Name + " (" + p.Platform + ") · decisión"
+		if p.Keyless {
+			label += " · sin key"
+		}
+		options = append(options, form.Option(p.Platform, label))
+	}
+	for _, p := range llmapi.SpecialistPlatforms {
+		if seen[p.Platform] {
+			continue
+		}
+		seen[p.Platform] = true
+		label := p.Name + " (" + p.Platform + ") · especialista"
+		if p.Keyless {
+			label += " · sin key"
+		}
+		options = append(options, form.Option(p.Platform, label))
+	}
 	options = append(options, form.Option("custom", "Custom (OpenAI-compatible) (custom)"))
 	return options
 }
@@ -197,7 +226,7 @@ func APIKeys() *Resource[models.APIKey] {
 				form.NewTextInput(&k.Label).Label("Etiqueta").MaxLength(120),
 				form.NewTextInput(&in.PlainKey).Label("Clave API").
 					Password().RequiredOn(schema.OperationCreate).
-					HelperText("Se cifra al guardar (AES-256-GCM, formato del original) y nunca se muestra de vuelta. En edición, déjala vacía para conservar la actual. Google: pega la API key de AI Studio tal cual. Cloudflare: pega account_id:api_token (tu Account ID, dos puntos, y el token de Workers AI). Para un llama.cpp local sin key, pon cualquier texto, p. ej. local. Búsqueda: Parallel y Keenable funcionan sin key — guarda no-key como key; el resto pega la key del proveedor."),
+					HelperText("Se cifra al guardar (AES-256-GCM, formato del original) y nunca se muestra de vuelta. En edición, déjala vacía para conservar la actual. Google: pega la API key de AI Studio tal cual. Cloudflare: pega account_id:api_token (tu Account ID, dos puntos, y el token de Workers AI). Para un llama.cpp local sin key, pon cualquier texto, p. ej. local. Búsqueda: Parallel y Keenable funcionan sin key — guarda no-key como key; el resto pega la key del proveedor. Decisión: HAL-X, AI SENSE, classifier.dev y Tanod sin key (no-key); Nyckel pega clientId:clientSecret:functionId. Especialistas: OVH sin key."),
 				form.NewTextInput(&k.BaseURL).Label("URL base (custom)").
 					HelperText("Obligatoria para la plataforma custom, p. ej. http://127.0.0.1:8080/v1 para tu llama.cpp."),
 				form.NewToggle(&k.Enabled).Label("Habilitada").Default(true),

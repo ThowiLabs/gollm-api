@@ -123,6 +123,21 @@ func page(rep *analytics.Report, csrfToken string) string {
 <table><tr><th>Motor</th><th class="n">Intentos</th><th></th><th class="n">Éxito</th><th class="n">Tokens</th><th class="n">Latencia media</th></tr>%s</table></div>
 `, rep.SearchTotal, rep.SearchToday, rep.SearchAttempts, searchRate,
 		rep.SearchAvgLatency, groupRows(rep.SearchByEngine, maxEngine))
+	var maxDecisionModel int64
+	for _, g := range rep.DecisionByModel {
+		if g.Requests > maxDecisionModel {
+			maxDecisionModel = g.Requests
+		}
+	}
+	decisionRate := "—"
+	if rep.DecisionAttempts > 0 {
+		decisionRate = pct(rep.DecisionSuccessRate)
+	}
+	decisionCard := fmt.Sprintf(`<div class="card"><h2>Decisiones</h2>
+<p class="sub">%d decisiones OK en la ventana (%d hoy) · %d intentos · éxito %s · latencia media %.0f ms. Detalle por modelo en <code>decision_requests</code>.</p>
+<table><tr><th>Modelo</th><th class="n">Intentos</th><th></th><th class="n">Éxito</th><th class="n">Tokens</th><th class="n">Latencia media</th></tr>%s</table></div>
+`, rep.DecisionTotal, rep.DecisionToday, rep.DecisionAttempts, decisionRate,
+		rep.DecisionAvgLatency, groupRows(rep.DecisionByModel, maxDecisionModel))
 	on7, on30 := " on", ""
 	if rep.Days == 30 {
 		on7, on30 = "", " on"
@@ -153,6 +168,6 @@ func page(rep *analytics.Report, csrfToken string) string {
 %s</main></div>`+shell.Script+`</body></html>`,
 		rep.Days, on7, on30, rep.Requests, pct(rep.SuccessRate()), rep.Tokens,
 		rep.AvgLatency, rep.P95Latency, daily.String(),
-		groupRows(rep.ByPlatform, maxPlatform), groupRows(rep.TopModels, maxModel), errTable, searchCard)
+		groupRows(rep.ByPlatform, maxPlatform), groupRows(rep.TopModels, maxModel), errTable, searchCard+decisionCard)
 	return head + body
 }
