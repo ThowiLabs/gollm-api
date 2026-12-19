@@ -311,6 +311,10 @@ type Result struct {
 	Platform    string
 	ServedModel string
 	ModelDBID   int64
+	// KeyLabel/KeyID identify the api_keys row that served, for
+	// the playground meta (label only, never the key itself).
+	KeyLabel string
+	KeyID    int64
 	// Tokens from a non-streaming answer's usage block; streaming
 	// callers harvest them with CopyStream instead.
 	InputTokens  int64
@@ -528,6 +532,7 @@ func (s *Service) Chat(ctx context.Context, raw []byte) Result {
 			if done {
 				return Result{Status: res.status, Body: res.body, Stream: res.stream, Finish: res.finish,
 					Platform: model.Platform, ServedModel: model.ModelID, ModelDBID: model.DBID,
+					KeyLabel: key.Label, KeyID: key.ID,
 					InputTokens: res.inputTokens, OutputTokens: res.outputTokens}
 			}
 			lastErr = res.message

@@ -23,7 +23,7 @@ type Item struct {
 var Items = []Item{
 	{"panel", "Panel", "/admin", "layout-dashboard"},
 	{"playground", "Playground", "/playground", "messages-square"},
-	{"api-keys", "API Keys", "/admin/api-keys", "key-round"},
+	{"api-keys", "Claves API", "/admin/api-keys", "key-round"},
 	{"models", "Modelos", "/admin/models", "sparkles"},
 	{"profiles", "Perfiles", "/admin/profiles", "users"},
 	{"fallback", "Orden auto", "/admin/fallback", "route"},

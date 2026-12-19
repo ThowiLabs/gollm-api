@@ -32,6 +32,7 @@ func MediaModels() *Resource[models.MediaModel] {
 	return panels.NewResource[models.MediaModel]().
 		Slug("media-models").
 		NavigationLabel("Modelos media").
+		ModelLabel("modelo media").PluralModelLabel("modelos media").
 		NavigationIcon(schema.IconImages).
 		NavigationSort(7).
 		QueryFunc(func(_ context.Context, query *model.Builder[models.MediaModel], _ *models.User) *model.Builder[models.MediaModel] {
@@ -50,7 +51,7 @@ func MediaModels() *Resource[models.MediaModel] {
 				form.NewSelect(&m.Platform).Label("Plataforma").Required().
 					Options(platformOptions...).Searchable().
 					HelperText("custom = tu propio endpoint OpenAI-compatible (pon el ID de su key abajo). El resto usa las keys de esa plataforma en API Keys."),
-				form.NewTextInput(&m.ModelID).Label("Model ID").Required(),
+				form.NewTextInput(&m.ModelID).Label("ID del modelo").Required(),
 				form.NewTextInput(&m.DisplayName).Label("Nombre"),
 				form.NewSelect(&m.Modality).Label("Modalidad").Required().Options(
 					form.Option("image", "Imagen (image)"),
@@ -59,7 +60,7 @@ func MediaModels() *Resource[models.MediaModel] {
 				),
 				form.NewTextInput(&m.Priority).Label("Prioridad").Integer().MinValue(0).
 					HelperText("Orden de failover dentro de la modalidad: menor primero."),
-				form.NewTextInput(&m.KeyID).Label("ID de key custom (opcional)").Integer().MinValue(1).
+				form.NewTextInput(&m.KeyID).Label("ID de clave custom (opcional)").Integer().MinValue(1).
 					HelperText("Solo para plataforma custom: el ID de la fila en API Keys cuyo base_url sirve este modelo."),
 				form.NewTextInput(&m.QuotaLabel).Label("Nota / cuota"),
 				form.NewToggle(&m.Enabled).Label("Habilitado").Default(true),
@@ -104,7 +105,7 @@ func MediaModels() *Resource[models.MediaModel] {
 			return table.New(
 				table.NewTextColumn(&m.DisplayName).Label("Modelo").Sortable().
 					SearchableBy(&m.DisplayName, &m.Platform, &m.ModelID),
-				table.NewTextColumn(&m.ModelID).Label("Model ID").Searchable(),
+				table.NewTextColumn(&m.ModelID).Label("ID del modelo").Searchable(),
 				table.NewTextColumn(&m.Platform).Label("Plataforma").Sortable(),
 				table.NewTextColumn(&m.Modality).Label("Modalidad").Sortable(),
 				table.NewTextColumn(&m.Priority).Label("Prioridad").Sortable(),

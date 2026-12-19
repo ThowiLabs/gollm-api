@@ -43,14 +43,14 @@ func (Overview) Content(ctx context.Context, _ *widgets.Context[models.User, str
 		widgets.NewStat("Modelos habilitados", modelsEnabled).
 			Description(fmt.Sprintf("de %d en el catálogo", modelsTotal)).
 			URL("/admin/models"),
-		widgets.NewStat("API keys", keysEnabled).
+		widgets.NewStat("Claves API", keysEnabled).
 			Description(fmt.Sprintf("habilitadas de %d guardadas", keysTotal)).
 			URL("/admin/api-keys"),
 		widgets.NewStat("Peticiones hoy", requestsToday).
 			Description("vía /v1, registradas en requests"),
 		widgets.NewStat("Tokens hoy", tokensToday).
 			Description("entrada + salida"),
-		widgets.NewStat("Key unificada", freellmdb.MaskKey(unified)).
+		widgets.NewStat("Clave unificada", freellmdb.MaskKey(unified)).
 			Description("Bearer para /v1 · revelar o regenerar con tu contraseña"),
 	), nil
 }
@@ -64,7 +64,7 @@ func (Overview) Content(ctx context.Context, _ *widgets.Context[models.User, str
 type RevealUnifiedKey struct{}
 
 func (RevealUnifiedKey) Definition(d *action.Definition[struct{}, struct{}]) *action.Definition[struct{}, struct{}] {
-	return d.Label("Revelar key unificada").Icon(schema.IconEye)
+	return d.Label("Revelar clave unificada").Icon(schema.IconEye)
 }
 
 func (RevealUnifiedKey) Authorize(_ context.Context, user *models.User) error {
@@ -81,7 +81,7 @@ func (RevealUnifiedKey) Handle(_ context.Context, _ *models.User, _ struct{}) (*
 type RegenerateUnifiedKey struct{}
 
 func (RegenerateUnifiedKey) Definition(d *action.Definition[struct{}, struct{}]) *action.Definition[struct{}, struct{}] {
-	return d.Label("Regenerar key unificada").Icon(schema.IconRefreshCcw)
+	return d.Label("Regenerar clave unificada").Icon(schema.IconRefreshCcw)
 }
 
 func (RegenerateUnifiedKey) Authorize(_ context.Context, user *models.User) error {
@@ -147,7 +147,7 @@ func (TokenHarborAllowance) Content(ctx context.Context, _ *widgets.Context[mode
 	if len(keys) == 0 {
 		return widgets.NewStatsOverview(
 			widgets.NewStat("TokenHarbor", "—").
-				Description("sin keys tokenharbor: añade una en API Keys y aquí verás tu allowance free de 7 días").
+				Description("sin claves de TokenHarbor: añade una en Claves API y aquí verás tu cupo gratuito de 7 días").
 				URL("/admin/api-keys"),
 		), nil
 	}
@@ -208,7 +208,7 @@ func (TokenHarborAllowance) Content(ctx context.Context, _ *widgets.Context[mode
 func HomeDashboard() *halogen.Dashboard[models.User, struct{}] {
 	return panels.NewDashboard[struct{}]("").
 		Title("GoLLM-API").
-		NavigationLabel("Dashboard").
+		NavigationLabel("Panel").
 		NavigationIcon(schema.IconLayoutDashboard).
 		NavigationSort(0).
 		Widgets(

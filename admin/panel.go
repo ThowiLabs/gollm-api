@@ -3,6 +3,7 @@ package admin
 
 import (
 	"context"
+	_ "embed"
 
 	"go.laravel.com/auth"
 
@@ -14,6 +15,15 @@ import (
 	"app/internal/gollmauth"
 	"app/models"
 )
+
+// spanish is the panel's full es catalog: every key of Halogen's
+// en catalog translated (1303 keys), so no renderer string falls
+// back to English. Missing keys would keep their en message, so
+// completeness is checked against the installed module's en.json
+// when Halogen is upgraded.
+//
+//go:embed lang/es.json
+var spanish []byte
 
 // panels declares what this package's panel shows its users.
 var panels = halogen.For[models.User]()
@@ -39,6 +49,8 @@ func Panel() *halogen.Panel[models.User] {
 	return halogen.NewPanel("admin", viewPanel).
 		Renderer(react.New()).
 		BrandName("GoLLM-API").
+		Locale("es").Translations("es", spanish).
+		FormattingLocale("es-MX").Timezone("America/Mexico_City").
 		WithoutLogin().
 		Dashboards(HomeDashboard()).
 		Resources(APIKeys(), Models(), Profiles(), Fallback(), ProfileModels(), MediaModels(), SearchEngines()).
@@ -82,7 +94,7 @@ func Panel() *halogen.Panel[models.User] {
 func viewPanel() auth.Ability[models.User] {
 	return func(_ context.Context, user *models.User) error {
 		if user == nil {
-			return auth.Deny("Sign in to use the admin panel.")
+			return auth.Deny("Inicia sesión para usar el panel.")
 		}
 		return nil
 	}

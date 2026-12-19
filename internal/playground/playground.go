@@ -39,9 +39,13 @@ import (
 // fusionStreaming, which the original itself strips before saving
 // (toStoredMessages): a stored message is finished by definition.
 type Meta struct {
-	Platform string                     `json:"platform,omitempty"`
-	Model    string                     `json:"model,omitempty"`
-	Latency  int64                      `json:"latency,omitempty"`
+	Platform string `json:"platform,omitempty"`
+	Model    string `json:"model,omitempty"`
+	Latency  int64  `json:"latency,omitempty"`
+	// KeyLabel is the label of the api_keys row that served
+	// (gollm-api extra; the original tolerates unknown meta
+	// fields and round-trips them via Extra). Never the key.
+	KeyLabel string                     `json:"keyLabel,omitempty"`
 	Extra    map[string]json.RawMessage `json:"-"`
 }
 
@@ -56,7 +60,7 @@ func (m *Meta) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &all); err != nil {
 		return err
 	}
-	for _, known := range []string{"platform", "model", "latency", "fusionStreaming"} {
+	for _, known := range []string{"platform", "model", "latency", "keyLabel", "fusionStreaming"} {
 		delete(all, known)
 	}
 	if len(all) > 0 {
@@ -632,10 +636,23 @@ type Event struct {
 	Reasoning      string `json:"reasoning,omitempty"`
 	Platform       string `json:"platform,omitempty"`
 	Model          string `json:"model,omitempty"`
+	KeyLabel       string `json:"keyLabel,omitempty"`
 	LatencyMs      int64  `json:"latencyMs,omitempty"`
 	InputTokens    int64  `json:"inputTokens,omitempty"`
 	OutputTokens   int64  `json:"outputTokens,omitempty"`
 	Message        string `json:"message,omitempty"`
+}
+
+// keyLabel names the api_keys row that served for the bubble meta:
+// its label, or plataforma + id when unlabeled. Never the key.
+func keyLabel(result llmapi.Result) string {
+	if label := strings.TrimSpace(result.KeyLabel); label != "" {
+		return label
+	}
+	if result.KeyID > 0 {
+		return fmt.Sprintf("%s #%d", result.Platform, result.KeyID)
+	}
+	return ""
 }
 
 // Send appends the user turn, streams the assistant reply through
@@ -781,13 +798,13 @@ func (s *Service) Send(ctx context.Context, req SendRequest, emit func(Event) er
 	if result.Finish != nil {
 		result.Finish(inTok, outTok, streamErr)
 	}
-	meta := &Meta{Platform: result.Platform, Model: result.ServedModel, Latency: latency()}
+	meta := &Meta{Platform: result.Platform, Model: result.ServedModel, Latency: latency(), KeyLabel: keyLabel(result)}
 	if streamErr != nil && content == "" {
 		msg := "La respuesta se cortó: " + streamErr.Error()
 		conv.Messages = append(conv.Messages, Message{Role: "assistant", Content: msg, IsError: true, Meta: meta})
 		_ = s.save(ctx, conv)
 		return emit(Event{Type: "error", ConversationID: conv.ID, Message: msg,
-			Platform: result.Platform, Model: result.ServedModel, LatencyMs: meta.Latency})
+			Platform: result.Platform, Model: result.ServedModel, KeyLabel: meta.KeyLabel, LatencyMs: meta.Latency})
 	}
 	conv.Messages = append(conv.Messages, Message{
 		Role: "assistant", Content: content, Reasoning: reasoning, Meta: meta,
@@ -796,7 +813,7 @@ func (s *Service) Send(ctx context.Context, req SendRequest, emit func(Event) er
 		return err
 	}
 	return emit(Event{Type: "done", ConversationID: conv.ID, Title: conv.Title,
-		Platform: result.Platform, Model: result.ServedModel, LatencyMs: meta.Latency,
+		Platform: result.Platform, Model: result.ServedModel, KeyLabel: meta.KeyLabel, LatencyMs: meta.Latency,
 		InputTokens: inTok, OutputTokens: outTok})
 }
 

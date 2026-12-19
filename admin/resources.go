@@ -57,6 +57,7 @@ func Models() *Resource[models.CatalogModel] {
 	return panels.NewResource[models.CatalogModel]().
 		Slug("models").
 		NavigationLabel("Modelos").
+		ModelLabel("modelo").PluralModelLabel("modelos").
 		NavigationIcon(schema.IconSparkles).
 		NavigationSort(3).
 		Policy(Policy[models.CatalogModel]{
@@ -69,7 +70,7 @@ func Models() *Resource[models.CatalogModel] {
 			return form.New(
 				form.NewTextInput(&m.DisplayName).Label("Nombre").Disabled(),
 				form.NewTextInput(&m.Platform).Label("Plataforma").Disabled(),
-				form.NewTextInput(&m.ModelID).Label("Model ID").Disabled(),
+				form.NewTextInput(&m.ModelID).Label("ID del modelo").Disabled(),
 				form.NewToggle(&m.Enabled).Label("Habilitado"),
 			)
 		}).
@@ -98,12 +99,12 @@ func Models() *Resource[models.CatalogModel] {
 						}
 						return "no vigente"
 					}),
-				table.NewTextColumn(&m.ModelID).Label("Model ID").Searchable(),
+				table.NewTextColumn(&m.ModelID).Label("ID del modelo").Searchable(),
 				table.NewTextColumn(&m.ContextWindow).Label("Contexto").Sortable(),
 				table.NewTextColumn(&m.RPMLimit).Label("RPM"),
 				table.NewTextColumn(&m.RPDLimit).Label("RPD"),
 				table.NewToggleColumn(&m.Enabled).Label("Habilitado"),
-				table.NewTextColumn(&m.SupportsTools).Label("Tools"),
+				table.NewTextColumn(&m.SupportsTools).Label("Herramientas"),
 				table.NewTextColumn(&m.SupportsVision).Label("Visión"),
 			).DefaultSortBy(
 				table.NewSort(&m.Platform, table.SortDirectionAsc),
@@ -173,7 +174,8 @@ func APIKeys() *Resource[models.APIKey] {
 	platformOptions := apiKeyPlatformOptions()
 	return panels.NewResource[models.APIKey]().
 		Slug("api-keys").
-		NavigationLabel("API Keys").
+		NavigationLabel("Claves API").
+		ModelLabel("clave API").PluralModelLabel("claves API").
 		NavigationIcon(schema.IconKeyRound).
 		NavigationSort(2).
 		Policy(Policy[models.APIKey]{
@@ -187,10 +189,10 @@ func APIKeys() *Resource[models.APIKey] {
 				form.NewSelect(&k.Platform).Label("Plataforma").Required().
 					Options(platformOptions...).Searchable(),
 				form.NewTextInput(&k.Label).Label("Etiqueta").MaxLength(120),
-				form.NewTextInput(&in.PlainKey).Label("API key").
+				form.NewTextInput(&in.PlainKey).Label("Clave API").
 					Password().RequiredOn(schema.OperationCreate).
 					HelperText("Se cifra al guardar (AES-256-GCM, formato del original) y nunca se muestra de vuelta. En edición, déjala vacía para conservar la actual. Google: pega la API key de AI Studio tal cual. Cloudflare: pega account_id:api_token (tu Account ID, dos puntos, y el token de Workers AI). Para un llama.cpp local sin key, pon cualquier texto, p. ej. local. Búsqueda: Parallel y Keenable funcionan sin key — guarda no-key como key; el resto pega la key del proveedor."),
-				form.NewTextInput(&k.BaseURL).Label("Base URL (custom)").
+				form.NewTextInput(&k.BaseURL).Label("URL base (custom)").
 					HelperText("Obligatoria para la plataforma custom, p. ej. http://127.0.0.1:8080/v1 para tu llama.cpp."),
 				form.NewToggle(&k.Enabled).Label("Habilitada").Default(true),
 				// Caps are optional and never block saving: the
@@ -254,18 +256,18 @@ func APIKeys() *Resource[models.APIKey] {
 						return "(no descifra)"
 					}
 					return freellmdb.MaskKey(plain)
-				}).Label("Key"),
+				}).Label("Clave"),
 				table.NewTextColumn(&k.Status).Label("Estado"),
 				table.NewTextColumn(&k.LastCheckedAt).Label("Probada"),
 				table.NewTextColumn(&k.LastHealthError).Label("Error de salud"),
 				table.NewComputedTextColumn("monthly_request_cap_label", func(_ context.Context, record *models.APIKey) string {
 					return capLabel(record.MonthlyRequestCap)
-				}).Label("Cap req/mes"),
+				}).Label("Tope pet./mes"),
 				table.NewComputedTextColumn("monthly_token_cap_label", func(_ context.Context, record *models.APIKey) string {
 					return capLabel(record.MonthlyTokenCap)
-				}).Label("Cap tok/mes"),
+				}).Label("Tope tok./mes"),
 				table.NewToggleColumn(&k.Enabled).Label("Habilitada"),
-				table.NewTextColumn(&k.BaseURL).Label("Base URL"),
+				table.NewTextColumn(&k.BaseURL).Label("URL base"),
 				table.NewTextColumn(&k.CreatedAt).Label("Creada").Sortable(),
 			).Filters(table.NewSelectFilter(&k.Platform).Label("Plataforma").Options(platformOptions...)).
 				// Pagination window: Halogen does not expose OnEachSide;
@@ -476,6 +478,7 @@ func Profiles() *Resource[models.Profile] {
 	return panels.NewResource[models.Profile]().
 		Slug("profiles").
 		NavigationLabel("Perfiles").
+		ModelLabel("perfil").PluralModelLabel("perfiles").
 		NavigationIcon(schema.IconUsers).
 		NavigationSort(4).
 		Policy(Policy[models.Profile]{
@@ -493,10 +496,10 @@ func Profiles() *Resource[models.Profile] {
 				form.NewToggle(&p.IsFavorite).Label("Favorito"),
 				form.NewTextInput(&p.SortOrder).Label("Orden").Integer(),
 				form.NewToggle(&p.AutoIncludeNewModels).Label("Incluir modelos nuevos"),
-				form.NewTextInput(&p.RoutingStrategy).Label("Estrategia (routing_strategy)").
+				form.NewTextInput(&p.RoutingStrategy).Label("Estrategia de enrutado").
 					HelperText("priority (orden manual), balanced, smartest, fastest o reliable (scoring del original sobre fiabilidad/velocidad/inteligencia medidas); vacío = priority."),
-				form.NewTextInput(&p.IncludeKeywords).Label("Incluir keywords").HelperText("Separadas por comas; si hay alguna, solo rutean modelos cuyo id contenga una (sin distinguir mayúsculas)."),
-				form.NewTextInput(&p.ExcludeKeywords).Label("Excluir keywords").HelperText("Separadas por comas; los modelos cuyo id contenga una nunca rutean en este perfil."),
+				form.NewTextInput(&p.IncludeKeywords).Label("Palabras clave a incluir").HelperText("Separadas por comas; si hay alguna, solo rutean modelos cuyo id contenga una (sin distinguir mayúsculas)."),
+				form.NewTextInput(&p.ExcludeKeywords).Label("Palabras clave a excluir").HelperText("Separadas por comas; los modelos cuyo id contenga una nunca rutean en este perfil."),
 			)
 		}).
 		CreateRecordFunc(func(ctx context.Context, record *models.Profile) (*models.Profile, error) {
@@ -562,7 +565,7 @@ func Profiles() *Resource[models.Profile] {
 				table.NewTextColumn(&p.Name).Label("Perfil").Sortable().Searchable(),
 				table.NewComputedTextColumn("auto_id", func(_ context.Context, record *models.Profile) string {
 					return "auto:" + record.Name
-				}).Label("Modelo API"),
+				}).Label("Modelo en la API"),
 				table.NewTextColumn(&p.Type).Label("Tipo"),
 				table.NewTextColumn(&p.RoutingStrategy).Label("Estrategia"),
 				table.NewTextColumn(&p.SortOrder).Label("Orden").Sortable(),
@@ -655,6 +658,7 @@ func ProfileModels() *Resource[models.ProfileModel] {
 	return panels.NewResource[models.ProfileModel]().
 		Slug("profile-models").
 		NavigationLabel("Modelos de perfil").
+		ModelLabel("modelo de perfil").PluralModelLabel("modelos de perfil").
 		NavigationIcon(schema.IconListOrdered).
 		NavigationSort(6).
 		Policy(Policy[models.ProfileModel]{
@@ -718,7 +722,8 @@ func ProfileModels() *Resource[models.ProfileModel] {
 func Fallback() *Resource[models.FallbackEntry] {
 	return panels.NewResource[models.FallbackEntry]().
 		Slug("fallback").
-		NavigationLabel("Orden auto (fallback)").
+		NavigationLabel("Orden auto").
+		ModelLabel("entrada del orden auto").PluralModelLabel("orden auto").
 		NavigationIcon(schema.IconRoute).
 		NavigationSort(5).
 		Policy(Policy[models.FallbackEntry]{

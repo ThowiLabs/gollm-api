@@ -68,6 +68,7 @@ func testDB(t *testing.T) *sql.DB {
 func streamResult(chunks string) llmapi.Result {
 	return llmapi.Result{
 		Status: 200, Platform: "tokenharbor", ServedModel: "deepseek-v4-flash:free", ModelDBID: 1,
+		KeyLabel: "cuenta-uno", KeyID: 3,
 		Stream: io.NopCloser(strings.NewReader(chunks)),
 		Finish: func(in, out int64, err error) {},
 	}
@@ -96,7 +97,7 @@ func TestSendStreamsAndPersistsOriginalFormat(t *testing.T) {
 		t.Fatalf("events %+v", events)
 	}
 	done := events[len(events)-1]
-	if done.Platform != "tokenharbor" || done.Model != "deepseek-v4-flash:free" ||
+	if done.Platform != "tokenharbor" || done.Model != "deepseek-v4-flash:free" || done.KeyLabel != "cuenta-uno" ||
 		done.InputTokens != 7 || done.OutputTokens != 2 {
 		t.Fatalf("done %+v", done)
 	}
@@ -130,7 +131,7 @@ func TestSendStreamsAndPersistsOriginalFormat(t *testing.T) {
 		t.Fatalf("stored %s", raw)
 	}
 	meta, _ := stored[1]["meta"].(map[string]any)
-	if meta["platform"] != "tokenharbor" || meta["model"] != "deepseek-v4-flash:free" {
+	if meta["platform"] != "tokenharbor" || meta["model"] != "deepseek-v4-flash:free" || meta["keyLabel"] != "cuenta-uno" {
 		t.Fatalf("meta %v", meta)
 	}
 

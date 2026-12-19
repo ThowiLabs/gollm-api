@@ -2348,3 +2348,71 @@ contraseñas en ningún log.
   search_requests 0, api_keys 3 tokenharbor) y relanzamiento con
   el binario nuevo en 127.0.0.1:8099, dejada corriendo; sin
   sincronizar el catálogo real ni gastar cuota de providers.
+
+## 29. Pulido: editar en el lugar, markdown, razonamiento, meta con key y panel en español
+
+Correcciones del dueño probando en vivo (captura del playground y
+«New API Key / Filters» en el panel):
+
+- **Editar mensaje**: el editor ocupa el lugar de la burbuja. El
+  contenido original y las acciones se ocultan mientras se edita
+  (sin duplicado arriba como disabled), el textarea va sin borde
+  ni fondo extra dentro de la misma burbuja, y Cancelar restaura
+  el mensaje tal cual. Guardar y reenviar trunca como antes.
+- **Markdown**: el render del servidor (goldmark + bluemonday,
+  §26) ya existía; el cuerpo de la burbuja era un `span`, así que
+  párrafos/listas/tablas no se veían como bloque. Ahora `.md` es
+  `display:block` con negritas visibles. Verificado en vivo:
+  `/playground/render` devuelve h1/strong/li/table.
+- **Razonamiento expandido por defecto**: `details.open` al cargar
+  la conversación y también en vivo durante el streaming (antes
+  solo aparecía al recargar, cerrado). Colapsable a mano.
+- **Meta de respuesta con provider y etiqueta de key**: el engine
+  (`llmapi.Result`) ahora lleva `KeyLabel`/`KeyID` de la fila
+  `api_keys` que sirvió; el playground lo muestra como
+  `modelo · plataforma · key: etiqueta · latencia` y lo persiste
+  en `meta.keyLabel` (campo extra tolerado por el original y
+  conservado en round-trip vía Extra). Sin etiqueta se muestra
+  `plataforma #id`. Nunca la key.
+- **Panel 100% en español**: Halogen solo trae catálogo `en`
+  (1303 claves en `internal/lang/en.json` del módulo fijado) y
+  las claves ausentes caen a inglés, así que se tradujo el
+  catálogo completo a `admin/lang/es.json` (1303/1303 claves,
+  placeholders intactos; idénticas solo nombres propios, siglas
+  y valores de solo placeholders) y el panel arranca con
+  `Locale("es")`, `Translations("es", …)`,
+  `FormattingLocale("es-MX")` y `Timezone("America/Mexico_City")`.
+  Al actualizar Halogen hay que re-comprobar la completitud
+  contra su `en.json` nuevo. `resources.actions.new` es
+  «Crear :label» (evita el género de «Nuevo clave API») y las
+  notificaciones «Se creó/guardó :label».
+- **Etiquetas propias en español**: recursos con
+  `ModelLabel`/`PluralModelLabel` en español (clave API/claves
+  API, modelo, perfil, motor de búsqueda…), navegación
+  «Claves API» y «Panel» (antes API Keys/Dashboard), columnas
+  «ID del modelo», «Herramientas», «Clave», «URL base», topes
+  mensuales, estrategia de enrutado y palabras clave; dashboard
+  «Claves API»/«Clave unificada»; Datos «Exportar/Importar
+  claves API»; sidebar propio y playground «Claves API».
+  Quedan como nombres propios/técnicos: Playground, TokenHarbor,
+  nombres de plataforma/modelo y «custom».
+
+### Verificación
+
+- `go vet ./...` limpio; tests de paquetes tocados
+  (`admin`, `handlers/playground`, `internal/playground`,
+  `internal/llmapi`, `internal/shell`): **81 PASS, 0 FAIL**,
+  incluido el
+  test de JS inline (`node --check`) y la aserción nueva de
+  `keyLabel` en evento done y meta persistida.
+- En vivo sobre copia de la BD real + mock custom (puerto 8102,
+  sin cuota real): **28/28 checks** — login demo, playground con
+  editar en el lugar sin duplicado, razonamiento `open`, meta
+  con keyLabel, markdown renderizado (h1/strong/li/table), chat
+  mock con `platform`+`keyLabel` en el done y en la meta
+  persistida, `/admin/api-keys` sin «New API Key», catálogo
+  `/admin/lang/es.js` servido con «Filtros»/«Crear :label»/
+  «Anterior», y las 7 páginas de recursos sin strings ingleses
+  conocidos en props (los únicos «Create»/«Search» eran el
+  nombre de asset del renderer y el proveedor SerpSearch).
+- BD real relanzada con el binario nuevo en 127.0.0.1:8099.

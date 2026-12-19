@@ -180,9 +180,9 @@ label{font-size:13px; color:var(--muted); display:flex; gap:7px; align-items:cen
   font-size:12px; cursor:pointer}
 .msg-actions button:hover{color:var(--lime); border-color:var(--lime-dim)}
 .msg-actions svg{width:13px; height:13px}
-.editbox{margin-top:8px}
-.editbox textarea{width:100%; box-sizing:border-box; background:var(--panel); color:var(--text);
-  border:1px solid var(--lime-dim); border-radius:10px; padding:9px 11px; font:inherit;
+.editbox{width:min(34rem,80vw)}
+.editbox textarea{width:100%; box-sizing:border-box; background:transparent; color:var(--text);
+  border:0; outline:none; padding:0; font:inherit; line-height:1.55;
   min-height:74px; resize:vertical}
 .editbox .edit-btns{display:flex; gap:8px; margin-top:8px; justify-content:flex-end}
 .editbox button{border-radius:9px; padding:6px 13px; font-size:13px; cursor:pointer;
@@ -255,7 +255,8 @@ label{font-size:13px; color:var(--muted); display:flex; gap:7px; align-items:cen
 #dropOverlay.open{display:grid}
 .bubble .imgs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px}
 /* markdown en burbujas assistant (render del servidor, sanitizado) */
-.bubble .md{white-space:normal}
+.bubble .md{display:block;white-space:normal;line-height:1.6}
+.bubble .md strong{color:#fff;font-weight:750}
 .bubble .md>*:first-child{margin-top:0}
 .bubble .md>*:last-child{margin-bottom:0}
 .bubble .md p{margin:.55em 0}
@@ -307,7 +308,7 @@ label{font-size:13px; color:var(--muted); display:flex; gap:7px; align-items:cen
   <nav class="nav" aria-label="Principal">
     <a href="/admin"><svg class="lucide lucide-layout-dashboard" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></svg> Panel</a>
     <a href="/playground" class="active" aria-current="page"><svg class="lucide lucide-messages-square" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 10a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 14.286V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/><path d="M20 9a2 2 0 0 1 2 2v10.286a.71.71 0 0 1-1.212.502l-2.202-2.202A2 2 0 0 0 17.172 19H10a2 2 0 0 1-2-2v-1"/></svg> Playground</a>
-    <a href="/admin/api-keys"><svg class="lucide lucide-key-round" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/></svg> API Keys</a>
+    <a href="/admin/api-keys"><svg class="lucide lucide-key-round" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/></svg> Claves API</a>
     <a href="/admin/models"><svg class="lucide lucide-sparkles" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z"/><path d="M20 2v4"/><path d="M22 4h-4"/><circle cx="4" cy="20" r="2"/></svg> Modelos</a>
     <a href="/admin/profiles"><svg class="lucide lucide-users" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><path d="M16 3.128a4 4 0 0 1 0 7.744"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><circle cx="9" cy="7" r="4"/></svg> Perfiles</a>
     <a href="/admin/fallback"><svg class="lucide lucide-route" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5h8.5a1 1 0 0 1 0 7h-11a1 1 0 0 0 0 7H15"/><circle cx="18" cy="19" r="3"/><circle cx="6" cy="5" r="3"/></svg> Orden auto</a>
@@ -500,6 +501,7 @@ function bubble(role, content, meta, reasoning, isError, images, index) {
   div.className = "bubble" + (isError ? " error" : "");
   if (reasoning) {
     const d = document.createElement("details");
+    d.open = true; // razonamiento expandido por defecto
     const s = document.createElement("summary");
     s.textContent = "Razonamiento";
     d.append(s, document.createTextNode(reasoning));
@@ -572,6 +574,7 @@ function metaText(ev) {
   const parts = [];
   if (ev.model) parts.push(ev.model);
   if (ev.platform) parts.push(ev.platform);
+  if (ev.keyLabel) parts.push("key: " + ev.keyLabel);
   if (ev.latencyMs) parts.push((ev.latencyMs / 1000).toFixed(1) + " s");
   if (ev.inputTokens || ev.outputTokens) parts.push(ev.inputTokens + "→" + ev.outputTokens + " tokens");
   return parts.join(" · ");
@@ -588,7 +591,7 @@ async function openConversation(id) {
   $("thread").innerHTML = "";
   messages = c.messages || [];
   messages.forEach((m, i) => {
-    bubble(m.role, m.content, m.meta ? metaText({model: m.meta.model, platform: m.meta.platform, latencyMs: m.meta.latency}) : "", m.reasoning || "", !!m.isError, m.images || [], i);
+    bubble(m.role, m.content, m.meta ? metaText({model: m.meta.model, platform: m.meta.platform, keyLabel: m.meta.keyLabel, latencyMs: m.meta.latency}) : "", m.reasoning || "", !!m.isError, m.images || [], i);
   });
 }
 
@@ -826,6 +829,20 @@ async function streamReply(payload) {
   const out = bubble("assistant", "", "", "", false);
   out.body.innerHTML = '<span class="typing"><i></i><i></i><i></i></span>';
   let text = "", reasoning = "";
+  // Razonamiento en vivo, expandido por defecto (colapsable a mano).
+  let reasoningBox = null, reasoningText = null;
+  const showReasoning = () => {
+    if (!reasoningBox) {
+      reasoningBox = document.createElement("details");
+      reasoningBox.open = true;
+      const s = document.createElement("summary");
+      s.textContent = "Razonamiento";
+      reasoningText = document.createElement("span");
+      reasoningBox.append(s, reasoningText);
+      out.div.insertBefore(reasoningBox, out.body);
+    }
+    reasoningText.textContent = reasoning;
+  };
   let renderTimer = null, renderSeq = 0;
   const scheduleRender = () => {
     if (renderTimer) return;
@@ -863,6 +880,7 @@ async function streamReply(payload) {
           } else if (event.type === "delta") {
             text += event.content || "";
             reasoning += event.reasoning || "";
+            if (reasoning) showReasoning();
             if (text) scheduleRender();
             scrollChat();
           } else if (event.type === "done") {
@@ -896,16 +914,28 @@ async function streamReply(payload) {
 function startEdit(row, div, body, index) {
   if (sending || div.querySelector(".editbox")) return;
   const original = messages[index] ? messages[index].content : body.textContent;
+  // El editor ocupa el lugar del mensaje: el contenido original se
+  // oculta (sin duplicado arriba como disabled ni bordes extra) y
+  // Cancelar lo restaura tal cual.
+  const actions = div.querySelector(".msg-actions");
+  const imgs = div.querySelector(".imgs");
+  body.style.display = "none";
+  if (actions) actions.style.display = "none";
   const box = document.createElement("div");
   box.className = "editbox";
   const ta = document.createElement("textarea");
   ta.value = original;
+  ta.rows = Math.min(10, Math.max(2, original.split("\n").length));
   const btns = document.createElement("div");
   btns.className = "edit-btns";
   const cancel = document.createElement("button");
   cancel.type = "button";
   cancel.textContent = "Cancelar";
-  cancel.onclick = () => box.remove();
+  cancel.onclick = () => {
+    box.remove();
+    body.style.display = "";
+    if (actions) actions.style.display = "";
+  };
   const save = document.createElement("button");
   save.type = "button";
   save.className = "save";
@@ -919,8 +949,8 @@ function startEdit(row, div, body, index) {
     if (index < messages.length - 1 &&
         !confirm("Editar truncará la conversación desde este mensaje. ¿Seguir?")) return;
     box.remove();
-    const actions = div.querySelector(".msg-actions");
     if (actions) actions.remove();
+    body.style.display = "";
     body.textContent = content;
     while (row.nextSibling) row.nextSibling.remove();
     messages = messages.slice(0, index + 1);
@@ -929,7 +959,7 @@ function startEdit(row, div, body, index) {
   };
   btns.append(cancel, save);
   box.append(ta, btns);
-  div.appendChild(box);
+  div.insertBefore(box, body);
   ta.focus();
   ta.setSelectionRange(ta.value.length, ta.value.length);
 }

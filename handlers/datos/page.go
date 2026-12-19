@@ -66,7 +66,7 @@ __SIDEBAR__
 </header>
 <main>
 <section>
-  <h2><i data-lucide="download"></i>Exportar API keys</h2>
+  <h2><i data-lucide="download"></i>Exportar claves API</h2>
   <p class="hint">Formato exacto de FreeLLMAPI (json / env / csv), listo para reimportar aquí o en el original. Exige tu contraseña. Las keys custom viajan con su base_url; la opción «solo healthy» filtra por estado.</p>
   <div class="row">
     <label>Formato <select id="expFormat"><option value="json">json</option><option value="env">env</option><option value="csv">csv</option></select></label>
@@ -78,7 +78,7 @@ __SIDEBAR__
 </section>
 
 <section>
-  <h2><i data-lucide="upload"></i>Importar API keys</h2>
+  <h2><i data-lucide="upload"></i>Importar claves API</h2>
   <p class="hint">Sube uno o varios archivos .env, .json, .jsonc, .csv, .md o .txt (máx. 5 MB y 10 archivos). Primero ves la vista previa con plataforma detectada y duplicados; luego importas la selección. Los endpoints custom conservan su base_url y modelos declarados.</p>
   <div class="row">
     <input type="file" id="impFiles" multiple accept=".env,.json,.jsonc,.csv,.md,.txt">

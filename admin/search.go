@@ -34,6 +34,7 @@ func SearchEngines() *Resource[models.MediaModel] {
 	return panels.NewResource[models.MediaModel]().
 		Slug("search-engines").
 		NavigationLabel("Búsqueda").
+		ModelLabel("motor de búsqueda").PluralModelLabel("motores de búsqueda").
 		NavigationIcon(schema.IconSearch).
 		NavigationSort(8).
 		QueryFunc(func(_ context.Context, query *model.Builder[models.MediaModel], _ *models.User) *model.Builder[models.MediaModel] {
@@ -51,12 +52,12 @@ func SearchEngines() *Resource[models.MediaModel] {
 				form.NewSelect(&m.Platform).Label("Plataforma").Required().
 					Options(platformOptions...).Searchable().
 					HelperText("custom = tu propio relay de búsqueda con la forma de Tavily (pon el ID de su key abajo). El resto usa las keys de esa plataforma en API Keys; Parallel y Keenable funcionan sin key (guarda «no-key» como key)."),
-				form.NewTextInput(&m.ModelID).Label("Engine ID").Required().
+				form.NewTextInput(&m.ModelID).Label("ID del motor").Required().
 					HelperText("El id que los clientes fijan con «engine» en POST /v1/search, p. ej. tavily-search."),
 				form.NewTextInput(&m.DisplayName).Label("Nombre"),
 				form.NewTextInput(&m.Priority).Label("Prioridad").Integer().MinValue(0).
 					HelperText("Orden de failover: menor primero. El orden con ↑/↓ en la tabla gana sobre esta prioridad y sobrevive al sync de catálogo."),
-				form.NewTextInput(&m.KeyID).Label("ID de key custom (opcional)").Integer().MinValue(1).
+				form.NewTextInput(&m.KeyID).Label("ID de clave custom (opcional)").Integer().MinValue(1).
 					HelperText("Solo para plataforma custom: el ID de la fila en API Keys cuyo base_url sirve este motor."),
 				form.NewTextInput(&m.QuotaLabel).Label("Nota / cuota"),
 				form.NewToggle(&m.Enabled).Label("Habilitado").Default(true),
@@ -102,11 +103,11 @@ func SearchEngines() *Resource[models.MediaModel] {
 			return table.New(
 				table.NewTextColumn(&m.DisplayName).Label("Motor").Sortable().
 					SearchableBy(&m.DisplayName, &m.Platform, &m.ModelID),
-				table.NewTextColumn(&m.ModelID).Label("Engine ID").Searchable(),
+				table.NewTextColumn(&m.ModelID).Label("ID del motor").Searchable(),
 				table.NewTextColumn(&m.Platform).Label("Plataforma").Sortable(),
 				table.NewComputedTextColumn("search_keys", func(ctx context.Context, record *models.MediaModel) string {
 					return searchKeySummary(ctx, record)
-				}).Label("Keys"),
+				}).Label("Claves"),
 				table.NewComputedTextColumn("search_month", func(ctx context.Context, record *models.MediaModel) string {
 					var n int64
 					_ = db.From(ctx).QueryRowContext(ctx, `
