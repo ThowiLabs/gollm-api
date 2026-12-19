@@ -14,6 +14,7 @@ import (
 	"halogenhq.dev/halogen/table"
 
 	"app/internal/llmapi"
+	"app/internal/platformicons"
 	"app/models"
 )
 
@@ -104,7 +105,9 @@ func SearchEngines() *Resource[models.MediaModel] {
 				table.NewTextColumn(&m.DisplayName).Label("Motor").Sortable().
 					SearchableBy(&m.DisplayName, &m.Platform, &m.ModelID),
 				table.NewTextColumn(&m.ModelID).Label("ID del motor").Searchable(),
-				table.NewTextColumn(&m.Platform).Label("Plataforma").Sortable(),
+				table.NewComputedTextColumn("platform_icon", func(_ context.Context, record *models.MediaModel) string {
+					return platformicons.CellHTML(record.Platform, record.Platform)
+				}).Label("Plataforma").HTML().SortableBy(&m.Platform),
 				table.NewComputedTextColumn("search_keys", func(ctx context.Context, record *models.MediaModel) string {
 					return searchKeySummary(ctx, record)
 				}).Label("Claves"),

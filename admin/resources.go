@@ -16,6 +16,7 @@ import (
 
 	"app/internal/freellmdb"
 	"app/internal/llmapi"
+	"app/internal/platformicons"
 	"app/models"
 )
 
@@ -85,7 +86,12 @@ func Models() *Resource[models.CatalogModel] {
 					return fmt.Sprintf("%s %.1f (%d)", llmapi.Stars(r), r.Score, r.Requests)
 				}).Label("Estrellas 7d"),
 				table.NewTextColumn(&m.ID).Label("ID"),
-				table.NewTextColumn(&m.DisplayName).Label("Modelo").Sortable().SearchableBy(&m.DisplayName, &m.Platform, &m.ModelID).
+				// Icono del provider junto al nombre (sin columna
+				// de plataforma, como pidió el dueño): celda HTML
+				// computada con el favicon embebido de la plataforma.
+				table.NewComputedTextColumn("display_name_icon", func(_ context.Context, record *models.CatalogModel) string {
+					return platformicons.CellHTML(record.Platform, record.DisplayName)
+				}).Label("Modelo").HTML().SortableBy(&m.DisplayName).SearchableBy(&m.DisplayName, &m.Platform, &m.ModelID).
 					DescriptionFunc(func(ctx context.Context, record *models.CatalogModel) string {
 						if record.Platform != "tokenharbor" {
 							return ""
@@ -248,7 +254,9 @@ func APIKeys() *Resource[models.APIKey] {
 		}).
 		Table(func(k *models.APIKey) *table.Table {
 			return table.New(
-				table.NewTextColumn(&k.Platform).Label("Plataforma").Sortable().Searchable(),
+				table.NewComputedTextColumn("platform_icon", func(_ context.Context, record *models.APIKey) string {
+					return platformicons.CellHTML(record.Platform, record.Platform)
+				}).Label("Plataforma").HTML().SortableBy(&k.Platform).SearchableBy(&k.Platform),
 				table.NewTextColumn(&k.Label).Label("Etiqueta").Searchable(),
 				table.NewComputedTextColumn("masked_key", func(_ context.Context, record *models.APIKey) string {
 					plain, err := freellmdb.DecryptSecret(record.EncryptedKey, record.IV, record.AuthTag)
@@ -697,8 +705,8 @@ func ProfileModels() *Resource[models.ProfileModel] {
 					if err != nil {
 						return fmt.Sprintf("#%d", record.ModelDBID)
 					}
-					return name + " · " + platform
-				}).Label("Modelo"),
+					return platformicons.CellHTML(platform, name+" · "+platform)
+				}).Label("Modelo").HTML(),
 				table.NewToggleColumn(&pm.Enabled).Label("Habilitado"),
 			).DefaultSort(&pm.Priority, table.SortDirectionAsc).
 				Description("La cadena de cada perfil en orden de prioridad. Sube/baja con las acciones de fila; auto:<perfil> la recorre tal cual.").
@@ -751,8 +759,8 @@ func Fallback() *Resource[models.FallbackEntry] {
 					if err != nil {
 						return fmt.Sprintf("#%d", record.ModelDBID)
 					}
-					return name + " · " + platform
-				}).Label("Modelo"),
+					return platformicons.CellHTML(platform, name+" · "+platform)
+				}).Label("Modelo").HTML(),
 				table.NewToggleColumn(&f.Enabled).Label("Habilitado"),
 			).DefaultSort(&f.Priority, table.SortDirectionAsc).
 				Description("El orden que recorre auto (tus favoritos ★ van primero). Subir/Bajar y el toggle se aplican al instante.").

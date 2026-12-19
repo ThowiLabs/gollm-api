@@ -1,6 +1,7 @@
 package routes
 
 import (
+	"io"
 	"net/http"
 	"time"
 
@@ -19,10 +20,28 @@ import (
 	"app/handlers/uso"
 	"app/handlers/welcome"
 	"app/internal/llmapi"
+	"app/internal/platformicons"
 )
 
 func Web(route *routing.Router, cfg *config.Config) {
 	route.Get("/", welcome.Show)
+
+	// Provider favicons, embedded in the binary
+	// (internal/platformicons): the panel and the playground show
+	// each platform's own mark next to its name. Public and
+	// cacheable — they are the providers' public favicons, nothing
+	// sensitive — and unknown platforms get a generated fallback,
+	// so the route never 404s.
+	route.Get("/assets/platforms/{platform}", func(r *web.Request) *web.Response {
+		data, contentType := platformicons.Serve(r.PathValue("platform"))
+		res := web.Stream(func(w io.Writer) error {
+			_, err := w.Write(data)
+			return err
+		})
+		res.WithHeader("Content-Type", contentType)
+		res.WithHeader("Cache-Control", "public, max-age=86400")
+		return res
+	})
 
 	// The application's own login. The route name "login" is what
 	// the Halogen panel (WithoutLogin) and auth.Authenticate send

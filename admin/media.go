@@ -14,6 +14,7 @@ import (
 	"halogenhq.dev/halogen/table"
 
 	"app/internal/llmapi"
+	"app/internal/platformicons"
 	"app/models"
 )
 
@@ -106,7 +107,9 @@ func MediaModels() *Resource[models.MediaModel] {
 				table.NewTextColumn(&m.DisplayName).Label("Modelo").Sortable().
 					SearchableBy(&m.DisplayName, &m.Platform, &m.ModelID),
 				table.NewTextColumn(&m.ModelID).Label("ID del modelo").Searchable(),
-				table.NewTextColumn(&m.Platform).Label("Plataforma").Sortable(),
+				table.NewComputedTextColumn("platform_icon", func(_ context.Context, record *models.MediaModel) string {
+					return platformicons.CellHTML(record.Platform, record.Platform)
+				}).Label("Plataforma").HTML().SortableBy(&m.Platform),
 				table.NewTextColumn(&m.Modality).Label("Modalidad").Sortable(),
 				table.NewTextColumn(&m.Priority).Label("Prioridad").Sortable(),
 				table.NewTextColumn(&m.QuotaLabel).Label("Nota / cuota"),

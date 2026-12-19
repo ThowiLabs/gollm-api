@@ -118,6 +118,12 @@ select,input[type=number]{
 }
 select:hover,input[type=number]:hover{border-color:#33402c}
 #model{max-width:30rem; flex:1; min-width:12rem}
+/* Favicon del provider (embebido, /assets/platforms/): chip claro
+   para que las marcas negras se vean sobre el fondo oscuro. */
+.picon{width:18px; height:18px; border-radius:4px; background:#f4f4f0;
+  padding:1px; object-fit:contain; flex:none}
+#modelIcon{width:22px; height:22px; border-radius:6px}
+.bubble .meta .picon{width:15px; height:15px}
 label{font-size:13px; color:var(--muted); display:flex; gap:7px; align-items:center}
 #settingsBtn{flex:none}
 #settingsBtn .dot{display:none; width:7px; height:7px; border-radius:50%; background:var(--lime)}
@@ -326,6 +332,7 @@ label{font-size:13px; color:var(--muted); display:flex; gap:7px; align-items:cen
   <div class="toolbar">
     <button class="ghost" id="sideBtn" title="Menú"><svg class="lucide lucide-panel-left" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></svg></button>
     <span class="title">Playground</span>
+    <img id="modelIcon" class="picon" alt="" width="22" height="22" hidden>
     <select id="model" title="Modelo"></select>
     <button class="ghost" id="settingsBtn" type="button" title="Ajustes de la conversación"><svg class="lucide lucide-sliders-horizontal" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 5H3"/><path d="M12 19H3"/><path d="M14 3v4"/><path d="M16 17v4"/><path d="M21 12h-9"/><path d="M21 19h-5"/><path d="M21 5h-7"/><path d="M8 10v4"/><path d="M8 12H3"/></svg> Ajustes<span class="dot" aria-hidden="true"></span></button>
   </div>
@@ -403,6 +410,24 @@ function refreshSettingsDot(){
   $("settingsBtn").classList.toggle("on", settingsTemp !== "" || settingsSystem.trim() !== "");
 } // {kind:"image",name,size,dataUrl} | {kind:"file",name,size,text} | {kind:"pdf",name,size,data}
 const modelVision = new Map();
+const modelPlatform = new Map(); // id del modelo -> plataforma (favicon del picker)
+// El select nativo no admite imágenes en las opciones: el favicon
+// del modelo elegido va junto al picker, y en la meta de cada
+// respuesta junto al provider que sirvió.
+function platformIcon(platform, cls) {
+  const img = document.createElement("img");
+  img.className = "picon" + (cls ? " " + cls : "");
+  img.src = "/assets/platforms/" + encodeURIComponent(platform);
+  img.alt = "";
+  img.width = 18; img.height = 18;
+  return img;
+}
+function updateModelIcon() {
+  const platform = modelPlatform.get($("model").value);
+  const icon = $("modelIcon");
+  if (platform) { icon.src = "/assets/platforms/" + encodeURIComponent(platform); icon.hidden = false; }
+  else icon.hidden = true; // auto: aún no hay provider
+}
 const MAX_IMAGE_BYTES = 1200000, MAX_TEXT_BYTES = 100000, MAX_PDF_BYTES = 10485760;
 
 async function api(path, opts) {
@@ -435,11 +460,13 @@ async function loadModels() {
     if (!m.hasKey && !m.id.startsWith("auto")) { label += " (sin key)"; o.disabled = true; }
     o.textContent = label;
     modelVision.set(m.id, !!m.vision);
+    if (m.platform && !m.id.startsWith("auto")) modelPlatform.set(m.id, m.platform);
     groups.get(key).appendChild(o);
   }
   const saved = localStorage.getItem("playground.model");
   if (saved && [...sel.options].some(o => o.value === saved && !o.disabled)) sel.value = saved;
   else sel.value = "auto";
+  updateModelIcon();
 }
 
 function scrollChat() {
@@ -489,7 +516,7 @@ function enhanceCodeBlocks(root) {
   });
 }
 
-function bubble(role, content, meta, reasoning, isError, images, index) {
+function bubble(role, content, meta, reasoning, isError, images, index, metaPlatform) {
   const hero = $("hero");
   if (hero) hero.remove();
   const row = document.createElement("div");
@@ -525,7 +552,7 @@ function bubble(role, content, meta, reasoning, isError, images, index) {
   body.textContent = content;
   div.appendChild(body);
   if (role === "assistant" && !isError && content) renderMarkdownInto(body, content);
-  if (meta) div.appendChild(metaEl(meta));
+  if (meta) div.appendChild(metaEl(meta, metaPlatform));
   if (index !== null && index !== undefined && conversationId) {
     const actions = document.createElement("div");
     actions.className = "msg-actions";
@@ -553,10 +580,11 @@ function bubble(role, content, meta, reasoning, isError, images, index) {
   return {div, body};
 }
 
-function metaEl(text) {
+function metaEl(text, platform) {
   const m = document.createElement("div");
   m.className = "meta";
   text.split(" · ").forEach((part, i) => {
+    if (platform && part === platform) m.appendChild(platformIcon(platform));
     if (i > 0) {
       const dot = document.createElement("span");
       dot.className = "dot";
@@ -586,12 +614,12 @@ async function openConversation(id) {
   const c = await res.json();
   conversationId = c.id;
   localStorage.setItem("playground.conversationId", String(c.id));
-  if (c.model) $("model").value = c.model;
+  if (c.model) { $("model").value = c.model; updateModelIcon(); }
   settingsSystem = c.systemPrompt || ""; refreshSettingsDot();
   $("thread").innerHTML = "";
   messages = c.messages || [];
   messages.forEach((m, i) => {
-    bubble(m.role, m.content, m.meta ? metaText({model: m.meta.model, platform: m.meta.platform, keyLabel: m.meta.keyLabel, latencyMs: m.meta.latency}) : "", m.reasoning || "", !!m.isError, m.images || [], i);
+    bubble(m.role, m.content, m.meta ? metaText({model: m.meta.model, platform: m.meta.platform, keyLabel: m.meta.keyLabel, latencyMs: m.meta.latency}) : "", m.reasoning || "", !!m.isError, m.images || [], i, m.meta ? m.meta.platform : "");
   });
 }
 
@@ -652,7 +680,7 @@ $("settingsSave").onclick = () => {
   refreshSettingsDot();
   closeSettings();
 };
-$("model").onchange = () => localStorage.setItem("playground.model", $("model").value);
+$("model").onchange = () => { localStorage.setItem("playground.model", $("model").value); updateModelIcon(); };
 $("input").addEventListener("input", growInput);
 $("input").addEventListener("keydown", ev => {
   if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); $("composer").requestSubmit(); }
@@ -887,7 +915,7 @@ async function streamReply(payload) {
             renderSeq++;
             if (renderTimer) { clearTimeout(renderTimer); renderTimer = null; }
             if (text) await renderMarkdownInto(out.body, text);
-            if (metaText(event)) out.div.appendChild(metaEl(metaText(event)));
+            if (metaText(event)) out.div.appendChild(metaEl(metaText(event), event.platform));
           } else if (event.type === "error") {
             out.div.classList.add("error");
             out.body.classList.remove("md");

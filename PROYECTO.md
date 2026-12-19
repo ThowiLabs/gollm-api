@@ -2416,3 +2416,100 @@ Correcciones del dueño probando en vivo (captura del playground y
   conocidos en props (los únicos «Create»/«Search» eran el
   nombre de asset del renderer y el proveedor SerpSearch).
 - BD real relanzada con el binario nuevo en 127.0.0.1:8099.
+
+## 30. Favicons de plataformas
+
+El dueño pidió bajar el favicon de cada plataforma y mostrarlo como
+icono donde va el provider. Hecho sin tocar la BD (Nivel B intacto:
+sin tablas ni columnas nuevas) y sin CDN ni hotlink: los iconos
+viajan embebidos en el binario (`go:embed`), así el despliegue en
+VPS sigue autónomo.
+
+- **Inventario (27 favicons reales)**: chat — groq, cerebras,
+  nvidia, mistral, openrouter, huggingface, ollama, kilo, llm7,
+  opencode, cohere, zhipu, pollinations, google, cloudflare,
+  tokenharbor; búsqueda — tavily, exa, firecrawl, linkup, parallel,
+  serpsearch, keenable, brave, outcrawl, tinyfish; media —
+  siliconflow. Los de embedding (cloudflare, cohere, google,
+  huggingface, nvidia, openrouter) ya están en chat. La referencia
+  solo trae logos de unos pocos providers en `repo-assets/providers`
+  y sin mapa de dominios reutilizable, así que cada favicon se bajó
+  en la ThinkPad desde el dominio oficial de la plataforma
+  (groq.com, cerebras.ai, nvidia.com, mistral.ai, openrouter.ai,
+  huggingface.co, ollama.com, kilo.ai, llm7.io, opencode.ai,
+  cohere.com, bigmodel.cn, pollinations.ai, ai.google.dev /
+  gemini.google.com, cloudflare.com, tokenharbor.ai, tavily.com,
+  exa.ai, firecrawl.dev, linkup.so, parallel.ai, serpsearch.com,
+  keenable.ai, brave.com, outcrawl.ai, tinyfish.ai,
+  siliconflow.com), siguiendo el `<link rel="icon">` de su portada.
+  Validado que cada archivo es imagen real (PNG/ICO/SVG, sin
+  scripts ni referencias externas en los SVG) y normalizado a
+  ≤64 px cuando venía grande (google 512→64, cerebras 96→64,
+  apple-touch 180/192→64…); total embebido **78.749 bytes** en
+  `internal/platformicons/icons/`. Excepciones: huggingface usa el
+  SVG oficial de su dominio (`front/assets/huggingface_logo-noborder.svg`)
+  porque su favicon.ico pesa 205 KB; nvidia queda en ICO (25 KB,
+  su favicon oficial). Al actualizar un icono: re-bajarlo del
+  dominio, dejarlo en esa carpeta con el mismo nombre y recompilar.
+- **Fallback**: `custom` (endpoint propio del dueño) y cualquier
+  plataforma desconocida que traiga una sincronización de catálogo
+  reciben un SVG generado: la inicial en un círculo lima
+  (`#a3e635`, el acento del playground). La ruta nunca da 404.
+- **Ruta**: `GET /assets/platforms/{platform}` sirve el icono
+  embebido con su content-type de imagen y
+  `Cache-Control: public, max-age=86400`. Pública a propósito: son
+  favicons públicos de los providers, nada sensible.
+- **Dónde se muestra**:
+  - **Claves API**: icono junto a la plataforma.
+  - **Modelos**: icono junto al nombre del modelo, **sin columna
+    de plataforma** (como la dejó el dueño); la búsqueda sigue
+    encontrando por plataforma.
+  - **Búsqueda** y **Modelos media**: icono junto a la plataforma.
+  - **Orden auto** y **Modelos de perfil**: icono junto a
+    «modelo · plataforma».
+  - **Playground**: el `<select>` nativo no admite imágenes en las
+    opciones, así que el favicon del modelo elegido va junto al
+    picker (con `auto` se oculta: aún no hay provider) y en la meta
+    de cada respuesta junto al provider que sirvió
+    (`modelo · [icono] plataforma · key: etiqueta · latencia`),
+    también al recargar el historial. Chip claro tras el icono para
+    que las marcas negras se vean sobre el fondo oscuro.
+  - **Dashboard**: no se muestra. Los widgets Stat de Halogen solo
+    admiten iconos Lucide o un IconSet de dibujos vectoriales
+    propios (`schema.Icon`); no hay mecanismo para una imagen
+    raster por stat, así que «Mejores modelos» y TokenHarbor
+    siguen nombrando la plataforma en texto. Si Halogen añade
+    imagen a Stat, es el sitio donde enchufarlo.
+- **Mecanismo Halogen**: `ImageColumn` solo lee la URL de un campo
+  del modelo y no hay variante computada, así que las celdas son
+  columnas de texto computadas con `.HTML()` que devuelven
+  `<img src="/assets/platforms/…" width="18" height="18"> texto`.
+  Halogen sanea el HTML en el servidor y conserva
+  `img src/alt/width/height` (el `style` casi todo se cae, por eso
+  el tamaño va en atributos). Orden y búsqueda se conservan con
+  `SortableBy`/`SearchableBy` sobre las columnas reales.
+
+### Verificación
+
+- `go vet ./...` limpio; `go test ./... -v`: **100 PASS, 1 FAIL**
+  (solo el preexistente `TestTheWelcomePageRenders`), incluidos los
+  3 tests nuevos de `internal/platformicons` (27 iconos embebidos
+  son imagen real, fallback custom/desconocida, escape de texto) y
+  el test de JS inline (`node --check`, 7 scripts).
+- Binario estático `CGO_ENABLED=0`, `-ldflags "-s -w"`:
+  **74.586.112 bytes**.
+- En vivo sobre **copia** de la BD real (puerto 8103, keys reales
+  deshabilitadas en la copia y filas dummy de groq/custom/media/
+  búsqueda añadidas solo en la copia; sin gastar cuota):
+  **46/46 checks** — los 27 favicons 200 con content-type de imagen
+  y caché, fallback custom/desconocida SVG lima, login demo 302,
+  props de Claves API/Modelos/Media/Búsqueda/Orden auto/Modelos de
+  perfil con `<img src="/assets/platforms/…">` (Modelos sin columna
+  Plataforma: Estrellas/ID/Modelo/Contexto…), playground 200 con
+  icono junto al picker y en la meta, `/playground/models` con
+  plataforma por modelo. Un primer intento de la ruta dio 500
+  (panic por `Header` nil al construir la respuesta a mano); se
+  sirve con `web.Stream`, como los adjuntos del playground.
+- BD real relanzada con el binario nuevo en 127.0.0.1:8099 y
+  conteos intactos (models 116, api_keys 3, media_models 0,
+  embedding_models 10).
