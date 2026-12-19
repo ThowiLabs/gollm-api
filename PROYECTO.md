@@ -2516,3 +2516,58 @@ VPS sigue autónomo.
 
 
 **Corrección favicon TokenHarbor (2026-12-19):** se veía como imagen rota porque su SVG traía un comentario XML que mencionaba una variable CSS (`--background`); un `--` dentro de un comentario XML invalida todo el SVG y el navegador lo rechaza. Se quitaron los comentarios XML de los SVG embebidos y se añadió width/height a los que no tenían (exa, kilo, outcrawl, serpsearch, tokenharbor). Los otros 26 favicons estaban bien (formato real = extensión/content-type). El test de platformicons ahora decodifica cada PNG con image.DecodeConfig, parsea cada SVG como XML estricto y rechaza `--` en comentarios.
+
+## 31. Identidad del sitio (favicon.svg del dueño)
+
+El dueño dejó `favicon.svg` en su carpeta Descargas y esa es la
+identidad del sitio: cuatro flechas de colores (azul, verde,
+morado, naranja) alrededor de un cerebro/circuito blanco sobre
+cuadro azul oscuro redondeado. Se copió byte a byte, sin tocar
+el diseño, a `internal/brand/favicon.svg` y viaja embebido en
+el binario (`go:embed`, paquete `internal/brand`), autónomo en
+VPS como los favicons de plataformas (§30).
+
+- **Ruta**: `GET /favicon.svg` y `GET /favicon.ico` sirven el
+  mismo SVG embebido con `image/svg+xml` y caché de 1 día; el
+  `public/favicon.ico` del esqueleto se eliminó para que el
+  estático no tape la ruta y el navegador que pide el `.ico`
+  por defecto reciba la misma marca. `resources/views/app.html`
+  enlaza `/favicon.svg`.
+- **Panel Halogen**: `BrandLogo`, `DarkModeBrandLogo` y
+  `BrandLogoCollapsed` a `/favicon.svg` con
+  `BrandLogoHeight("2rem")`, más `Favicon` y `TouchIcon` a la
+  misma URL. Ojo: en Halogen el logo sustituye al nombre en el
+  sidebar; `BrandName("GoLLM-API")` queda como texto
+  alternativo y sufijo de títulos.
+- **Páginas propias**: la letra «g» lima desaparece como logo.
+  Shell (Datos/Uso/Cuenta) y sidebar del playground muestran la
+  imagen a 32 px junto a «GoLLM-API»; login a 52 px; hero del
+  playground (inicial y «Conversación nueva») a 64 px; el
+  avatar del asistente en el chat es la imagen (el del usuario
+  sigue «Tú»). Login, playground, datos, uso y cuenta enlazan
+  `<link rel="icon" type="image/svg+xml" href="/favicon.svg">`.
+- **Test**: `internal/brand` parsea el asset como XML estricto
+  y rechaza `--` dentro de comentarios (lección §30: eso
+  invalida el SVG y el navegador lo pinta roto). El SVG del
+  dueño ya era válido; no hubo que limpiarlo.
+
+### Verificación
+
+- `go vet ./...` limpio; `go test ./... -v`: **109 PASS,
+  1 FAIL** (solo el preexistente `TestTheWelcomePageRenders`),
+  incluido el test nuevo de `internal/brand` y el de JS inline.
+- Binario estático `CGO_ENABLED=0`, `-ldflags "-s -w"`:
+  **74.592.768 bytes**.
+- En vivo BD real relanzada en 127.0.0.1:8099, **37/37
+  checks**: `/favicon.svg` y `/favicon.ico` 200
+  `image/svg+xml` con bytes idénticos al original de
+  Descargas; login demo 302; `/admin`, `/playground`,
+  `/datos`, `/uso`, `/cuenta` 200 con el logo nuevo y sin la
+  «g» como logo; props del panel con
+  `brandLogo`/`brandLogoCollapsed`/`darkModeBrandLogo` a
+  `/favicon.svg` y `<link rel="icon">` + `apple-touch-icon`
+  en el HTML del panel. Conteos intactos (models 116,
+  api_keys 3, users 1, media_models 0, embedding_models 10).
+- Sin captura visual (no hay navegador headless en la
+  ThinkPad): verificación por markup/props; el eyeball es del
+  dueño, con Ctrl+F5 si el favicon viejo quedó cacheado.

@@ -139,6 +139,7 @@ func page(r *web.Request, email, problem string) string {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sign in · GoLLM-API</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <style>
 :root{color-scheme:dark}
 *{box-sizing:border-box}
@@ -147,8 +148,7 @@ background:radial-gradient(800px 400px at 50%% -10%%,rgba(163,230,53,.09),transp
 color:#e8ede4;display:grid;place-items:center;min-height:100vh;margin:0;padding:20px}
 main{background:#10130f;border:1px solid #232a20;border-radius:18px;padding:2rem;width:min(23rem,94vw);
 box-shadow:0 24px 60px rgba(0,0,0,.45)}
-.mark{width:46px;height:46px;border-radius:14px;background:linear-gradient(135deg,#a3e635,#65a30d);
-color:#16210a;font-weight:800;font-size:21px;display:grid;place-items:center;margin-bottom:14px}
+.mark{width:52px;height:52px;display:block;margin-bottom:14px}
 h1{font-size:1.35rem;margin:0 0 .25rem;letter-spacing:-.01em}
 p.sub{color:#9aa695;margin:0 0 1.5rem;font-size:.92rem}
 label{display:block;font-size:.85rem;margin:0 0 .35rem;color:#c6cfc0;font-weight:600}
@@ -164,7 +164,7 @@ button .lucide{width:18px;height:18px}
 </head>
 <body>
 <main>
-<div class="mark">g</div>
+<img class="mark" src="/favicon.svg" alt="GoLLM-API" width="52" height="52">
 <h1>GoLLM-API</h1>
 <p class="sub">Inicia sesión en el panel de administración.</p>
 %s

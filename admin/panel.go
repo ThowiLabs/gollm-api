@@ -49,6 +49,9 @@ func Panel() *halogen.Panel[models.User] {
 	return halogen.NewPanel("admin", viewPanel).
 		Renderer(react.New()).
 		BrandName("GoLLM-API").
+		BrandLogo("/favicon.svg").DarkModeBrandLogo("/favicon.svg").
+		BrandLogoCollapsed("/favicon.svg").BrandLogoHeight("2rem").
+		Favicon("/favicon.svg").TouchIcon("/favicon.svg").
 		Locale("es").Translations("es", spanish).
 		FormattingLocale("es-MX").Timezone("America/Mexico_City").
 		WithoutLogin().

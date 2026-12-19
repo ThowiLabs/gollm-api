@@ -24,6 +24,7 @@ const pageHTML = `<!DOCTYPE html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Playground · GoLLM-API</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <style>
 :root{
   color-scheme:dark;
@@ -52,11 +53,7 @@ aside{
   background:var(--panel); border-right:1px solid var(--line);
 }
 .brand{padding:18px 18px 12px; display:flex; align-items:center; gap:10px}
-.brand .mark{
-  width:30px; height:30px; border-radius:9px; flex:none;
-  background:linear-gradient(135deg,var(--lime),var(--lime-dim));
-  color:var(--lime-ink); font-weight:800; display:grid; place-items:center; font-size:15px;
-}
+.brand .mark{width:32px; height:32px; flex:none; display:block}
 .brand .name{font-weight:700; letter-spacing:.01em}
 .brand .sub{color:var(--muted); font-size:12.5px}
 .nav{padding:6px 12px 12px; display:flex; flex-direction:column; gap:2px;
@@ -161,7 +158,8 @@ label{font-size:13px; color:var(--muted); display:flex; gap:7px; align-items:cen
   width:30px; height:30px; border-radius:50%; flex:none; display:grid; place-items:center;
   font-size:12px; font-weight:800; margin-top:2px;
 }
-.row.assistant .avatar{background:linear-gradient(135deg,var(--lime),var(--lime-dim)); color:var(--lime-ink)}
+.row.assistant .avatar{background:transparent}
+.avatar img{width:100%; height:100%; display:block}
 .row.user .avatar{background:#2a3324; color:var(--lime); border:1px solid var(--user-line)}
 .bubble{
   max-width:min(44rem,88%); padding:12px 16px; border-radius:var(--radius);
@@ -201,11 +199,7 @@ label{font-size:13px; color:var(--muted); display:flex; gap:7px; align-items:cen
 .typing i:nth-child(3){animation-delay:.36s}
 @keyframes blink{0%,80%,100%{opacity:.25; transform:translateY(0)}40%{opacity:1; transform:translateY(-3px)}}
 .hero{margin:auto; text-align:center; max-width:34rem; padding:8vh 10px 4vh}
-.hero .mark{
-  width:52px; height:52px; margin:0 auto 16px; border-radius:16px;
-  background:linear-gradient(135deg,var(--lime),var(--lime-dim));
-  color:var(--lime-ink); font-weight:800; font-size:24px; display:grid; place-items:center;
-}
+.hero .mark{width:64px; height:64px; margin:0 auto 16px; display:block}
 .hero h2{margin:0 0 8px; font-size:24px; letter-spacing:-.01em}
 .hero p{color:var(--muted); margin:0; line-height:1.65}
 .hero b{color:var(--lime)}
@@ -304,7 +298,7 @@ label{font-size:13px; color:var(--muted); display:flex; gap:7px; align-items:cen
 <body>
 <aside id="side">
   <div class="brand">
-    <div class="mark">g</div>
+    <img class="mark" src="/favicon.svg" alt="GoLLM-API">
     <div>
       <div class="name">GoLLM-API</div>
       <div class="sub">gateway de providers free</div>
@@ -357,7 +351,7 @@ label{font-size:13px; color:var(--muted); display:flex; gap:7px; align-items:cen
   </div>
   <div id="chat"><div class="thread" id="thread">
     <div class="hero" id="hero">
-      <div class="mark">g</div>
+      <img class="mark" src="/favicon.svg" alt="GoLLM-API">
       <h2>¿Qué probamos?</h2>
       <p>Elige modelo — <b>auto</b> prueba primero tus favoritos ★ y salta los providers sin cuota — y escribe. Mismo routing, failover y registro que <b>/v1</b>.</p>
     </div>
@@ -523,7 +517,8 @@ function bubble(role, content, meta, reasoning, isError, images, index, metaPlat
   row.className = "row " + role;
   const avatar = document.createElement("div");
   avatar.className = "avatar";
-  avatar.textContent = role === "user" ? "Tú" : "g";
+  if (role === "user") { avatar.textContent = "Tú"; }
+  else { const im = document.createElement("img"); im.src = "/favicon.svg"; im.alt = "GoLLM-API"; avatar.appendChild(im); }
   const div = document.createElement("div");
   div.className = "bubble" + (isError ? " error" : "");
   if (reasoning) {
@@ -634,7 +629,7 @@ async function newConversation() {
   renderChips();
   localStorage.removeItem("playground.conversationId");
   $("thread").innerHTML =
-    '<div class="hero" id="hero"><div class="mark">g</div><h2>Conversación nueva</h2>' +
+    '<div class="hero" id="hero"><img class="mark" src="/favicon.svg" alt="GoLLM-API"><h2>Conversación nueva</h2>' +
     '<p>Se guarda al enviar el primer mensaje.</p></div>';
   closeSide();
   $("input").focus();

@@ -43,7 +43,7 @@ const Style = `<style>
 body.gshell{display:flex;margin:0;min-height:100vh}
 .g-side{width:248px;flex:none;position:sticky;top:0;height:100dvh;display:flex;flex-direction:column;background:#10130f;border-right:1px solid #232a20;color:#e8ede4;font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Inter,Arial,sans-serif;z-index:30}
 .g-brand{padding:18px 18px 12px;display:flex;align-items:center;gap:10px}
-.g-brand .g-mark{width:30px;height:30px;border-radius:9px;flex:none;background:linear-gradient(135deg,#a3e635,#65a30d);color:#16210a;font-weight:800;display:grid;place-items:center;font-size:15px}
+.g-brand .g-mark{width:32px;height:32px;flex:none;display:block}
 .g-brand .g-name{font-weight:700;letter-spacing:.01em}
 .g-brand .g-sub{color:#9aa695;font-size:12.5px}
 .g-nav{padding:6px 12px 12px;display:flex;flex-direction:column;gap:2px;overflow-y:auto;flex:1;min-height:0;scrollbar-width:none}
@@ -84,7 +84,7 @@ const MenuButton = `<button type="button" class="g-menu" onclick="gToggleSide()"
 func Sidebar(active, csrfToken string) string {
 	var b strings.Builder
 	b.WriteString(`<aside class="g-side" id="gSide">
-<div class="g-brand"><div class="g-mark">g</div><div><div class="g-name">GoLLM-API</div><div class="g-sub">gateway de providers free</div></div></div>
+<div class="g-brand"><img class="g-mark" src="/favicon.svg" alt="GoLLM-API" width="32" height="32"><div><div class="g-name">GoLLM-API</div><div class="g-sub">gateway de providers free</div></div></div>
 <nav class="g-nav" aria-label="Principal">`)
 	for _, it := range Items {
 		cls, current := "", ""

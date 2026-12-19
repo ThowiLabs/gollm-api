@@ -130,7 +130,8 @@ func page(rep *analytics.Report, csrfToken string) string {
 	head := `<!DOCTYPE html>
 <html lang="es"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Uso · GoLLM-API</title>` + styleBlock + shell.Style + `</head><body class="gshell">` + shell.Sidebar("uso", csrfToken) + `<div class="g-main"><main>
+<title>Uso · GoLLM-API</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">` + styleBlock + shell.Style + `</head><body class="gshell">` + shell.Sidebar("uso", csrfToken) + `<div class="g-main"><main>
 <h1>` + shell.MenuButton + `<i data-lucide="activity"></i> Uso</h1>
 `
 	body := fmt.Sprintf(`<p class="sub">Peticiones registradas en <code>requests</code> (días UTC), últimos %d días.</p>

@@ -19,12 +19,30 @@ import (
 	"app/handlers/spike"
 	"app/handlers/uso"
 	"app/handlers/welcome"
+	"app/internal/brand"
 	"app/internal/llmapi"
 	"app/internal/platformicons"
 )
 
 func Web(route *routing.Router, cfg *config.Config) {
 	route.Get("/", welcome.Show)
+
+	// The site's own identity (internal/brand): the owner's
+	// favicon.svg, embedded in the binary. Served at both
+	// /favicon.svg and /favicon.ico so browsers that ask for
+	// the .ico by default get the same mark; public/favicon.ico
+	// (skeleton artwork) is gone so nothing shadows this.
+	favicon := func(*web.Request) *web.Response {
+		res := web.Stream(func(w io.Writer) error {
+			_, err := w.Write(brand.SVG())
+			return err
+		})
+		res.WithHeader("Content-Type", brand.ContentType)
+		res.WithHeader("Cache-Control", "public, max-age=86400")
+		return res
+	}
+	route.Get("/favicon.svg", favicon)
+	route.Get("/favicon.ico", favicon)
 
 	// Provider favicons, embedded in the binary
 	// (internal/platformicons): the panel and the playground show

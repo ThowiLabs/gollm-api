@@ -151,7 +151,8 @@ func page(r *web.Request, user *models.User, problem, notice string) string {
 	return fmt.Sprintf(`<!DOCTYPE html>
 <html lang="es"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Cuenta · GoLLM-API</title>%s%s</head><body class="gshell">%s<div class="g-main"><main>
+<title>Cuenta · GoLLM-API</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">%s%s</head><body class="gshell">%s<div class="g-main"><main>
 <h1>%s<i data-lucide="circle-user-round"></i> Cuenta</h1>
 <p class="sub">Sesión de <b>%s</b>. Cambiar la contraseña revoca tus otras sesiones.</p>
 <div class="card" id="clave">

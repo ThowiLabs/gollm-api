@@ -26,6 +26,7 @@ const pageHTML = `<!DOCTYPE html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Datos · GoLLM-API</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <script src="https://unpkg.com/lucide@0.525.0/dist/umd/lucide.min.js"></script>
 <style>
 :root{--bg:#0c0f0a;--card:#141a10;--border:#2a331f;--text:#e8f0dc;--muted:#9db08a;--lime:#a3e635;--danger:#f87171}
