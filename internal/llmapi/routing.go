@@ -412,8 +412,9 @@ var penalties = struct {
 	byModel map[int64]*penaltyEntry
 }{byModel: map[int64]*penaltyEntry{}}
 
+// Sin penalización por saturación (§47): 429/503 overloaded de
+// un relay compartido no degrada el modelo en el routing.
 const (
-	penaltyPer429  = 3.0
 	penaltyPerFail = 1.0
 	penaltyDecay   = 2 * time.Minute
 )

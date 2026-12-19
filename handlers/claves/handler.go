@@ -123,6 +123,11 @@ func classify(k keyRow) (bucket, reason string) {
 		return "mal", "deshabilitada"
 	case k.Status == "invalid":
 		return "mal", "inválida"
+	case k.Status == "error" && (strings.HasPrefix(k.LastHealthError, "saturado") ||
+		k.LastHealthError == "sondeo de salud interrumpido"):
+		// Saturación transitoria o sondeo interrumpido (§47):
+		// no es una key rota, queda sin confirmar.
+		return "sinProbar", "saturado"
 	case k.Status == "error":
 		return "mal", "error"
 	case k.Status == "healthy":
@@ -559,6 +564,24 @@ func Probe(r *web.Request) *web.Response {
 		key.BaseURL = &baseURL.String
 	}
 	verdict := llmapi.DBService().ProbeKey(r, key)
+	if verdict.Saturated {
+		// Saturación (§47): no degrada la key a error; conserva
+		// su estado y solo anota el diagnóstico transitorio.
+		_, err = db.From(r).ExecContext(r, `
+			UPDATE api_keys SET last_health_error = ?,
+				last_checked_at = datetime('now')
+			WHERE id = ? AND status NOT IN ('error')`, verdict.Error, id)
+		if err == nil {
+			_, err = db.From(r).ExecContext(r, `
+				UPDATE api_keys SET status = 'unknown', last_health_error = ?,
+					last_checked_at = datetime('now')
+				WHERE id = ? AND status = 'error'`, verdict.Error, id)
+		}
+		if err != nil {
+			return web.Fail(err)
+		}
+		return web.JSON(map[string]any{"ok": true, "id": id, "status": "saturado", "error": verdict.Error})
+	}
 	var healthError any
 	if verdict.Error != "" {
 		healthError = verdict.Error

@@ -3919,3 +3919,48 @@ retiro de Halogen en el commit de esta sección):
   intactos salvo una clave API creada por el dueño durante
   la ronda (api_keys 10 → 11, visto en el log del servidor).
   Servidor real dejado corriendo en 127.0.0.1:8099.
+
+## 47. Saturación de relays (Numes/Naga) no es error (2026-12-19)
+
+- **Hallazgo en BD real (solo lectura)**: en `requests` no había
+  429/503 de Numes/Naga; sus errores eran de modelo/petición
+  («No endpoints found that support image input», modelo no
+  encontrado) y las keys funcionaban justo después. Lo que las
+  marcaba «error» en el panel era el sondeo de salud: el
+  scheduler panica en el sondeo custom de decisión
+  (`db.From(ctx)` sin contexto de petición) y persistía
+  `status='error'`, `last_health_error='sondeo de salud
+  interrumpido'` en TODA key custom (Numes, Naga, xkiro) en
+  cada tick, aunque respondieran bien.
+- **Clasificación** (`internal/llmapi/saturacion.go`):
+  saturación transitoria = 429, 503/529 overloaded o frase de
+  rate limit/capacidad («temporarily rate-limited upstream»,
+  «no endpoints available», «too many concurrent»…) en otro
+  4xx/5xx. Error real sigue siendo 401/403 (key), 404/410
+  (modelo) y 400 de la petición sin frase de saturación.
+- **Chat**: la saturación reintenta la misma key con espera
+  (Retry-After o backoff, mismo ajuste `gollm_429_retries`,
+  antes solo 429) y luego hace failover a otra key/modelo, con
+  cooldown corto (Retry-After acotado a 30 s–5 min; antes un
+  429 podía banquear hasta un día) y sin penalización del
+  modelo en el routing (fuera `penaltyPer429`). El intento se
+  registra con prefijo «saturado (transitorio, no es error de
+  la key):» para distinguirlo en Uso, y si todo falla por
+  saturación el cliente recibe 503 `overloaded_error` /
+  `provider_saturated`, no 502 `upstream_error`.
+- **Salud/panel**: el sondeo marca `Saturated` y quien persiste
+  (scheduler y «Probar» de Claves API) conserva el estado
+  anterior —una key sana sigue sana— anotando solo el
+  diagnóstico; un `error` previo pasa a `unknown` (sin
+  confirmar). El scheduler ya no panica con keys custom: usa
+  un store sin `DecisionStore`, así que manda el sondeo
+  `GET /models`. En Claves API, saturado/interrumpido cuenta
+  como «sin probar · saturado», no como key rota, y «Probar»
+  lo dice en español sin tono de error.
+- **Verificación**: mocks 429/503 (`TestIsSaturation`,
+  `TestSaturacion503ReintentaMismaKey`,
+  `TestSaturacionTotal503CooldownCorto`,
+  `TestProbeSaturadoNoInvalida`, `TestClassifySaturadoNoEsError`),
+  `go vet ./...` limpio y `go test ./...` verde; BD real en
+  8099 con rutas 200 y conteos intactos, sin gastar cuota
+  real. Servidor real dejado corriendo en 127.0.0.1:8099.

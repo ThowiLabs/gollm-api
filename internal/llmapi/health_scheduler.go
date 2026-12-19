@@ -79,7 +79,12 @@ func RunHealthTick(ctx context.Context, pool *sql.DB) {
 		keys = append(keys, k)
 	}
 	rows.Close()
-	svc := &Service{Store: DBStore{}}
+	// Store envuelto solo con la interfaz base: el sondeo custom
+	// de decisión lee catálogo vía db.From(ctx), que panica sin
+	// contexto de petición y marcaba TODA key custom (Numes,
+	// Naga…) como error en cada tick (§47). Sin DecisionStore,
+	// probeCustomKey no aplica y manda el sondeo GET /models.
+	svc := &Service{Store: struct{ Store }{DBStore{}}}
 	now := time.Now().UTC().Format("2006-01-02 15:04:05")
 	for _, key := range keys {
 		// A probe must never take the server down: the custom
@@ -99,11 +104,23 @@ func RunHealthTick(ctx context.Context, pool *sql.DB) {
 			healthyAt = now
 			basis = "models_only"
 		}
+		status := result.Status
+		if result.Saturated || result.Error == "sondeo de salud interrumpido" {
+			// Saturación o sondeo interrumpido (§47): no es error
+			// de la key; se conserva el estado anterior (una key
+			// sana sigue sana) y solo se anota el diagnóstico.
+			status = key.Status
+			if status == "" || status == "error" {
+				// Un 'error' previo pudo ser esta misma saturación
+				// o el sondeo interrumpido: queda sin confirmar.
+				status = "unknown"
+			}
+		}
 		_, _ = pool.ExecContext(ctx,
 			`UPDATE api_keys SET status = ?, last_checked_at = ?,
 			 last_healthy_at = COALESCE(?, last_healthy_at),
 			 last_health_error = ?, verification_basis = COALESCE(?, verification_basis)
 			 WHERE id = ?`,
-			result.Status, now, healthyAt, result.Error, basis, key.ID)
+			status, now, healthyAt, result.Error, basis, key.ID)
 	}
 }

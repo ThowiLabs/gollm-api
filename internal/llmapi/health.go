@@ -12,8 +12,10 @@ import (
 // Key health probe (block 2), status vocabulary from the
 // original's services/health.ts: a provider answer that accepts
 // the key is 'healthy', a confirmed rejection (401/403) is
-// 'invalid', anything inconclusive (network, 429, 5xx) is 'error'
-// with the diagnostic in last_health_error. The probe is the
+// 'invalid', anything inconclusive (network, 5xx) is 'error'
+// with the diagnostic in last_health_error. Saturation
+// (429/503 overloaded, §47) is flagged Saturated and never
+// degrades a working key to 'error'. The probe is the
 // cheapest authenticated call per platform: GET {base}/models for
 // OpenAI-compatible platforms (custom included, base_url from the
 // key), the free allowance read for tokenharbor (free, and it
@@ -24,6 +26,11 @@ import (
 type ProbeResult struct {
 	Status string // healthy|invalid|error
 	Error  string // empty when healthy
+	// Saturated (§47): el proveedor rechazó por carga de otros
+	// usuarios (429/503 overloaded/rate limit). No es error de
+	// la key: quien persiste conserva el estado anterior y solo
+	// anota el diagnóstico, nunca degrada a error/invalid.
+	Saturated bool
 }
 
 // ProbeKey checks one stored key. It never returns the clear key.
@@ -97,6 +104,9 @@ func (s *Service) ProbeKey(ctx context.Context, key Key) ProbeResult {
 		return ProbeResult{Status: "healthy"}
 	case resp.StatusCode == 401 || resp.StatusCode == 403:
 		return ProbeResult{Status: "invalid", Error: upstreamMessage(body, resp.StatusCode)}
+	case isSaturation(resp.StatusCode, upstreamMessage(body, resp.StatusCode)):
+		return ProbeResult{Status: "error", Saturated: true,
+			Error: saturationMessage(fmt.Sprintf("HTTP %d: %s", resp.StatusCode, upstreamMessage(body, resp.StatusCode)))}
 	default:
 		return ProbeResult{Status: "error", Error: fmt.Sprintf("HTTP %d: %s", resp.StatusCode, upstreamMessage(body, resp.StatusCode))}
 	}

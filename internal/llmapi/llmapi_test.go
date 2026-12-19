@@ -21,13 +21,14 @@ func TestMain(m *testing.M) {
 }
 
 type fakeStore struct {
-	unified   string
-	models    []Model
-	auto      []Model
-	favorites []int64
-	keys      map[int64][]Key
-	attempts  []Attempt
-	cooldowns int
+	unified       string
+	models        []Model
+	auto          []Model
+	favorites     []int64
+	keys          map[int64][]Key
+	attempts      []Attempt
+	cooldowns     int
+	cooldownUntil []int64
 }
 
 func (f *fakeStore) UnifiedKey(context.Context) (string, error) { return f.unified, nil }
@@ -52,8 +53,9 @@ func (f *fakeStore) KeysFor(_ context.Context, m Model) ([]Key, error) {
 func (f *fakeStore) RecordAttempt(_ context.Context, a Attempt) {
 	f.attempts = append(f.attempts, a)
 }
-func (f *fakeStore) Cooldown(context.Context, string, string, int64, int64) {
+func (f *fakeStore) Cooldown(_ context.Context, _, _ string, _ int64, untilMs int64) {
 	f.cooldowns++
+	f.cooldownUntil = append(f.cooldownUntil, untilMs)
 }
 
 func testService(store *fakeStore) *Service {

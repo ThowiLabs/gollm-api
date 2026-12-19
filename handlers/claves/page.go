@@ -266,7 +266,7 @@ document.querySelectorAll("button[data-probar]").forEach(el => {
     el.disabled = true;
     try {
       const data = await apiJSON("/claves-api/keys/" + el.dataset.probar + "/probar", {method: "POST", body: "{}"});
-      show(data.status === "healthy" ? "Key sana: el proveedor la acepta." : "Key " + data.status + ": " + (data.error || ""), data.status !== "healthy");
+      show(data.status === "healthy" ? "Key sana: el proveedor la acepta." : data.status === "saturado" ? "Proveedor saturado (transitorio, no es error de la key): " + (data.error || "") : "Key " + data.status + ": " + (data.error || ""), data.status !== "healthy" && data.status !== "saturado");
       setTimeout(() => location.reload(), 900);
     } catch (e) { show(e.message, true); el.disabled = false; }
   });

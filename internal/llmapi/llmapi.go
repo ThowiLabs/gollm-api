@@ -351,8 +351,8 @@ func (s *Service) streamStallTimeout() time.Duration {
 // benchKey cools one key down for this model after an
 // account-scoped or rate-limit failure, with the same durations
 // decision/search already used: 401/403 (dead key) 1h, 402 (out
-// of credits) 12h, 429 the provider's Retry-After (capped at a
-// day) or 60s. Before this, chat only benched 429 for a fixed
+// of credits) 12h, 429 the provider's Retry-After capped short
+// (saturation, §47) or 60s. Before this, chat only benched 429 for a fixed
 // minute: a dead or empty key was retried on every request and a
 // 402 was not even retryable, so auto died on the first
 // out-of-credits provider instead of failing over.
@@ -366,12 +366,17 @@ func (s *Service) benchKey(ctx context.Context, model Model, keyID int64, status
 		dur = 12 * time.Hour
 		source = "credit"
 	case 429:
+		// Saturación (§47): cooldown corto, nunca el Retry-After
+		// de horas/día que pide un relay cargado por terceros.
 		dur = time.Minute
 		if retryAfterSec > 0 {
-			if retryAfterSec > 86400 {
-				retryAfterSec = 86400
-			}
 			dur = time.Duration(retryAfterSec) * time.Second
+			if dur < 30*time.Second {
+				dur = 30 * time.Second
+			}
+			if dur > saturationCooldownCap {
+				dur = saturationCooldownCap
+			}
 		}
 	default:
 		return
@@ -828,6 +833,7 @@ func (s *Service) chatOnce(ctx context.Context, raw []byte) Result {
 	}
 
 	var lastErr string
+	allSaturated := true // §47: todo fallo fue saturación transitoria
 	var trail []string
 	var allowanceNote string
 	var quotaNote string
@@ -970,6 +976,9 @@ loop:
 				}
 				release()
 				lastErr = res.message
+				if !res.saturated {
+					allSaturated = false
+				}
 				if !retryable {
 					return Result{Status: res.status, Body: res.body}
 				}
@@ -998,6 +1007,9 @@ loop:
 	if quotaNote != "" {
 		lastErr += "; además se saltó por cuota: " + quotaNote
 	}
+	if allSaturated && tried > 0 {
+		return Result{Status: 503, Body: ErrorBody("todos los proveedores están saturados (carga transitoria de otros usuarios, no es error de tu key): "+lastErr, "overloaded_error", "provider_saturated")}
+	}
 	return Result{Status: 502, Body: ErrorBody("todos los proveedores fallaron: "+lastErr, "server_error", "upstream_error")}
 }
 
@@ -1018,6 +1030,7 @@ type attemptResult struct {
 	stream       io.ReadCloser
 	finish       func(inputTokens, outputTokens int64, err error)
 	message      string
+	saturated    bool // saturación transitoria (§47), no error real
 	inputTokens  int64
 	outputTokens int64
 }
@@ -1269,11 +1282,14 @@ func (s *Service) attempt(ctx context.Context, raw []byte, req chatRequest, mode
 				continue
 			}
 		}
-		if status == http.StatusTooManyRequests && retries429 < max429Retries {
-			// 429 transitorio: reintentar la misma key con espera
-			// (Retry-After o backoff) antes de pasar a la otra key.
-			// La espera no cruza el presupuesto total de routing:
-			// si no cabe, se cae al failover de siempre.
+		saturated := isSaturation(status, msg)
+		if saturated && retries429 < max429Retries {
+			// Saturación transitoria (§47: 429, 503/529 overloaded
+			// o rate limit/capacidad de un relay compartido):
+			// reintentar la misma key con espera (Retry-After o
+			// backoff) antes de pasar a la otra key/modelo. La
+			// espera no cruza el presupuesto total de routing: si
+			// no cabe, se cae al failover de siempre.
 			wait := rateLimitWaitFn(parseRetryAfterSec(retryAfter, errBody, s.now()), retries429)
 			if opts.hedgeDeadline.IsZero() || s.now().Add(wait).Before(opts.hedgeDeadline) {
 				retries429++
@@ -1281,7 +1297,7 @@ func (s *Service) attempt(ctx context.Context, raw []byte, req chatRequest, mode
 				select {
 				case <-ctx.Done():
 					timer.Stop()
-					msg := "cliente desconectado durante la espera de un 429"
+					msg := "cliente desconectado durante la espera por saturación del proveedor"
 					record("error", 0, 0, msg)
 					return attemptResult{status: 502, body: ErrorBody(msg, "server_error", "upstream_error"), message: msg}, false, false
 				case <-timer.C:
@@ -1289,9 +1305,17 @@ func (s *Service) attempt(ctx context.Context, raw []byte, req chatRequest, mode
 				continue
 			}
 		}
-		if status == http.StatusTooManyRequests {
-			RecordModelFailure(model.DBID, penaltyPer429, s.now())
-		} else if status >= 500 {
+		if saturated {
+			// No es error de la key ni del modelo: sin penalización
+			// de routing, cooldown corto y failover. Queda registrado
+			// como saturado para distinguirlo en Uso/panel.
+			satMsg := saturationMessage(msg)
+			record("error", 0, 0, satMsg)
+			s.benchSaturation(ctx, model, key.ID,
+				parseRetryAfterSec(retryAfter, errBody, s.now()))
+			return attemptResult{status: 503, body: ErrorBody(satMsg, "overloaded_error", "provider_saturated"), message: satMsg, saturated: true}, true, false
+		}
+		if status >= 500 {
 			RecordModelFailure(model.DBID, penaltyPerFail, s.now())
 		}
 		record("error", 0, 0, msg)

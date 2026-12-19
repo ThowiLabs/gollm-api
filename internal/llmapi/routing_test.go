@@ -182,7 +182,7 @@ func TestAutoProfileStrategyAndKeywordsEndToEnd(t *testing.T) {
 
 func TestModelPenaltyLifecycle(t *testing.T) {
 	now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
-	RecordModelFailure(4242, penaltyPer429, now)
+	RecordModelFailure(4242, 3, now)
 	if got := ModelPenalty(4242, now); got != 3 {
 		t.Fatalf("penalty %v", got)
 	}
