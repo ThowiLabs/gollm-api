@@ -1,0 +1,99 @@
+package claves
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func TestCustomProviderName(t *testing.T) {
+	cases := []struct {
+		k    keyRow
+		want string
+	}{
+		{keyRow{GroupLabel: "numes.ai", BaseURL: "https://api.numes.ai/v1"}, "numes.ai"},
+		{keyRow{BaseURL: "https://api.numes.ai/v1"}, "api.numes.ai"},
+		{keyRow{Label: "mi llama"}, "mi llama"},
+		{keyRow{}, "Custom"},
+	}
+	for _, c := range cases {
+		if got := customProviderName(c.k); got != c.want {
+			t.Errorf("customProviderName(%+v) = %q, quiero %q", c.k, got, c.want)
+		}
+	}
+}
+
+func TestGroupKeysCustomDistinct(t *testing.T) {
+	keys := []keyRow{
+		{ID: 1, Platform: "custom", GroupLabel: "numes.ai", BaseURL: "https://api.numes.ai/v1", Enabled: true, Decrypts: true, Status: "healthy"},
+		{ID: 2, Platform: "custom", BaseURL: "http://127.0.0.1:8080/v1", Enabled: true, Decrypts: true, Status: "unknown"},
+	}
+	groups := groupKeys(keys)
+	var names []string
+	for _, g := range groups {
+		if g.Provider != "" {
+			names = append(names, g.Name)
+		}
+	}
+	if len(names) != 2 || names[0] != "numes.ai" {
+		t.Fatalf("providers custom = %v, quiero numes.ai y 127.0.0.1:8080", names)
+	}
+}
+
+func TestIsFreeModelID(t *testing.T) {
+	for _, id := range []string{"deepseek-v4-flash:free", "glm-5.3-free", "free-gemma", "x/free", "modelo (free)", "qwen_free"} {
+		if !isFreeModelID(id) {
+			t.Errorf("%s debería detectarse free", id)
+		}
+	}
+	for _, id := range []string{"deepseek-v4-flash", "freedom-model", "gpt-5.6"} {
+		if isFreeModelID(id) {
+			t.Errorf("%s no debería detectarse free", id)
+		}
+	}
+}
+
+func TestFetchUpstreamModelsMock(t *testing.T) {
+	var gotAuth string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		if r.URL.Path != "/v1/models" {
+			t.Errorf("path = %s", r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":[{"id":"deepseek-v4-flash:free","context_length":1048576},{"id":"modelo-nuevo"},{"id":"deepseek-v4-flash:free"}]}`))
+	}))
+	defer srv.Close()
+	models, err := fetchUpstreamModels(context.Background(), srv.URL+"/v1", "clave-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotAuth != "Bearer clave-test" {
+		t.Fatalf("auth = %q", gotAuth)
+	}
+	if len(models) != 2 || models[0].ContextLength != 1048576 {
+		t.Fatalf("modelos = %+v", models)
+	}
+	if !isFreeModelID(models[0].ID) {
+		t.Fatal("deepseek-v4-flash:free no detectado free")
+	}
+}
+
+func TestMatchKnown(t *testing.T) {
+	catalog := []knownModel{
+		{ModelID: "deepseek-v4-flash", DisplayName: "DeepSeek V4 Flash", ContextWindow: 1048576},
+		{ModelID: "deepseek/deepseek-v4-flash", DisplayName: "otro", ContextWindow: 131072},
+	}
+	got := matchKnown(catalog, "deepseek-v4-flash:free")
+	if got == nil || got.ContextWindow != 1048576 {
+		t.Fatalf("match = %+v", got)
+	}
+	if matchKnown(catalog, "modelo-desconocido-xyz") != nil {
+		t.Fatal("match inesperado")
+	}
+	if !strings.Contains(got.DisplayName, "DeepSeek") {
+		t.Fatal(got.DisplayName)
+	}
+}

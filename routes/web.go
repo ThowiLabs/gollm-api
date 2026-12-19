@@ -129,6 +129,8 @@ func Web(route *routing.Router, cfg *config.Config) {
 	cl.Put("/keys/{id}", claves.Update)
 	cl.Delete("/keys/{id}", claves.Delete)
 	cl.Post("/keys/{id}/probar", claves.Probe)
+	cl.Post("/keys/{id}/modelos", claves.DiscoverModels)
+	cl.Post("/keys/{id}/modelos/importar", claves.ImportModels)
 
 	// Panel y Modelos: páginas propias con shell único (§43),
 	// antes dashboard/recurso Halogen.

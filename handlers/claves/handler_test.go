@@ -72,7 +72,7 @@ func TestValidateInput(t *testing.T) {
 func TestPageGroupedMarkup(t *testing.T) {
 	keys := []keyRow{{ID: 1, Platform: "tokenharbor", Label: "principal", Status: "healthy",
 		Enabled: true, Decrypts: true, Masked: "thk_...abcd"}}
-	html := page("tok", groupKeys(keys), keys, "", "")
+	html := page("tok", groupKeys(keys), keys, "", "", "")
 	for _, want := range []string{
 		"Claves API", "Crear clave API", "TokenHarbor", "1 en total",
 		"1 funciona", "Google AI Studio", `data-crear="google"`,
@@ -213,7 +213,7 @@ func TestPageGroupedMarkup(t *testing.T) {
 	if n := strings.Count(html, ".focus("); n != 3 {
 		t.Errorf(".focus( count = %d, want 3 (apertura + Enter)", n)
 	}
-	drill := page("tok", groupKeys(keys), keys, "google", "google")
+	drill := page("tok", groupKeys(keys), keys, "google", "google", "")
 	for _, want := range []string{
 		"Google AI Studio", "Crear clave API", "AI Studio",
 		`<option value="google"`,
@@ -238,7 +238,7 @@ func TestSelectProveedorFlujoCompleto(t *testing.T) {
 	if err != nil {
 		t.Skip("node no disponible para la simulación DOM")
 	}
-	html := page("tok", groupKeys(nil), nil, "", "")
+	html := page("tok", groupKeys(nil), nil, "", "", "")
 	start := strings.LastIndex(html, "<script>")
 	end := strings.LastIndex(html, "</script>")
 	if start < 0 || end < start {

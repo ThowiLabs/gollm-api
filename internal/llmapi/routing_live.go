@@ -68,6 +68,53 @@ func (s *Service) durationSetting(ctx context.Context, settingKey, envKey string
 	return time.Duration(defaultMs) * time.Millisecond
 }
 
+// rateLimitRetries: ante un 429 transitorio («Demasiadas
+// solicitudes») se reintenta la MISMA key hasta N veces con
+// espera (Retry-After del provider o backoff 1s,2s,4s… con tope
+// 30s por espera) antes de pasar a la otra key/modelo. Solo 429:
+// no quema cuota de generación (el provider rechazó sin generar)
+// y la espera nunca cruza el presupuesto total de routing.
+// Configurable en Ajustes (gollm_429_retries, 0 = sin reintentos);
+// por defecto 10, con tope duro 10.
+func (s *Service) rateLimitRetries(ctx context.Context) int {
+	raw := strings.TrimSpace(s.setting(ctx, "gollm_429_retries"))
+	if raw == "" {
+		raw = strings.TrimSpace(os.Getenv("GOLLM_429_RETRIES"))
+	}
+	if raw == "" {
+		return 10
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 0 {
+		return 10
+	}
+	if n > 10 {
+		return 10
+	}
+	return n
+}
+
+// rateLimitWait: espera antes del reintento n (0-based) de un 429.
+// Retry-After manda; sin él, backoff exponencial desde 1s. Tope
+// 30s por espera para no secuestrar el presupuesto.
+// rateLimitWaitFn es sustituible en tests para no dormir de verdad.
+var rateLimitWaitFn = rateLimitWait
+
+func rateLimitWait(retryAfterSec int64, retry int) time.Duration {
+	if retryAfterSec > 0 {
+		wait := time.Duration(retryAfterSec) * time.Second
+		if wait > 30*time.Second {
+			return 30 * time.Second
+		}
+		return wait
+	}
+	wait := time.Second << uint(retry)
+	if wait > 30*time.Second {
+		return 30 * time.Second
+	}
+	return wait
+}
+
 // fallbackBudget is the wall-clock retry budget: attempts 0 and 1
 // always run (a slow first failure must not make failover
 // structurally impossible); from attempt 2 on, no new attempt

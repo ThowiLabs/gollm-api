@@ -1185,6 +1185,8 @@ func (s *Service) attempt(ctx context.Context, raw []byte, req chatRequest, mode
 			defer hedgeTimer.Stop()
 		}
 	}
+	max429Retries := s.rateLimitRetries(ctx)
+	retries429 := 0
 	for try := 0; ; try++ {
 		// Per-attempt timeouts: a hung provider must fail over, not
 		// eat the whole route budget. Non-streaming bounds the
@@ -1259,6 +1261,26 @@ func (s *Service) attempt(ctx context.Context, raw []byte, req chatRequest, mode
 		if try == 0 {
 			if fixed, ok := retryTransform(body, status, msg); ok {
 				body = fixed
+				continue
+			}
+		}
+		if status == http.StatusTooManyRequests && retries429 < max429Retries {
+			// 429 transitorio: reintentar la misma key con espera
+			// (Retry-After o backoff) antes de pasar a la otra key.
+			// La espera no cruza el presupuesto total de routing:
+			// si no cabe, se cae al failover de siempre.
+			wait := rateLimitWaitFn(parseRetryAfterSec(retryAfter, errBody, s.now()), retries429)
+			if opts.hedgeDeadline.IsZero() || s.now().Add(wait).Before(opts.hedgeDeadline) {
+				retries429++
+				timer := time.NewTimer(wait)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					msg := "cliente desconectado durante la espera de un 429"
+					record("error", 0, 0, msg)
+					return attemptResult{status: 502, body: ErrorBody(msg, "server_error", "upstream_error"), message: msg}, false, false
+				case <-timer.C:
+				}
 				continue
 			}
 		}

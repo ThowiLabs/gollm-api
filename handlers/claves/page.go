@@ -17,11 +17,14 @@ import (
 // drill-down list for one platform, and the create/edit form.
 // Material dark-lime like Datos/Uso; Lucide icons inline, platform
 // favicons from /assets/platforms, no CDN, no inline styles.
-func page(csrfToken string, groups []group, keys []keyRow, platform, crear string) string {
+func page(csrfToken string, groups []group, keys []keyRow, platform, crear, provider string) string {
 	var b strings.Builder
 	title := "Claves API"
 	if platform != "" {
 		title = platformName(platform)
+		if provider != "" {
+			title = provider
+		}
 	}
 	b.WriteString(`<!DOCTYPE html>
 <html lang="es"><head><meta charset="utf-8">
@@ -35,10 +38,11 @@ func page(csrfToken string, groups []group, keys []keyRow, platform, crear strin
 	if platform == "" {
 		b.WriteString(mainView(groups))
 	} else {
-		b.WriteString(drillView(platform, groups, keys))
+		b.WriteString(drillView(platform, groups, keys, provider))
 	}
 	b.WriteString(formView(crear, platform))
-	b.WriteString(`<div class="out" id="out" role="status"></div>
+	b.WriteString(`<section class="card oculto" id="modelosBox"></section>
+<div class="out" id="out" role="status"></div>
 </main></div>` + shell.Script + `
 <script>
 const CSRF = "__CSRF__";
@@ -65,6 +69,7 @@ function ayuda() {
   const p = $("fPlatform").value;
   $("fAyuda").textContent = ayudas[p] || "Se cifra al guardar (AES-256-GCM, formato del original) y nunca se muestra de vuelta. En edición, déjala vacía para conservar la actual.";
   $("baseRow").classList.toggle("oculto", p !== "custom");
+  $("groupRow").classList.toggle("oculto", p !== "custom");
 }
 // Proveedor: <select> nativo + buscador separado que filtra las
 // opciones reconstruyéndolas. El combobox propio anterior (lista
@@ -137,6 +142,7 @@ function abrirCrear(platform) {
   $("fKey").value = "";
   $("fKey").required = true;
   $("fBase").value = "";
+  $("fGroup").value = "";
   $("fEnabled").checked = true;
   $("fCapReq").value = "";
   $("fCapTok").value = "";
@@ -144,13 +150,14 @@ function abrirCrear(platform) {
 }
 function abrirEditar(btn) {
   const d = btn.dataset;
-  $("formTitle").textContent = "Editar clave API";
+  $("formTitle").textContent = d.platform === "custom" ? "Editar provider" : "Editar clave API";
   $("fId").value = d.id;
   syncPlatform(d.platform);
   $("fLabel").value = d.label || "";
   $("fKey").value = "";
   $("fKey").required = false;
   $("fBase").value = d.base || "";
+  $("fGroup").value = d.group || "";
   $("fEnabled").checked = d.enabled === "1";
   $("fCapReq").value = d.capreq && d.capreq !== "0" ? d.capreq : "";
   $("fCapTok").value = d.captok && d.captok !== "0" ? d.captok : "";
@@ -177,6 +184,7 @@ $("keyForm").addEventListener("submit", async ev => {
   const body = {
     platform: $("fPlatform").value,
     label: $("fLabel").value,
+    groupLabel: $("fGroup").value,
     plainKey: $("fKey").value,
     baseUrl: $("fBase").value,
     enabled: $("fEnabled").checked,
@@ -209,6 +217,64 @@ document.querySelectorAll("button[data-borrar]").forEach(el => {
       show("Clave borrada.");
       location.reload();
     } catch (e) { show(e.message, true); }
+  });
+});
+let modelosKeyId = null;
+let modelosData = [];
+function renderModelos(provider) {
+  const box = $("modelosBox");
+  box.classList.remove("oculto");
+  const freeCount = modelosData.filter(m => m.free && !m.imported).length;
+  let html = "<h2>Modelos de " + provider + "</h2>" +
+    "<p class=\"muted\">Detectados con GET /models en el provider. Los free van marcados y preseleccionados; el contexto es editable antes de importar.</p>";
+  if (freeCount > 0) html += '<div class="row"><button type="button" class="btn" id="importFreeBtn">Importar ' + freeCount + ' free detectados</button></div>';
+  html += '<div class="tabla"><table><tr><th></th><th>Modelo</th><th>Contexto</th><th>Datos</th></tr>';
+  modelosData.forEach((m, i) => {
+    const datos = [];
+    if (m.free) datos.push('<span class="badge ok">free</span>');
+    if (m.known) datos.push("catálogo: " + m.knownAs);
+    if (m.rpm || m.rpd) datos.push(m.rpm + " rpm · " + m.rpd + " rpd");
+    if (m.imported) datos.push('<span class="badge warn">ya importado</span>');
+    html += '<tr><td><input type="checkbox" data-modelo="' + i + '"' + (m.free && !m.imported ? " checked" : "") + '></td>' +
+      '<td><code>' + m.id + '</code><br><span class="muted">' + m.displayName + '</span></td>' +
+      '<td><input type="number" min="0" data-contexto="' + i + '" value="' + (m.contextWindow || "") + '" placeholder="desconocido"></td>' +
+      '<td>' + datos.join(" · ") + '</td></tr>';
+  });
+  html += '</table></div><div class="row"><button type="button" class="btn" id="importBtn">Importar seleccionados</button></div>';
+  box.innerHTML = html;
+  box.scrollIntoView({behavior: "auto", block: "start"});
+  const importar = async (soloFree) => {
+    const sel = [];
+    modelosData.forEach((m, i) => {
+      const check = box.querySelector('[data-modelo="' + i + '"]');
+      if (soloFree ? !(m.free && !m.imported) : !(check && check.checked)) return;
+      const ctx = box.querySelector('[data-contexto="' + i + '"]');
+      sel.push({id: m.id, displayName: m.displayName, contextWindow: ctx && ctx.value ? Number(ctx.value) : 0,
+        rpm: m.rpm, rpd: m.rpd, tpm: m.tpm, tpd: m.tpd, vision: m.vision, tools: m.tools});
+    });
+    if (sel.length === 0) { show("Selecciona al menos un modelo.", true); return; }
+    try {
+      const data = await apiJSON("/claves-api/keys/" + modelosKeyId + "/modelos/importar",
+        {method: "POST", body: JSON.stringify({models: sel})});
+      show("Modelos importados en " + data.provider + ": " + data.inserted + " nuevos, " + data.updated + " actualizados. Ya enrutan en auto.");
+      setTimeout(() => location.reload(), 1200);
+    } catch (e) { show(e.message, true); }
+  };
+  $("importBtn").onclick = () => importar(false);
+  const fb = $("importFreeBtn");
+  if (fb) fb.onclick = () => importar(true);
+}
+document.querySelectorAll("button[data-modelos]").forEach(el => {
+  el.addEventListener("click", async () => {
+    el.disabled = true;
+    try {
+      const data = await apiJSON("/claves-api/keys/" + el.dataset.modelos + "/modelos", {method: "POST", body: "{}"});
+      modelosKeyId = el.dataset.modelos;
+      modelosData = data.models || [];
+      renderModelos(data.provider);
+      show(modelosData.length + " modelos detectados en " + data.provider + ".");
+    } catch (e) { show(e.message, true); }
+    el.disabled = false;
   });
 });
 const buscador = $("buscar");
@@ -264,25 +330,38 @@ func cardHTML(g group, compact bool) string {
 		cls = "card compact"
 	}
 	search := strings.ToLower(g.Name + " " + g.Platform + " " + g.Kind)
+	link := "/claves-api/" + url.PathEscape(g.Platform)
+	if g.Provider != "" {
+		link = "/claves-api/custom?provider=" + url.QueryEscape(g.Provider)
+	}
 	return fmt.Sprintf(`<article class="%s" data-buscar="%s">
 <div class="card-head"><img class="fav" src="%s" alt="" width="28" height="28">
-<div><h3><a href="/claves-api/%s">%s</a></h3><span class="muted mono">%s · %s</span></div></div>
+<div><h3><a href="%s">%s</a></h3><span class="muted mono">%s · %s</span></div></div>
 <p class="counts">%s</p>
-<div class="row"><a class="btn-ghost" href="/claves-api/%s">Ver claves</a>
+<div class="row"><a class="btn-ghost" href="%s">Ver claves</a>
 <button type="button" class="btn-ghost" data-crear="%s"><i data-lucide="plus"></i>Crear clave API</button>%s</div>
 </article>`,
 		cls, html.EscapeString(search), platformicons.URL(g.Platform),
-		url.PathEscape(g.Platform), html.EscapeString(g.Name),
+		link, html.EscapeString(g.Name),
 		html.EscapeString(g.Platform), html.EscapeString(g.Kind),
-		countsLine(g), url.PathEscape(g.Platform), html.EscapeString(g.Platform), signupLink(g.Platform))
+		countsLine(g), link, html.EscapeString(g.Platform), signupLink(g.Platform))
 }
 
 func mainView(groups []group) string {
 	var con, sin []group
 	var google *group
 	total, bien, mal := 0, 0, 0
+	hasCustomProvider := false
+	for _, g := range groups {
+		if g.Provider != "" {
+			hasCustomProvider = true
+		}
+	}
 	for i := range groups {
 		g := groups[i]
+		if hasCustomProvider && g.Platform == "custom" && g.Provider == "" && g.Total == 0 {
+			continue
+		}
 		total += g.Total
 		bien += g.Bien
 		mal += g.Mal
@@ -349,18 +428,22 @@ func capText(cap int64) string {
 	return fmt.Sprintf("%d", cap)
 }
 
-func drillView(platform string, groups []group, keys []keyRow) string {
+func drillView(platform string, groups []group, keys []keyRow, provider string) string {
 	var mine []keyRow
 	for _, k := range keys {
-		if k.Platform == platform {
+		if k.Platform == platform && (provider == "" || customProviderName(k) == provider) {
 			mine = append(mine, k)
 		}
 	}
 	var g group
 	for _, candidate := range groups {
-		if candidate.Platform == platform {
+		if candidate.Platform == platform && (provider == "" || candidate.Provider == provider) {
 			g = candidate
 		}
+	}
+	drillName := platformName(platform)
+	if provider != "" {
+		drillName = provider
 	}
 	var b strings.Builder
 	b.WriteString(fmt.Sprintf(`<p class="sub"><a href="/claves-api"><i data-lucide="chevron-left"></i>Todas las plataformas</a></p>
@@ -368,7 +451,7 @@ func drillView(platform string, groups []group, keys []keyRow) string {
 <div><h2>%s</h2><span class="muted mono">%s · %s</span></div></div>
 <p class="counts">%s</p>
 <div class="row"><button type="button" class="btn" data-crear="%s"><i data-lucide="plus"></i>Crear clave API</button></div>
-`, platformicons.URL(platform), html.EscapeString(platformName(platform)),
+`, platformicons.URL(platform), html.EscapeString(drillName),
 		html.EscapeString(platform), html.EscapeString(g.Kind), countsLine(g),
 		html.EscapeString(platform)))
 	b.WriteString(signupLink(platform))
@@ -400,17 +483,26 @@ func drillView(platform string, groups []group, keys []keyRow) string {
 		b.WriteString(fmt.Sprintf(`<tr><td>%s%s</td><td class="mono">%s</td><td>%s%s</td><td>%s</td><td>%s</td><td>%s</td>
 <td><div class="row acciones">
 <button type="button" class="btn-ghost" data-probar="%d"><i data-lucide="refresh-cw"></i>Probar</button>
-<button type="button" class="btn-ghost" data-editar="1" data-id="%d" data-platform="%s" data-label="%s" data-base="%s" data-enabled="%s" data-capreq="%d" data-captok="%d"><i data-lucide="pencil"></i>Editar</button>
-<button type="button" class="btn-ghost danger" data-borrar="%d"><i data-lucide="trash-2"></i>Borrar</button>
+<button type="button" class="btn-ghost" data-editar="1" data-id="%d" data-platform="%s" data-label="%s" data-group="%s" data-base="%s" data-enabled="%s" data-capreq="%d" data-captok="%d"><i data-lucide="pencil"></i>Editar</button>
+<button type="button" class="btn-ghost danger" data-borrar="%d"><i data-lucide="trash-2"></i>Borrar</button>%s
 </div></td></tr>`,
 			html.EscapeString(label), baseLine, html.EscapeString(k.Masked),
 			statusBadge(k), errLine, capText(k.MonthlyRequestCap), capText(k.MonthlyTokenCap),
 			html.EscapeString(k.LastCheckedAt),
 			k.ID, k.ID, html.EscapeString(k.Platform), html.EscapeString(k.Label),
-			html.EscapeString(k.BaseURL), enabled, k.MonthlyRequestCap, k.MonthlyTokenCap, k.ID))
+			html.EscapeString(k.GroupLabel), html.EscapeString(k.BaseURL), enabled, k.MonthlyRequestCap, k.MonthlyTokenCap, k.ID, customActions(k)))
 	}
 	b.WriteString(`</table></div>`)
 	return b.String()
+}
+
+// customActions: solo en providers custom, verificar/descubrir
+// modelos reales del endpoint.
+func customActions(k keyRow) string {
+	if k.Platform != "custom" {
+		return ""
+	}
+	return fmt.Sprintf(`<button type="button" class="btn-ghost" data-modelos="%d"><i data-lucide="search"></i>Verificar modelos</button>`, k.ID)
 }
 
 func formView(crear, platform string) string {
@@ -455,6 +547,7 @@ func formView(crear, platform string) string {
 <div class="field"><label for="fLabel">Etiqueta</label><input type="text" id="fLabel" maxlength="120" placeholder="Opcional"` + noAutofill + `></div>
 <div class="field"><label for="fKey">Clave API</label><input type="password" id="fKey"` + noAutofill + ` placeholder="Se cifra al guardar; en edición, vacía = conservar"></div>
 <p class="muted" id="fAyuda"></p>
+<div class="field oculto" id="groupRow"><label for="fGroup">Nombre visible del provider (custom)</label><input type="text" id="fGroup" maxlength="80" placeholder="p. ej. numes.ai — vacío = host de la URL"` + noAutofill + `></div>
 <div class="field oculto" id="baseRow"><label for="fBase">URL base (custom)</label><input type="text" id="fBase" placeholder="http://127.0.0.1:8080/v1"` + noAutofill + `></div>
 <div class="checkrow"><input type="checkbox" id="fEnabled" checked` + noAutofill + `><label for="fEnabled">Habilitada</label></div>
 <div class="field"><label for="fCapReq">Cap mensual de peticiones (opcional)</label><input type="number" id="fCapReq" min="0" placeholder="Vacío = sin límite"` + noAutofill + `></div>

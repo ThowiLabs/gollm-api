@@ -7,9 +7,18 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
+	"time"
 )
+
+// TestMain anula la espera real de los reintentos 429: la lógica
+// de reintento se prueba con mocks sin dormir segundos.
+func TestMain(m *testing.M) {
+	rateLimitWaitFn = func(int64, int) time.Duration { return 0 }
+	os.Exit(m.Run())
+}
 
 type fakeStore struct {
 	unified   string
@@ -90,6 +99,12 @@ func TestChatSuccessRewritesModel(t *testing.T) {
 }
 
 func TestFailoverOn429ToSecondKey(t *testing.T) {
+	// Sin dormir: la espera 429 se anula en tests. La key-1
+	// reintenta 10 veces (defecto) y recién entonces pasa a la
+	// otra key.
+	oldWait := rateLimitWaitFn
+	rateLimitWaitFn = func(int64, int) time.Duration { return 0 }
+	defer func() { rateLimitWaitFn = oldWait }()
 	calls := 0
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
@@ -106,7 +121,7 @@ func TestFailoverOn429ToSecondKey(t *testing.T) {
 	store := &fakeStore{models: []Model{model},
 		keys: map[int64][]Key{1: {customKey(1, upstream.URL), customKey(2, upstream.URL)}}}
 	res := testService(store).Chat(context.Background(), []byte(`{"model":"m","messages":[]}`))
-	if res.Status != 200 || calls != 2 {
+	if res.Status != 200 || calls != 12 {
 		t.Fatalf("status %d calls %d body %s", res.Status, calls, res.Body)
 	}
 	if store.cooldowns != 1 {
@@ -114,6 +129,41 @@ func TestFailoverOn429ToSecondKey(t *testing.T) {
 	}
 	if len(store.attempts) != 2 || store.attempts[0].Status != "error" || store.attempts[1].Status != "success" {
 		t.Fatalf("attempts %+v", store.attempts)
+	}
+}
+
+func Test429RetrySameKeyThenSuccess(t *testing.T) {
+	oldWait := rateLimitWaitFn
+	var waits []int64
+	rateLimitWaitFn = func(retryAfterSec int64, retry int) time.Duration {
+		waits = append(waits, retryAfterSec)
+		return 0
+	}
+	defer func() { rateLimitWaitFn = oldWait }()
+	calls := 0
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if calls <= 2 {
+			w.Header().Set("Retry-After", "7")
+			w.WriteHeader(429)
+			io.WriteString(w, `{"error":{"message":"Demasiadas solicitudes"}}`)
+			return
+		}
+		io.WriteString(w, `{"choices":[{"message":{"content":"ok"}}],"usage":{"prompt_tokens":1,"completion_tokens":1}}`)
+	}))
+	defer upstream.Close()
+	model := Model{DBID: 1, Platform: "custom", ModelID: "m"}
+	store := &fakeStore{models: []Model{model},
+		keys: map[int64][]Key{1: {customKey(1, upstream.URL)}}}
+	res := testService(store).Chat(context.Background(), []byte(`{"model":"m","messages":[]}`))
+	if res.Status != 200 || calls != 3 {
+		t.Fatalf("status %d calls %d body %s", res.Status, calls, res.Body)
+	}
+	if len(waits) != 2 || waits[0] != 7 || waits[1] != 7 {
+		t.Fatalf("Retry-After no respetado: %v", waits)
+	}
+	if store.cooldowns != 0 {
+		t.Fatalf("cooldowns %d, el 429 transitorio no debe banquear la key", store.cooldowns)
 	}
 }
 

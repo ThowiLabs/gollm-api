@@ -98,6 +98,7 @@ type keyRow struct {
 	ID                 int64
 	Platform           string
 	Label              string
+	GroupLabel         string
 	Status             string
 	Enabled            bool
 	BaseURL            string
@@ -132,8 +133,11 @@ func classify(k keyRow) (bucket, reason string) {
 }
 
 type group struct {
-	Platform  string `json:"platform"`
-	Name      string `json:"name"`
+	Platform string `json:"platform"`
+	Name     string `json:"name"`
+	// Provider distingue providers custom distintos (nombre
+	// visible); vacío en plataformas normales.
+	Provider  string `json:"provider,omitempty"`
 	Kind      string `json:"kind"`
 	Total     int    `json:"total"`
 	Bien      int    `json:"bien"`
@@ -169,6 +173,19 @@ func groupKeys(keys []keyRow) []group {
 	}
 	for _, k := range keys {
 		g := ensure(k.Platform)
+		if k.Platform == "custom" {
+			// Cada provider custom es su propia tarjeta con su
+			// nombre visible (group_label u host), no un único
+			// «Custom OpenAI provider» genérico.
+			name := customProviderName(k)
+			key := "custom\x00" + name
+			g = byPlatform[key]
+			if g == nil {
+				g = &group{Platform: "custom", Name: name, Kind: "custom", Provider: name}
+				byPlatform[key] = g
+				order = append(order, key)
+			}
+		}
 		g.Total++
 		bucket, reason := classify(k)
 		switch bucket {
@@ -178,10 +195,14 @@ func groupKeys(keys []keyRow) []group {
 			g.SinProbar++
 		default:
 			g.Mal++
-			if reasons[k.Platform] == nil {
-				reasons[k.Platform] = map[string]int{}
+			rkey := k.Platform
+			if k.Platform == "custom" {
+				rkey = "custom\x00" + g.Provider
 			}
-			reasons[k.Platform][reason]++
+			if reasons[rkey] == nil {
+				reasons[rkey] = map[string]int{}
+			}
+			reasons[rkey][reason]++
 		}
 	}
 	out := make([]group, 0, len(order))
@@ -211,7 +232,7 @@ func groupKeys(keys []keyRow) []group {
 }
 
 func loadKeys(r *web.Request, platform string) ([]keyRow, error) {
-	query := `SELECT id, platform, COALESCE(label,''), encrypted_key, iv, auth_tag,
+	query := `SELECT id, platform, COALESCE(label,''), COALESCE(group_label,''), encrypted_key, iv, auth_tag,
 		COALESCE(status,'unknown'), enabled, COALESCE(base_url,''),
 		COALESCE(monthly_request_cap,0), COALESCE(monthly_token_cap,0),
 		COALESCE(last_checked_at,''), COALESCE(last_health_error,''), COALESCE(created_at,'')
@@ -231,7 +252,7 @@ func loadKeys(r *web.Request, platform string) ([]keyRow, error) {
 	for rows.Next() {
 		var k keyRow
 		var enabled int64
-		if err := rows.Scan(&k.ID, &k.Platform, &k.Label, &k.encrypted, &k.iv, &k.tag,
+		if err := rows.Scan(&k.ID, &k.Platform, &k.Label, &k.GroupLabel, &k.encrypted, &k.iv, &k.tag,
 			&k.Status, &enabled, &k.BaseURL, &k.MonthlyRequestCap, &k.MonthlyTokenCap,
 			&k.LastCheckedAt, &k.LastHealthError, &k.CreatedAt); err != nil {
 			return nil, err
@@ -282,6 +303,7 @@ func Show(r *web.Request) *web.Response {
 	}
 	platform := strings.TrimSpace(r.PathValue("platform"))
 	crear := strings.TrimSpace(r.URL.Query().Get("crear"))
+	provider := strings.TrimSpace(r.URL.Query().Get("provider"))
 	if platform != "" && !knownPlatform(platform) {
 		// A platform only present in stored keys still drills down.
 		keys, err := loadKeys(r, platform)
@@ -304,7 +326,7 @@ func Show(r *web.Request) *web.Response {
 	// llevaba Cache-Control ni ETag; una pestaña o caché vieja
 	// hacía parecer que las correcciones del selector no se
 	// aplicaban. Esta página es de sesión: nunca se cachea.
-	res := web.HTML(page(token, groupKeys(keys), keys, platform, crear))
+	res := web.HTML(page(token, groupKeys(keys), keys, platform, crear, provider))
 	res.WithHeader("Cache-Control", "no-store")
 	return res
 }
@@ -312,6 +334,7 @@ func Show(r *web.Request) *web.Response {
 type keyInput struct {
 	Platform          string `json:"platform"`
 	Label             string `json:"label"`
+	GroupLabel        string `json:"groupLabel"`
 	PlainKey          string `json:"plainKey"`
 	BaseURL           string `json:"baseUrl"`
 	Enabled           *bool  `json:"enabled"`
@@ -401,9 +424,9 @@ func Create(r *web.Request) *web.Response {
 		baseURL = strings.TrimSpace(in.BaseURL)
 	}
 	res, err := db.From(r).ExecContext(r, `
-		INSERT INTO api_keys (platform, label, encrypted_key, iv, auth_tag, status, enabled, base_url, monthly_request_cap, monthly_token_cap)
-		VALUES (?, ?, ?, ?, ?, 'unknown', ?, ?, ?, ?)`,
-		in.Platform, strings.TrimSpace(in.Label), encrypted, iv, tag,
+		INSERT INTO api_keys (platform, label, group_label, encrypted_key, iv, auth_tag, status, enabled, base_url, monthly_request_cap, monthly_token_cap)
+		VALUES (?, ?, ?, ?, ?, ?, 'unknown', ?, ?, ?, ?)`,
+		in.Platform, strings.TrimSpace(in.Label), groupLabelStored(in), encrypted, iv, tag,
 		boolInt(enabled), baseURL, capStored(in.MonthlyRequestCap), capStored(in.MonthlyTokenCap))
 	if err != nil {
 		return web.Fail(err)
@@ -456,11 +479,11 @@ func Update(r *web.Request) *web.Response {
 	}
 	_, err = db.From(r).ExecContext(r, `
 		UPDATE api_keys
-		SET platform = ?, label = ?, base_url = ?, enabled = ?,
+		SET platform = ?, label = ?, group_label = ?, base_url = ?, enabled = ?,
 		    encrypted_key = ?, iv = ?, auth_tag = ?,
 		    monthly_request_cap = ?, monthly_token_cap = ?
 		WHERE id = ?`,
-		in.Platform, strings.TrimSpace(in.Label), baseURL, boolInt(enabled),
+		in.Platform, strings.TrimSpace(in.Label), groupLabelStored(in), baseURL, boolInt(enabled),
 		encrypted, iv, tag, capStored(in.MonthlyRequestCap), capStored(in.MonthlyTokenCap), id)
 	if err != nil {
 		return web.Fail(err)

@@ -508,14 +508,14 @@ func TestMaxTokensClampPerModel(t *testing.T) {
 	}
 	res := textgapService(store).Chat(context.Background(),
 		[]byte(`{"model":"auto","max_tokens":999999,"messages":[{"role":"user","content":"hi"}]}`))
-	if res.Status != 200 || len(seen) != 2 {
+	if res.Status != 200 || len(seen) != 12 { // 429: 10 reintentos, luego failover
 		t.Fatalf("status %d seen %d %s", res.Status, len(seen), res.Body)
 	}
 	if seen[0]["max_tokens"] != float64(128000) {
 		t.Fatalf("tokenharbor hop max %v, want builtin cap 128000", seen[0]["max_tokens"])
 	}
-	if seen[1]["max_tokens"] != float64(4096) {
-		t.Fatalf("failover hop max %v, want model cap 4096", seen[1]["max_tokens"])
+	if seen[11]["max_tokens"] != float64(4096) {
+		t.Fatalf("failover hop max %v, want model cap 4096", seen[11]["max_tokens"])
 	}
 	// No max_tokens from the client: TokenHarbor default 32000,
 	// like the gateway itself; a model with no default anywhere

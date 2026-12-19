@@ -82,13 +82,13 @@ func TestGoogleBadKeyAnd429Failover(t *testing.T) {
 		{ID: 2, Platform: "google", EncryptedKey: "good-key", BaseURL: &base},
 	}}}
 	res := testService(store).Chat(context.Background(), []byte(`{"model":"gemini-2.5-flash","messages":[]}`))
-	if res.Status != 200 || calls != 2 || store.cooldowns != 1 {
+	if res.Status != 200 || calls != 12 || store.cooldowns != 1 { // 429: 10 reintentos misma key, luego la otra
 		t.Fatalf("status %d calls %d cooldowns %d body %s", res.Status, calls, store.cooldowns, res.Body)
 	}
 	// Non-ASCII key never reaches the upstream.
 	store.keys[1] = []Key{{ID: 3, Platform: "google", EncryptedKey: "AIza-\u2026", BaseURL: &base}}
 	res = testService(store).Chat(context.Background(), []byte(`{"model":"gemini-2.5-flash","messages":[]}`))
-	if res.Status != 502 || calls != 2 || !strings.Contains(string(res.Body), "non-ASCII") {
+	if res.Status != 502 || calls != 12 || !strings.Contains(string(res.Body), "non-ASCII") {
 		t.Fatalf("ascii guard: status %d calls %d body %s", res.Status, calls, res.Body)
 	}
 }
