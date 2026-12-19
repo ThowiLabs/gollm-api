@@ -166,6 +166,41 @@ func matchKnown(catalog []knownModel, id string) *knownModel {
 	return best
 }
 
+// providerDisplayName: nombre visible del provider de la clave
+// (custom editable u host; plataforma normal, su nombre).
+func providerDisplayName(k keyRow) string {
+	if k.Platform == "custom" {
+		return customProviderName(k)
+	}
+	return platformName(k.Platform)
+}
+
+// discoveryTarget resuelve base URL y Bearer para GET /models de
+// cualquier provider: la base_url de la clave manda; si no, la de
+// la plataforma registrada. Cloudflare guarda account_id:token y
+// su base es plantilla {account}. Solo listado de modelos: no
+// gasta cuota de chat.
+func discoveryTarget(k keyRow, plain string) (base, bearer string, err error) {
+	base = strings.TrimSuffix(strings.TrimSpace(k.BaseURL), "/")
+	bearer = plain
+	if base == "" {
+		platform, ok := llmapi.Platforms[k.Platform]
+		if !ok || platform.BaseURL == "" {
+			return "", "", fmt.Errorf("esta plataforma no tiene endpoint de modelos conocido; Revisar modelos es para providers de chat y custom")
+		}
+		base = strings.TrimSuffix(platform.BaseURL, "/")
+	}
+	if strings.Contains(base, "{account}") {
+		account, token, found := strings.Cut(plain, ":")
+		if !found || account == "" || token == "" {
+			return "", "", fmt.Errorf("la clave de Cloudflare debe ser account_id:api_token")
+		}
+		base = strings.Replace(base, "{account}", account, 1)
+		bearer = token
+	}
+	return base, bearer, nil
+}
+
 func loadCustomKey(r *web.Request) (keyRow, string, *web.Response) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
@@ -185,9 +220,6 @@ func loadCustomKey(r *web.Request) (keyRow, string, *web.Response) {
 		return keyRow{}, "", web.Fail(err)
 	}
 	k.Enabled = enabled == 1
-	if k.Platform != "custom" {
-		return keyRow{}, "", jsonError(http.StatusBadRequest, "Verificar modelos es solo para providers custom.")
-	}
 	plain, err := freellmdb.DecryptSecret(k.encrypted, k.iv, k.tag)
 	if err != nil {
 		return keyRow{}, "", jsonError(http.StatusBadRequest, "La clave no descifra con la clave de cifrado actual.")
@@ -205,7 +237,11 @@ func DiscoverModels(r *web.Request) *web.Response {
 	if denied != nil {
 		return denied
 	}
-	upstream, err := fetchUpstreamModels(r, k.BaseURL, plain)
+	base, bearer, err := discoveryTarget(k, plain)
+	if err != nil {
+		return jsonError(http.StatusBadRequest, err.Error())
+	}
+	upstream, err := fetchUpstreamModels(r, base, bearer)
 	if err != nil {
 		return jsonError(http.StatusBadGateway, err.Error())
 	}
@@ -213,7 +249,7 @@ func DiscoverModels(r *web.Request) *web.Response {
 		SELECT model_id, display_name, COALESCE(size_label,''), intelligence_rank, speed_rank,
 			COALESCE(rpm_limit,0), COALESCE(rpd_limit,0), COALESCE(tpm_limit,0), COALESCE(tpd_limit,0),
 			COALESCE(context_window,0), supports_vision, supports_tools
-		FROM models WHERE platform != 'custom' AND enabled = 1`)
+		FROM models WHERE enabled = 1`)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -230,8 +266,13 @@ func DiscoverModels(r *web.Request) *web.Response {
 		catalog = append(catalog, m)
 	}
 	imported := map[string]bool{}
-	irows, err := db.From(r).QueryContext(r,
-		"SELECT model_id FROM models WHERE platform = 'custom' AND key_id = ?", k.ID)
+	importedQuery := "SELECT model_id FROM models WHERE platform = ? AND endpoint_scope = ''"
+	importedArgs := []any{k.Platform}
+	if k.Platform == "custom" {
+		importedQuery = "SELECT model_id FROM models WHERE platform = 'custom' AND key_id = ?"
+		importedArgs = []any{k.ID}
+	}
+	irows, err := db.From(r).QueryContext(r, importedQuery, importedArgs...)
 	if err == nil {
 		for irows.Next() {
 			var mid string
@@ -271,7 +312,7 @@ func DiscoverModels(r *web.Request) *web.Response {
 		}
 		out = append(out, d)
 	}
-	return web.JSON(map[string]any{"ok": true, "provider": customProviderName(k), "models": out})
+	return web.JSON(map[string]any{"ok": true, "provider": providerDisplayName(k), "models": out})
 }
 
 type importModel struct {
@@ -305,7 +346,18 @@ func ImportModels(r *web.Request) *web.Response {
 	if err != nil || json.Unmarshal(raw, &payload) != nil || len(payload.Models) == 0 {
 		return jsonError(http.StatusBadRequest, "Selecciona al menos un modelo.")
 	}
-	scope := strings.TrimSuffix(strings.TrimSpace(k.BaseURL), "/")
+	// Custom: el modelo pertenece a ese provider (key_id +
+	// endpoint_scope=URL base). Plataforma normal: fila de
+	// catálogo compartida (sin key_id, scope vacío), enrutable
+	// con cualquier key sana de la plataforma.
+	scope := ""
+	var keyID any
+	sizeLabel := ""
+	if k.Platform == "custom" {
+		scope = strings.TrimSuffix(strings.TrimSpace(k.BaseURL), "/")
+		keyID = k.ID
+		sizeLabel = "Custom"
+	}
 	inserted, updated := 0, 0
 	for _, m := range payload.Models {
 		m.ID = strings.TrimSpace(m.ID)
@@ -325,17 +377,17 @@ func ImportModels(r *web.Request) *web.Response {
 		}
 		var existingID int64
 		err := db.From(r).QueryRowContext(r,
-			"SELECT id FROM models WHERE platform = 'custom' AND model_id = ? AND endpoint_scope = ?",
-			m.ID, scope).Scan(&existingID)
+			"SELECT id FROM models WHERE platform = ? AND model_id = ? AND endpoint_scope = ?",
+			k.Platform, m.ID, scope).Scan(&existingID)
 		if err == sql.ErrNoRows {
 			res, err := db.From(r).ExecContext(r, `
 				INSERT INTO models
 					(platform, model_id, display_name, intelligence_rank, speed_rank, size_label,
 					 rpm_limit, rpd_limit, tpm_limit, tpd_limit, context_window, enabled,
 					 supports_vision, key_id, supports_tools, source, endpoint_scope)
-				VALUES ('custom', ?, ?, 50, 5, 'Custom', ?, ?, ?, ?, ?, 1, ?, ?, ?, 'user', ?)`,
-				m.ID, name, nullIfZero(m.RPM), nullIfZero(m.RPD), nullIfZero(m.TPM), nullIfZero(m.TPD),
-				nullIfZero(m.ContextWindow), vision, k.ID, tools, scope)
+				VALUES (?, ?, ?, 50, 5, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, 'user', ?)`,
+				k.Platform, m.ID, name, sizeLabel, nullIfZero(m.RPM), nullIfZero(m.RPD), nullIfZero(m.TPM), nullIfZero(m.TPD),
+				nullIfZero(m.ContextWindow), vision, keyID, tools, scope)
 			if err != nil {
 				return web.Fail(err)
 			}
@@ -346,7 +398,7 @@ func ImportModels(r *web.Request) *web.Response {
 		} else {
 			if _, err := db.From(r).ExecContext(r, `
 				UPDATE models SET display_name = ?, context_window = ?, key_id = ?, enabled = 1
-				WHERE id = ?`, name, nullIfZero(m.ContextWindow), k.ID, existingID); err != nil {
+				WHERE id = ?`, name, nullIfZero(m.ContextWindow), keyID, existingID); err != nil {
 				return web.Fail(err)
 			}
 			updated++
@@ -368,7 +420,7 @@ func ImportModels(r *web.Request) *web.Response {
 			return web.Fail(err)
 		}
 	}
-	return web.JSON(map[string]any{"ok": true, "inserted": inserted, "updated": updated, "provider": customProviderName(k)})
+	return web.JSON(map[string]any{"ok": true, "inserted": inserted, "updated": updated, "provider": providerDisplayName(k)})
 }
 
 func nullIfZero(v int64) any {

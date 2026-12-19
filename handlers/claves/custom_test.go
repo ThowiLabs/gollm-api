@@ -97,3 +97,39 @@ func TestMatchKnown(t *testing.T) {
 		t.Fatal(got.DisplayName)
 	}
 }
+
+func TestDiscoveryTargetAllProviders(t *testing.T) {
+	// Plataforma normal: base registrada + Bearer tal cual.
+	base, bearer, err := discoveryTarget(keyRow{Platform: "groq"}, "gsk-test")
+	if err != nil || base != "https://api.groq.com/openai/v1" || bearer != "gsk-test" {
+		t.Fatalf("groq: %q %q %v", base, bearer, err)
+	}
+	// La base_url de la clave manda sobre la registrada.
+	base, _, err = discoveryTarget(keyRow{Platform: "groq", BaseURL: "http://127.0.0.1:9999/v1/"}, "k")
+	if err != nil || base != "http://127.0.0.1:9999/v1" {
+		t.Fatalf("override: %q %v", base, err)
+	}
+	// Cloudflare: plantilla {account} y Bearer = solo el token.
+	base, bearer, err = discoveryTarget(keyRow{Platform: "cloudflare"}, "acct123:tok-abc")
+	if err != nil || bearer != "tok-abc" || !strings.Contains(base, "/accounts/acct123/") {
+		t.Fatalf("cloudflare: %q %q %v", base, bearer, err)
+	}
+	// Custom: su URL base.
+	base, _, err = discoveryTarget(keyRow{Platform: "custom", BaseURL: "https://api.numes.ai/api/v1"}, "k")
+	if err != nil || base != "https://api.numes.ai/api/v1" {
+		t.Fatalf("custom: %q %v", base, err)
+	}
+	// Plataforma de búsqueda sin endpoint de modelos: error claro.
+	if _, _, err = discoveryTarget(keyRow{Platform: "tavily"}, "k"); err == nil {
+		t.Fatal("tavily debería dar error claro")
+	}
+}
+
+func TestRevisarModelosEnTodoProvider(t *testing.T) {
+	keys := []keyRow{{ID: 7, Platform: "groq", Label: "principal", Status: "healthy",
+		Enabled: true, Decrypts: true, Masked: "gsk_...abcd"}}
+	html := page("tok", groupKeys(keys), keys, "groq", "", "")
+	if !strings.Contains(html, "Revisar modelos") || !strings.Contains(html, `data-modelos="7"`) {
+		t.Fatal("el drill de groq no lleva botón Revisar modelos")
+	}
+}

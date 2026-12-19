@@ -455,6 +455,18 @@ func drillView(platform string, groups []group, keys []keyRow, provider string) 
 		html.EscapeString(platform), html.EscapeString(g.Kind), countsLine(g),
 		html.EscapeString(platform)))
 	b.WriteString(signupLink(platform))
+	if len(mine) > 0 {
+		// «Revisar modelos» del provider: usa la primera key sana
+		// (habilitada y que descifra); si ninguna, la primera.
+		probe := mine[0]
+		for _, k := range mine {
+			if k.Enabled && k.Decrypts {
+				probe = k
+				break
+			}
+		}
+		b.WriteString(fmt.Sprintf(`<button type="button" class="btn" data-modelos="%d"><i data-lucide="search"></i>Revisar modelos</button>`, probe.ID))
+	}
 	if platform == "google" {
 		b.WriteString(`<p class="muted">Pega tu API key de Google AI Studio: los modelos Gemini free del catálogo (Flash, Flash-Lite, Gemma y previews) ya traen los límites free rpm/rpd/tpm del original y la ventana diaria de Pacífico.</p>`)
 	}
@@ -496,13 +508,11 @@ func drillView(platform string, groups []group, keys []keyRow, provider string) 
 	return b.String()
 }
 
-// customActions: solo en providers custom, verificar/descubrir
-// modelos reales del endpoint.
+// customActions: «Revisar modelos» en TODOS los providers
+// (plataformas normales y custom): lista los modelos reales del
+// endpoint con esta key, detecta free y propone importar.
 func customActions(k keyRow) string {
-	if k.Platform != "custom" {
-		return ""
-	}
-	return fmt.Sprintf(`<button type="button" class="btn-ghost" data-modelos="%d"><i data-lucide="search"></i>Verificar modelos</button>`, k.ID)
+	return fmt.Sprintf(`<button type="button" class="btn-ghost" data-modelos="%d"><i data-lucide="search"></i>Revisar modelos</button>`, k.ID)
 }
 
 func formView(crear, platform string) string {

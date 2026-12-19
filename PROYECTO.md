@@ -3675,3 +3675,13 @@ retiro de Halogen en el commit de esta sección):
   de generación), la espera nunca cruza el presupuesto total de
   routing y es configurable en Ajustes (`gollm_429_retries`,
   vacío = 10, 0 = apagado, máximo 10).
+
+- **«Revisar modelos» en todos los providers** (precisión del
+  dueño): el botón vive en el detalle de cada provider de Claves
+  API y en cada clave, no solo en custom. Usa una key sana del
+  provider, GET {base}/models (base_url de la clave o la
+  registrada de la plataforma; Cloudflare resuelve su plantilla
+  {account}), detecta free por patrón, cruza con el catálogo y
+  propone importar de un clic. Solo listado de modelos: no gasta
+  cuota de chat. Importar en plataforma normal crea la fila de
+  catálogo compartida (sin key_id); en custom, la del provider.
