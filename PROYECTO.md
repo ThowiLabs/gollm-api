@@ -2928,3 +2928,51 @@ severidad, todos con test de regresión
   formulario de Modelos solo permite el toggle Habilitado (límites
   y contexto de solo lectura); Modelos de perfil pide IDs numéricos
   crudos que el dueño no conoce.
+
+## 36. Tema Material oscuro experimental y dashboard legible (2026-12-19)
+
+Experimental por orden del dueño: se deja corriendo para que lo vea
+y, si no le gusta, se revierte este commit y se vuelve al de la
+auditoría de texto (§35) sin tocar nada más.
+
+- **Qué permite Halogen** (evidencia: `go doc` del módulo instalado
+  y el stub/contrato CSS oficial v1): tema por tokens de diseño
+  (`theme.css` con `:root`/`.dark`, `--radius`, `--elevation-*`,
+  alturas de control/nav, superficies y semánticos), reglas sobre
+  hooks congelados `data-halogen-*` (button, card, stat, widget,
+  navigation-item, badge, table, modal…), `Colors()` que deriva la
+  paleta claro/oscuro desde colores de marca con contraste
+  garantizado, `ThemePreset` embebido servido en
+  `/vendor/<id>/theme.css`, densidad, tipografía, dark por defecto
+  o forzado, layout del dashboard por columnas responsive y spans,
+  stats con icono/color/descripción/sparkline y poll. Lo que no da
+  sin un asset module React propio es cambiar la estructura de los
+  componentes: una card con barra de progreso real y layout libre
+  sería un widget `Custom` con componente React del host, o una
+  página propia como el playground.
+- **Aplicado**: preset `gollm-material` (`admin/theme.go` +
+  `admin/theme/dist/theme.css`, embebido, sin CDN) con superficies
+  tonales verdes de la identidad (fondo `#10130f`, card `#1a2018`,
+  lima `#a3e635` como primario vía `Colors()`), radio 1 rem,
+  elevaciones Material, controles y nav más altos, botones y
+  navegación en píldora con elevación al pasar, cards/stats con
+  radio 1.25 rem y sombra sin borde duro, tablas con cabecera
+  tonal, modales con la elevación mayor. Oscuro por defecto como
+  las páginas propias, switcher disponible; variante clara lima
+  definida. Tipografía: se queda Inter del renderer (sin CDN por
+  RULES; embeber una fuente queda como opción si el dueño la pide).
+- **Dashboard**: rejilla de 2 columnas en pantallas anchas
+  (Resumen a todo el ancho; Mejores modelos y TokenHarbor lado a
+  lado, este último con poll de 1 min). Stats con icono y color.
+  La card TokenHarbor ya no lista todos los modelos vigentes ni
+  repite ruido: valor corto (`37%`, «sin activar»), color por uso
+  (verde <70 %, ámbar <90 %, rojo agotada), descripción con barra,
+  reinicio, conteo de modelos `:free` vigentes y Pass. La clave
+  unificada muestra los endpoints. Mejores modelos, descripción
+  corta.
+- **Verificación**: `go vet ./...` limpio, tests de admin/llmapi/
+  playground verdes; en vivo con copia + mock **41/41 checks**
+  (la batería de §35 más tema enlazado en `/admin` y
+  `/vendor/gollm-material/theme.css` 200 con los tokens). Sin
+  navegador headless: no es verificación visual; el aspecto lo
+  juzga el dueño en 127.0.0.1:8099.

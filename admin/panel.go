@@ -53,6 +53,11 @@ func Panel() *halogen.Panel[models.User] {
 		BrandLogoCollapsed("/favicon.svg").BrandLogoHeight("2rem").
 		Favicon("/favicon.svg").TouchIcon("/favicon.svg").
 		Locale("es").Translations("es", spanish).
+		// Tema Material oscuro experimental (§36): preset de tokens
+		// + lima de la identidad; oscuro por defecto como las
+		// páginas propias, con el switcher disponible.
+		ThemePreset(materialTheme()).
+		DefaultThemeMode(schema.ThemeModeDark).
 		FormattingLocale("es-MX").Timezone("America/Mexico_City").
 		WithoutLogin().
 		Dashboards(HomeDashboard()).

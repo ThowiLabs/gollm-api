@@ -41,17 +41,24 @@ func (Overview) Content(ctx context.Context, _ *widgets.Context[models.User, str
 
 	return widgets.NewStatsOverview(
 		widgets.NewStat("Modelos habilitados", modelsEnabled).
+			Icon(schema.IconBot).Color(schema.ColorPrimary).
 			Description(fmt.Sprintf("de %d en el catálogo", modelsTotal)).
 			URL("/admin/models"),
 		widgets.NewStat("Claves API", keysEnabled).
+			Icon(schema.IconKeyRound).
 			Description(fmt.Sprintf("habilitadas de %d guardadas", keysTotal)).
 			URL("/admin/api-keys"),
 		widgets.NewStat("Peticiones hoy", requestsToday).
-			Description("vía /v1, registradas en requests"),
+			Icon(schema.IconActivity).
+			Description("vía /v1, registradas en requests").
+			URL("/uso"),
 		widgets.NewStat("Tokens hoy", tokensToday).
-			Description("entrada + salida"),
+			Icon(schema.IconCoins).
+			Description("entrada + salida").
+			URL("/uso"),
 		widgets.NewStat("Clave unificada", freellmdb.MaskKey(unified)).
-			Description("Bearer para /v1 · revelar o regenerar con tu contraseña"),
+			Icon(schema.IconKey).Color(schema.ColorPrimary).
+			Description("POST /v1/chat/completions · /v1/responses · /v1/messages · /v1/embeddings"),
 	), nil
 }
 
@@ -110,6 +117,7 @@ func (BestModels) Content(ctx context.Context, _ *widgets.Context[models.User, s
 	if len(best) == 0 {
 		return widgets.NewStatsOverview(
 			widgets.NewStat("Mejores modelos", "—").
+				Icon(schema.IconTrophy).
 				Description("sin peticiones en 7 días: usa /v1 y aquí saldrán las estrellas"),
 		), nil
 	}
@@ -121,7 +129,8 @@ func (BestModels) Content(ctx context.Context, _ *widgets.Context[models.User, s
 		}
 		stats = append(stats, widgets.NewStat(name,
 			fmt.Sprintf("%s %.1f", llmapi.Stars(b.Rating), b.Rating.Score)).
-			Description(fmt.Sprintf("%s · %d peticiones 7d · %.0f ms media",
+			Icon(schema.IconTrophy).Color(schema.ColorWarning).
+			Description(fmt.Sprintf("%s · %d pet. 7d · %.0f ms",
 				b.Platform, b.Rating.Requests, b.Rating.AvgLatencyMs)).
 			URL("/admin/models"))
 	}
@@ -147,6 +156,7 @@ func (TokenHarborAllowance) Content(ctx context.Context, _ *widgets.Context[mode
 	if len(keys) == 0 {
 		return widgets.NewStatsOverview(
 			widgets.NewStat("TokenHarbor", "—").
+				Icon(schema.IconGauge).
 				Description("sin claves de TokenHarbor: añade una en Claves API y aquí verás tu cupo gratuito de 7 días").
 				URL("/admin/api-keys"),
 		), nil
@@ -164,6 +174,7 @@ func (TokenHarborAllowance) Content(ctx context.Context, _ *widgets.Context[mode
 		status := svc.TokenHarborAllowanceFor(ctx, key)
 		if status.Allowance == nil {
 			stats = append(stats, widgets.NewStat("TokenHarbor · "+label, "sin datos").
+				Icon(schema.IconGauge).Color(schema.ColorDanger).
 				Description("no se pudo leer la allowance: "+status.Err).
 				URL("/admin/api-keys"))
 			continue
@@ -171,33 +182,45 @@ func (TokenHarborAllowance) Content(ctx context.Context, _ *widgets.Context[mode
 		a := status.Allowance
 		llmapi.DBStore{}.SyncTokenHarbor(ctx, a.Models)
 
-		value := fmt.Sprintf("%d%% free usado", a.UsedPct)
-		if blocked, _ := a.FreeBlocked(); blocked {
-			value = fmt.Sprintf("%d%% free · agotada", a.UsedPct)
-		} else if !a.Activated {
-			value = "ventana sin activar"
+		// Valor corto y color por nivel de uso; la descripción lleva
+		// solo barra, reinicio y conteos (la lista completa de
+		// modelos vigentes vive en Modelos, no en la card).
+		blocked, why := a.FreeBlocked()
+		value := fmt.Sprintf("%d%%", a.UsedPct)
+		color := schema.ColorSuccess
+		switch {
+		case blocked || a.UsedPct >= 90:
+			color = schema.ColorDanger
+		case a.UsedPct >= 70:
+			color = schema.ColorWarning
 		}
-		parts := []string{llmapi.AllowanceBar(a.UsedPct)}
+		if !a.Activated && !blocked {
+			value = "sin activar"
+			color = schema.ColorGray
+		}
+		parts := []string{llmapi.AllowanceBar(a.UsedPct) + " cupo free 7 días"}
 		if reset, ok := a.ResetTime(); ok {
 			parts = append(parts, "se reinicia "+llmapi.FormatCountdown(time.Now(), reset))
 		} else if !a.Activated {
-			parts = append(parts, "la ventana de 7 días empieza con tu primera petición free")
+			parts = append(parts, "la ventana empieza con tu primera petición free")
 		}
 		if len(a.Models) > 0 {
-			parts = append(parts, "vigentes: "+strings.Join(a.Models, ", "))
+			parts = append(parts, fmt.Sprintf("%d modelos :free vigentes", len(a.Models)))
 		}
 		if a.OnPlan && a.PlanName != nil {
-			pass := fmt.Sprintf("%s %d%% usado", *a.PlanName, a.PlanUsedPct)
+			pass := fmt.Sprintf("%s: %d%% usado", *a.PlanName, a.PlanUsedPct)
 			if a.PlanExhausted {
-				pass += " · agotado"
+				pass += " (agotado)"
 			}
 			parts = append(parts, pass)
 		}
-		if blocked, why := a.FreeBlocked(); blocked {
+		if blocked {
 			parts = append(parts, why)
 		}
 		stats = append(stats, widgets.NewStat("TokenHarbor · "+label, value).
+			Icon(schema.IconGauge).Color(color).
 			Description(strings.Join(parts, " · ")).
+			DescriptionColor(color).
 			URL("/admin/models"))
 	}
 	return widgets.NewStatsOverview(stats...), nil
@@ -211,10 +234,12 @@ func HomeDashboard() *halogen.Dashboard[models.User, struct{}] {
 		NavigationLabel("Panel").
 		NavigationIcon(schema.IconLayoutDashboard).
 		NavigationSort(0).
+		ResponsiveColumns(schema.NewResponsive(1).From(schema.ContainerSizeLG, 2)).
 		Widgets(
-			widgets.New[models.User, struct{}, *widgets.StatsOverview](Overview{}),
+			widgets.New[models.User, struct{}, *widgets.StatsOverview](Overview{}).ColumnSpanFull(),
 			widgets.New[models.User, struct{}, *widgets.StatsOverview](BestModels{}),
-			widgets.New[models.User, struct{}, *widgets.StatsOverview](TokenHarborAllowance{}),
+			widgets.New[models.User, struct{}, *widgets.StatsOverview](TokenHarborAllowance{}).
+				Poll(time.Minute),
 		).
 		HeaderActions(
 			action.NewPageAction[models.User, struct{}](RevealUnifiedKey{}),

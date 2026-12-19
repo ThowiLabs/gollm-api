@@ -1,0 +1,129 @@
+/*
+ * Tema Material oscuro de GoLLM-API (experimental): overrides de los
+ * tokens de diseño de Halogen (contrato v1) y reglas sobre los hooks
+ * data-halogen-* congelados. Se capa sobre la hoja del renderer con
+ * ThemePreset; los colores de marca (lima) los deriva Colors() en
+ * panel.go después de esta hoja, así que aquí no se fija --primary.
+ * Superficies tonales verdes como las páginas propias (playground,
+ * uso, datos): fondo #10130f, lima #a3e635.
+ */
+
+:root {
+    --radius: 1rem;
+    --control-h: 2.75rem;
+    --control-h-sm: 2.25rem;
+    --control-h-lg: 3.25rem;
+    --nav-item-h: 2.75rem;
+    --row-h: 3rem;
+    --duration-fast: 120ms;
+    --duration-base: 200ms;
+    --duration-slow: 320ms;
+    --elevation-xs: 0 1px 2px rgb(0 0 0 / 0.08), 0 1px 3px 1px rgb(0 0 0 / 0.06);
+    --elevation-sm: 0 1px 2px rgb(0 0 0 / 0.10), 0 2px 6px 2px rgb(0 0 0 / 0.08);
+    --elevation-md: 0 4px 8px 3px rgb(0 0 0 / 0.10), 0 1px 3px rgb(0 0 0 / 0.12);
+    --elevation-lg: 0 8px 12px 6px rgb(0 0 0 / 0.10), 0 4px 4px rgb(0 0 0 / 0.12);
+    /* Claro: misma familia lima, superficies tonales pálidas. */
+    --background: #f4f7ef;
+    --inset: #e9efe0;
+    --card: #ffffff;
+    --popover: #ffffff;
+    --muted: #eef3e6;
+    --secondary: #e3ebda;
+    --accent: #e3ebda;
+    --border: #d7dfcc;
+    --border-strong: #b9c7a8;
+    --input: #a3b18f;
+    --row-hover: #eef3e6;
+    --sidebar: #eef3e6;
+    --sidebar-accent: #dde8cf;
+    --sidebar-border: #d7dfcc;
+}
+
+.dark {
+    --background: #10130f;
+    --inset: #0a0c0a;
+    --card: #1a2018;
+    --card-foreground: #e8ede4;
+    --popover: #232a20;
+    --popover-foreground: #e8ede4;
+    --foreground: #e8ede4;
+    --muted: #232a20;
+    --muted-foreground: #9aa695;
+    --secondary: #2a3327;
+    --secondary-foreground: #d9e6cf;
+    --accent: #2a3327;
+    --accent-foreground: #e8ede4;
+    --border: #2e382b;
+    --border-strong: #3f4d3a;
+    --input: #46543f;
+    --row-hover: #1f271c;
+    --inverse: #e8ede4;
+    --inverse-foreground: #16210a;
+    --overlay: rgb(4 6 4 / 0.64);
+    --sidebar: #12160f;
+    --sidebar-foreground: #c6cfc0;
+    --sidebar-muted: #8b9784;
+    --sidebar-accent: #232a20;
+    --sidebar-accent-foreground: #e8ede4;
+    --sidebar-border: #232a20;
+    --elevation-xs: 0 1px 2px rgb(0 0 0 / 0.32), 0 1px 3px 1px rgb(0 0 0 / 0.24);
+    --elevation-sm: 0 1px 2px rgb(0 0 0 / 0.36), 0 2px 6px 2px rgb(0 0 0 / 0.28);
+    --elevation-md: 0 4px 8px 3px rgb(0 0 0 / 0.36), 0 1px 3px rgb(0 0 0 / 0.40);
+    --elevation-lg: 0 8px 12px 6px rgb(0 0 0 / 0.36), 0 4px 4px rgb(0 0 0 / 0.40);
+}
+
+/* Botones Material 3: píldora, elevación al pasar, etiqueta firme. */
+[data-halogen-button] {
+    border-radius: 999px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    box-shadow: var(--elevation-xs);
+    transition: box-shadow var(--duration-base) ease, background-color var(--duration-fast) ease, transform var(--duration-fast) ease;
+}
+[data-halogen-button]:hover {
+    box-shadow: var(--elevation-sm);
+}
+[data-halogen-button]:active {
+    box-shadow: var(--elevation-xs);
+    transform: translateY(1px);
+}
+
+/* Cards y stats: superficie tonal elevada, radio amplio, sin borde duro. */
+[data-halogen-card],
+[data-halogen-stat],
+[data-halogen-widget] {
+    border-radius: 1.25rem;
+}
+[data-halogen-card],
+[data-halogen-stat] {
+    box-shadow: var(--elevation-sm);
+    border-color: transparent;
+}
+
+/* Navegación: item activo en píldora, como el drawer de Material. */
+[data-halogen-navigation-item] {
+    border-radius: 999px;
+    font-weight: 500;
+}
+
+/* Badges en píldora y tablas con cabecera tonal. */
+[data-halogen-badge] {
+    border-radius: 999px;
+    font-weight: 600;
+}
+[data-halogen-table] {
+    border-radius: 1rem;
+}
+[data-halogen-table-header] {
+    background-color: var(--muted);
+    font-weight: 600;
+    letter-spacing: 0.02em;
+}
+
+/* Modales y sheets con la elevación mayor. */
+[data-halogen-modal],
+[data-halogen-sheet],
+[data-halogen-toast] {
+    border-radius: 1.5rem;
+    box-shadow: var(--elevation-lg);
+}
