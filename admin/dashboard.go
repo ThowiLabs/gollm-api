@@ -143,13 +143,13 @@ func (BestModels) Content(ctx context.Context, _ *widgets.Context[models.User, s
 
 // tokenHarborCard es una card del elemento gollm-tokenharbor
 // (admin/elements): etiqueta, valor corto, % para la barra real
-// (nil cuando no hay cupo que dibujar), color por nivel de uso y
+// (nil cuando no hay cupo que dibujar), nivel de uso y
 // el detalle en texto limpio.
 type tokenHarborCard struct {
 	Label  string `json:"label"`
 	Value  string `json:"value"`
 	Pct    *int   `json:"pct"`
-	Color  string `json:"color"`
+	Level  string `json:"level"`
 	Detail string `json:"detail"`
 }
 
@@ -161,12 +161,14 @@ type tokenHarborCards struct {
 
 func (tokenHarborCards) Component() string { return "TokenHarborCards" }
 
-// Colores por nivel de uso, los mismos de marca del tema (§36).
+// Niveles de uso; el color de cada uno vive en la hoja del
+// tema (clases g-th-value-*/g-th-fill-*), no viaja como hex
+// porque la CSP del panel bloquea estilos inline (§38).
 const (
-	usageOK     = "#65a30d"
-	usageWarn   = "#d97706"
-	usageDanger = "#dc2626"
-	usageGray   = "#6b7563"
+	usageOK     = "ok"
+	usageWarn   = "warn"
+	usageDanger = "danger"
+	usageGray   = "gray"
 )
 
 // TokenHarborAllowance is the "TokenHarbor" widget: per enabled
@@ -209,7 +211,7 @@ func (TokenHarborAllowance) Content(ctx context.Context, _ *widgets.Context[mode
 			cards = append(cards, tokenHarborCard{
 				Label:  label,
 				Value:  "sin datos",
-				Color:  usageDanger,
+				Level:  usageDanger,
 				Detail: "no se pudo leer la allowance: " + status.Err,
 			})
 			continue
@@ -257,7 +259,7 @@ func (TokenHarborAllowance) Content(ctx context.Context, _ *widgets.Context[mode
 			Label:  label,
 			Value:  value,
 			Pct:    &pct,
-			Color:  color,
+			Level:  color,
 			Detail: strings.Join(parts, " · "),
 		})
 	}

@@ -6,34 +6,11 @@
 // import map del panel (@halogenhq/core/registry es externo).
 import { registerHalogenElement } from '@halogenhq/core/registry';
 
-const style = document.createElement('style');
-style.textContent = `
-gollm-tokenharbor, gollm-endpoints { display: block; }
-.g-th { display: flex; flex-direction: column; gap: 1rem; }
-.g-th-card { display: flex; flex-direction: column; gap: 0.45rem; }
-.g-th-head { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
-.g-th-label { font-size: 0.875rem; color: var(--muted-foreground); overflow-wrap: anywhere; }
-.g-th-value { font-size: 1.5rem; font-weight: 700; line-height: 1.1; white-space: nowrap; }
-.g-th-bar { height: 0.625rem; border-radius: 999px; background: var(--muted); overflow: hidden; }
-.g-th-fill { height: 100%; border-radius: 999px; transition: width 0.4s ease; }
-.g-th-detail { font-size: 0.875rem; color: var(--muted-foreground); }
-.g-th-empty { font-size: 0.875rem; color: var(--muted-foreground); }
-.g-ep { display: flex; flex-direction: column; gap: 0.9rem; }
-.g-ep-note { font-size: 0.875rem; color: var(--muted-foreground); margin: 0; }
-.g-ep-label { font-size: 0.875rem; font-weight: 600; margin-bottom: 0.35rem; }
-.g-ep-row { display: flex; gap: 0.5rem; align-items: stretch; }
-.g-ep-code { flex: 1; min-width: 0; margin: 0; padding: 0.65rem 0.85rem; border-radius: 0.75rem;
-  background: var(--inset, var(--muted)); border: 1px solid var(--border);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.875rem;
-  overflow-x: auto; white-space: nowrap; }
-.g-ep-copy { flex: none; display: inline-flex; align-items: center; gap: 0.4rem;
-  padding: 0 1rem; border-radius: 999px; border: 1px solid var(--border);
-  background: var(--secondary); color: var(--secondary-foreground, var(--foreground));
-  font: inherit; font-size: 0.875rem; font-weight: 600; cursor: pointer; }
-.g-ep-copy:hover { filter: brightness(1.08); }
-.g-ep-copy svg { width: 1rem; height: 1rem; }
-`;
-document.head.append(style);
+// Los estilos de estos elementos viven en la hoja del tema
+// (admin/theme/dist/theme.css, servida same-origin): la CSP
+// del panel bloquea <style> inyectados en runtime y estilos
+// inline, así que aquí no va ninguno; el nivel de uso y el
+// ancho de la barra viajan como clases y atributos SVG.
 
 const copyIcon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>';
 
@@ -89,21 +66,33 @@ class TokenHarborCards extends HTMLElement {
             const box = el('div', 'g-th-card');
             const head = el('div', 'g-th-head');
             head.append(el('span', 'g-th-label', card.label));
-            const value = el('span', 'g-th-value', card.value);
-            if (card.color) value.style.color = card.color;
+            const level = card.level || 'gray';
+            const value = el('span', 'g-th-value g-th-value-' + level, card.value);
             head.append(value);
             box.append(head);
             if (typeof card.pct === 'number') {
-                const bar = el('div', 'g-th-bar');
+                const pct = Math.max(0, Math.min(100, card.pct));
+                const ns = 'http://www.w3.org/2000/svg';
+                const bar = document.createElementNS(ns, 'svg');
+                bar.setAttribute('class', 'g-th-bar');
+                bar.setAttribute('viewBox', '0 0 100 10');
+                bar.setAttribute('preserveAspectRatio', 'none');
                 bar.setAttribute('role', 'progressbar');
                 bar.setAttribute('aria-valuemin', '0');
                 bar.setAttribute('aria-valuemax', '100');
-                bar.setAttribute('aria-valuenow', String(card.pct));
+                bar.setAttribute('aria-valuenow', String(pct));
                 bar.setAttribute('aria-label', 'Cupo free de 7 días usado');
-                const fill = el('div', 'g-th-fill');
-                fill.style.width = Math.max(0, Math.min(100, card.pct)) + '%';
-                if (card.color) fill.style.background = card.color;
-                bar.append(fill);
+                const track = document.createElementNS(ns, 'rect');
+                track.setAttribute('class', 'g-th-track');
+                track.setAttribute('width', '100');
+                track.setAttribute('height', '10');
+                track.setAttribute('rx', '5');
+                const fill = document.createElementNS(ns, 'rect');
+                fill.setAttribute('class', 'g-th-fill-' + level);
+                fill.setAttribute('width', String(pct));
+                fill.setAttribute('height', '10');
+                fill.setAttribute('rx', '5');
+                bar.append(track, fill);
                 box.append(bar);
             }
             if (card.detail) box.append(el('div', 'g-th-detail', card.detail));

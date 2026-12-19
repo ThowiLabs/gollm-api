@@ -3031,3 +3031,31 @@ separado y revertible:
   ThinkPad: verificación de markup/props, no visual; el aspecto
   lo juzga el dueño en 127.0.0.1:8099. Sin gasto de cuota (la
   allowance de TokenHarbor es lectura).
+
+## 38. CSP bloqueaba los estilos del widget del dashboard (2026-12-19)
+
+El dueño vio el diseño mal y la consola lo explicó:
+`Applying inline style violates CSP directive style-src-elem
+'self' 'nonce-...'` en `elements.js`. Causa raíz: el módulo de
+elementos custom (§37) creaba un elemento `<style>` en runtime
+y lo añadía al head, y además fijaba color y ancho de la barra
+con estilos inline (`element.style.*`). La CSP del panel solo
+admite hojas same-origin o con nonce, así que el navegador
+bloqueaba la hoja entera: barra, bloque de endpoints y botones
+copiar se pintaban sin estilo.
+
+Corrección sin tocar la CSP (nada de `unsafe-inline`):
+
+- Las reglas `.g-th-*`/`.g-ep-*` viven ahora en la hoja del
+  tema (`admin/theme/dist/theme.css`), servida same-origin por
+  Halogen junto al resto del tema Material, que ya viajaba así
+  y no dependía de estilos inline.
+- El nivel de uso viaja como clase (`ok`/`warn`/`danger`/
+  `gray`, campo `level` en el contrato del widget) y el color
+  lo pone la hoja; el ancho de la barra es un `rect` SVG con
+  atributo `width`, no un estilo.
+- Test permanente `TestDashboardElementsSinEstilosInline`
+  (`admin/csp_test.go`): el módulo no puede crear `<style>`,
+  usar `.style.` ni `style=`, y la hoja del tema debe definir
+  las clases de los elementos.
+

@@ -127,3 +127,41 @@
     border-radius: 1.5rem;
     box-shadow: var(--elevation-lg);
 }
+
+/* Elementos propios del dashboard (gollm-tokenharbor y
+ * gollm-endpoints): sus estilos viven aquí, en la hoja del tema
+ * servida same-origin, porque la CSP del panel bloquea el
+ * elemento <style> que el módulo inyectaba en runtime
+ * (style-src-elem 'self' + nonce). Nada de estilos inline. */
+gollm-tokenharbor, gollm-endpoints { display: block; }
+.g-th { display: flex; flex-direction: column; gap: 1rem; }
+.g-th-card { display: flex; flex-direction: column; gap: 0.45rem; }
+.g-th-head { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
+.g-th-label { font-size: 0.875rem; color: var(--muted-foreground); overflow-wrap: anywhere; }
+.g-th-value { font-size: 1.5rem; font-weight: 700; line-height: 1.1; white-space: nowrap; }
+.g-th-value-ok { color: #65a30d; }
+.g-th-value-warn { color: #d97706; }
+.g-th-value-danger { color: #dc2626; }
+.g-th-value-gray { color: #6b7563; }
+.g-th-bar { width: 100%; height: 0.625rem; display: block; }
+.g-th-track { fill: var(--muted); }
+.g-th-fill-ok { fill: #65a30d; }
+.g-th-fill-warn { fill: #d97706; }
+.g-th-fill-danger { fill: #dc2626; }
+.g-th-fill-gray { fill: #6b7563; }
+.g-th-detail { font-size: 0.875rem; color: var(--muted-foreground); }
+.g-th-empty { font-size: 0.875rem; color: var(--muted-foreground); }
+.g-ep { display: flex; flex-direction: column; gap: 0.9rem; }
+.g-ep-note { font-size: 0.875rem; color: var(--muted-foreground); margin: 0; }
+.g-ep-label { font-size: 0.875rem; font-weight: 600; margin-bottom: 0.35rem; }
+.g-ep-row { display: flex; gap: 0.5rem; align-items: stretch; }
+.g-ep-code { flex: 1; min-width: 0; margin: 0; padding: 0.65rem 0.85rem; border-radius: 0.75rem;
+  background: var(--inset, var(--muted)); border: 1px solid var(--border);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.875rem;
+  overflow-x: auto; white-space: nowrap; }
+.g-ep-copy { flex: none; display: inline-flex; align-items: center; gap: 0.4rem;
+  padding: 0 1rem; border-radius: 999px; border: 1px solid var(--border);
+  background: var(--secondary); color: var(--secondary-foreground, var(--foreground));
+  font: inherit; font-size: 0.875rem; font-weight: 600; cursor: pointer; }
+.g-ep-copy:hover { filter: brightness(1.08); }
+.g-ep-copy svg { width: 1rem; height: 1rem; }
