@@ -192,13 +192,13 @@ label{font-size:13px; color:var(--muted); display:flex; gap:7px; align-items:cen
 .bubble summary{cursor:pointer; color:var(--faint); font-size:12.5px; font-weight:600}
 .msg-col{display:flex; flex-direction:column; max-width:min(44rem,88%); min-width:0}
 .msg-col .bubble{max-width:100%}
-.msg-actions{display:flex; gap:2px; margin-top:5px; padding:0 4px; opacity:0; transition:opacity .15s}
+.msg-actions{display:flex; gap:2px; margin-top:5px; padding:0 4px; opacity:.62; transition:opacity .15s}
 .row:hover .msg-actions, .msg-actions:focus-within{opacity:1}
 .row.user .msg-actions{justify-content:flex-end}
 .msg-actions button{display:inline-flex; align-items:center; justify-content:center;
-  width:28px; height:28px; background:transparent; border:0; color:var(--faint);
+  width:28px; height:28px; background:var(--panel2); border:1px solid var(--line); color:var(--muted);
   border-radius:8px; padding:0; cursor:pointer}
-.msg-actions button:hover{color:var(--text); background:rgba(255,255,255,.06)}
+.msg-actions button:hover{color:var(--text); background:var(--panel2); border-color:var(--muted)}
 .msg-actions svg{width:16px; height:16px}
 .editbox{width:min(34rem,80vw)}
 .editbox textarea{width:100%; box-sizing:border-box; background:transparent; color:var(--text);

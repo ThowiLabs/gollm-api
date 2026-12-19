@@ -151,3 +151,19 @@ func TestPlaygroundRenameAndRenderSignedIn(t *testing.T) {
 		t.Fatalf("rename missing status %d body %s", res.Status, res.Body)
 	}
 }
+
+func TestMsgActionsVisiblesEnReposo(t *testing.T) {
+	html := pageHTML
+	for _, want := range []string{
+		".msg-actions{display:flex; gap:2px; margin-top:5px; padding:0 4px; opacity:.62;",
+		".row:hover .msg-actions, .msg-actions:focus-within{opacity:1}",
+		"background:var(--panel2); border:1px solid var(--line); color:var(--muted);",
+	} {
+		if !strings.Contains(html, want) {
+			t.Fatalf("falta CSS de acciones visibles: %s", want)
+		}
+	}
+	if strings.Contains(html, ".msg-actions{display:flex; gap:2px; margin-top:5px; padding:0 4px; opacity:0;") {
+		t.Fatal("acciones invisibles en reposo")
+	}
+}
