@@ -3475,3 +3475,17 @@ API» preseleccionado y la ayuda de pegar la key de AI Studio.
   (`WithoutNavigation()`), del shell propio y del playground.
   Solo superficie visible: recursos, endpoints y tablas siguen
   registrados sin cambios.
+
+- Corrección posterior del combobox (mismo día): elegir proveedor
+  dejaba el selector abierto y los clics en Etiqueta/clave caían
+  en la lista. Causa exacta, reproducida en simulación DOM con el
+  script real: el handler de `focus` del buscador abría la lista y
+  el clic en una opción devolvía el foco al buscador tras cerrar,
+  así que se reabría; abierta, la lista (absoluta) tapaba
+  Etiqueta/Clave. Arreglo: el foco ya no abre (abre al clic, al
+  escribir o ArrowDown), `mousedown` de la opción sin robar foco,
+  al elegir el foco va a Etiqueta, `focusout` cierra al salir del
+  combobox y opciones con `tabindex="-1"`. Test permanente
+  `TestComboboxProveedorFlujoCompleto` (Node + DOM falso) con el
+  flujo completo: escribir «google», elegir, lista cerrada, foco
+  en Etiqueta, clic en Etiqueta/token sin reabrir.

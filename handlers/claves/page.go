@@ -109,7 +109,15 @@ function syncPlatform(value) {
   ayuda();
 }
 platformBox.addEventListener("click", ev => ev.stopPropagation());
-platformSearch.addEventListener("focus", () => { platformSearch.select(); openPlatformList(true); });
+// El foco NO abre la lista: abrir al enfocar hacía que elegir una
+// opción reabriera el selector (el clic devolvía el foco al
+// buscador) y la lista abierta tapaba Etiqueta/Clave, así que los
+// clics ahí caían en la lista. Abre al clic, al escribir o con
+// ArrowDown, como un select nativo; cierra al salir del combobox.
+platformSearch.addEventListener("focus", () => platformSearch.select());
+platformBox.addEventListener("focusout", ev => {
+  if (!platformBox.contains(ev.relatedTarget)) closePlatformList();
+});
 platformSearch.addEventListener("click", () => openPlatformList(true));
 platformSearch.addEventListener("input", () => openPlatformList(false));
 platformSearch.addEventListener("keydown", ev => {
@@ -122,11 +130,15 @@ platformSearch.addEventListener("keydown", ev => {
   }
 });
 platformOptions.forEach(el => {
+  // mousedown sin foco: el botón de la opción no roba el foco.
+  el.addEventListener("mousedown", ev => ev.preventDefault());
   el.addEventListener("click", ev => {
     ev.preventDefault();
     ev.stopPropagation();
     syncPlatform(el.dataset.platform);
-    platformSearch.focus({preventScroll: true});
+    // Foco al siguiente campo, no de vuelta al buscador: eso
+    // reabría la lista sobre Etiqueta/Clave.
+    $("fLabel").focus({preventScroll: true});
   });
 });
 document.addEventListener("click", ev => {
@@ -151,6 +163,7 @@ function abrirCrear(platform) {
   $("fCapReq").value = "";
   $("fCapTok").value = "";
   mostrarForm(platform ? $("fKey") : platformSearch);
+  if (!platform) openPlatformList(true);
 }
 function abrirEditar(btn) {
   const d = btn.dataset;
@@ -445,7 +458,7 @@ func formView(crear, platform string) string {
 			ariaSelected, cls = "true", "combo-option selected"
 		}
 		search := strings.ToLower(p.Name + " " + p.Platform + " " + p.Kind + " " + label)
-		options.WriteString(fmt.Sprintf(`<button type="button" class="%s" role="option" aria-selected="%s" data-platform-option data-platform="%s" data-label="%s" data-search="%s"><img class="fav" src="%s" alt="" width="22" height="22"><span>%s</span></button>`,
+		options.WriteString(fmt.Sprintf(`<button type="button" class="%s" role="option" tabindex="-1" aria-selected="%s" data-platform-option data-platform="%s" data-label="%s" data-search="%s"><img class="fav" src="%s" alt="" width="22" height="22"><span>%s</span></button>`,
 			cls, ariaSelected, html.EscapeString(p.Platform),
 			html.EscapeString(label), html.EscapeString(search),
 			platformicons.URL(p.Platform), html.EscapeString(label)))
