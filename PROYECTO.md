@@ -2571,3 +2571,33 @@ VPS como los favicons de plataformas (§30).
 - Sin captura visual (no hay navegador headless en la
   ThinkPad): verificación por markup/props; el eyeball es del
   dueño, con Ctrl+F5 si el favicon viejo quedó cacheado.
+
+## §32 Iconos fuera de burbuja, markdown con highlighting y README
+
+- **Playground**: editar (lápiz), regenerar (refresh) y copiar
+  dejan de ser botones con texto dentro de la burbuja. Ahora son
+  una fila de iconos discretos debajo de cada mensaje, fuera de
+  la burbuja (la columna del mensaje envuelve burbuja y fila),
+  visibles al pasar el ratón, con tooltip en español y
+  confirmación de copiado. Editar sigue en el lugar, sin
+  duplicado; la fila se oculta mientras se edita.
+- **README.md**: sustituido el del esqueleto Laravel por uno del
+  proyecto, en español y sin adornos: compatibilidad Nivel B,
+  superficie /v1, proveedores, instalación y build estático,
+  configuración, conexión de clientes, despliegue VPS,
+  estructura, desarrollo, estado honesto y atribución MIT.
+- **Markdown tipo ChatGPT**: GFM completo (encabezados, listas,
+  tablas, citas, código inline y bloques, enlaces,
+  negritas/cursivas, tareas) con syntax highlighting chroma
+  (puro Go, tema github-dark por clases CSS embebidas, sin CDN),
+  etiqueta de lenguaje y botón copiar por bloque; lenguaje
+  adivinado si la cerca no lo trae, desconocido en plano
+  escapado. Sanitización bluemonday intacta (span/div con clase
+  y data-lang son lo único nuevo permitido). Nota de red: el
+  proxy de Go no responde desde la ThinkPad (IPv6 roto; curl
+  -4 sí), así que chroma v2.27.0 se bajó con curl a un proxy
+  local en %TEMP% para el go get.
+- **Editar con autosize**: el textarea de edición crece con el
+  contenido (height = scrollHeight al abrir y al escribir,
+  tope 50vh con scroll interno). El composer ya lo hacía
+  (tope 180px).

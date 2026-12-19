@@ -1,38 +1,179 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# GoLLM-API
 
-## About Laravel
+Gateway de APIs de LLM escrito en Go sobre [Laravel Go](https://go.laravel.com)
+con panel de administración [Halogen](https://halogenhq.dev). Es una
+reimplementación de [FreeLLMAPI](https://github.com/freellmapi/freellmapi)
+pensada para ejecutarse como un único binario estático junto a un archivo
+`.env` y un directorio `storage/` persistente.
 
-Laravel for Go is a full-stack web framework built for ambitious applications. We believe building software should be a productive, rewarding experience from day one. Laravel gives you everything you need out of the box by handling the foundational pieces of modern web development, such as:
+## Compatibilidad con FreeLLMAPI
 
-- [Simple, fast routing engine](https://laravel.com/go/docs/routing).
-- Expressive [request validation](https://laravel.com/go/docs/validation).
-- Multiple back-ends for [session](https://laravel.com/go/docs/session) and [cache](https://laravel.com/go/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/go/docs/models).
-- Database agnostic [schema migrations](https://laravel.com/go/docs/migrations).
-- [Robust background job processing](https://laravel.com/go/docs/queues).
-- [Concurrent task management](https://laravel.com/go/docs/tasks).
-- [Durable, fault-tolerant workflows](https://laravel.com/go/docs/workflows).
-- [Real-time event broadcasting](https://laravel.com/go/docs/broadcasting).
-- Modern full-stack frontend integration with [Inertia](https://laravel.com/go/docs/inertia).
+La igualdad con el original se limita a dos cosas, deliberadamente:
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
+- **La base de datos.** Mismo esquema SQLite, mismas 64 migraciones (con los
+  mismos nombres de archivo), mismo cifrado de claves (AES-256-GCM, IV de
+  16 bytes) y mismos formatos de hash de contraseña (scrypt) y de sesión.
+  Una base de datos creada por FreeLLMAPI se abre tal cual, y viceversa.
+- **Los formatos de exportación e importación.** Claves en JSON, `.env` y
+  CSV, backups en el formato dump del original y configuración declarativa.
 
-## Learning Laravel
+El resto —panel, rutas de administración, comportamiento interno— es propio
+de esta implementación y no replica el dashboard ni la API interna del
+original.
 
-Laravel for Go has extensive and thorough [documentation](https://laravel.com/go/docs), making it a breeze to get started with the framework. If you're new to Laravel for Go, start with the [installation guide](https://laravel.com/go/docs/installation).
+## Superficie API
 
-## Contributing
+Todas las rutas `/v1` se autentican con la clave unificada
+(`Authorization: Bearer sk-...`; en `/v1/messages` también se acepta
+`x-api-key`).
 
-We welcome bug reports and feature ideas as [issues](https://github.com/laravel/go/issues). This repository doesn't accept pull requests from outside contributors. Instead, once the Laravel team approves an issue, an agent makes the change and opens the pull request. To learn what makes a good issue and what happens after you open one, check out the [contribution guide](CONTRIBUTING.md).
+| Ruta | Descripción |
+| --- | --- |
+| `GET /v1/models` | Catálogo de modelos de chat. Con cabecera `anthropic-version` responde en formato Anthropic. |
+| `POST /v1/chat/completions` | Chat estilo OpenAI, con streaming SSE y herramientas. |
+| `POST /v1/embeddings` | Embeddings, con failover dentro de la misma familia. |
+| `POST /v1/responses` | API Responses de OpenAI traducida sobre el motor de chat. |
+| `POST /v1/messages` | Formato Anthropic (`claude-*` enruta a `auto`). |
+| `POST /v1/messages/count_tokens` | Estimación de tokens. |
+| `POST /v1/images/generations` | Generación de imagen sobre `media_models`. |
+| `POST /v1/audio/speech` | Texto a voz. |
+| `POST /v1/audio/transcriptions` | Transcripción de audio. |
+| `POST /v1/search` | Búsqueda web con failover entre motores. |
+| `GET /v1/search/engines` | Motores de búsqueda disponibles. |
 
-## Code of Conduct
+El campo `model` acepta un modelo exacto del catálogo, `auto` (cadena de
+fallback, favoritos primero) o `auto:<perfil>`. El enrutado solo recorre
+modelos con una clave habilitada y descifrable, respeta cuotas
+rpm/rpd/tpm/tpd por modelo y clave, caps mensuales por clave, cooldowns
+tras 429 y la allowance gratuita de TokenHarbor. Cada intento se registra
+en la tabla `requests`.
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+## Proveedores
 
-## Security Vulnerabilities
+Chat: Groq, Cerebras, NVIDIA, Mistral, OpenRouter, Hugging Face, Ollama,
+Kilo, LLM7, OpenCode, Cohere, Zhipu, Pollinations, TokenHarbor, Google
+(Gemini por su endpoint compatible con OpenAI), Cloudflare Workers AI y
+endpoints `custom` compatibles con OpenAI (por ejemplo un llama.cpp local).
 
-Please review [our security policy](https://github.com/laravel/go/security/policy) on how to report security vulnerabilities.
+Búsqueda: Tavily, Exa, Firecrawl, Linkup, Parallel, Keenable (sin clave),
+SerpSearch, Brave, Outcrawl y Tinyfish.
 
-## License
+Las claves se guardan cifradas en la base de datos y nunca se muestran de
+vuelta en el panel.
 
-Laravel for Go is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+## Panel y playground
+
+El panel (Halogen, en `/admin`) gestiona claves, modelos, perfiles, orden
+de fallback, modelos media y motores de búsqueda. Las páginas propias
+comparten el mismo sidebar: playground (`/playground`), uso (`/uso`), datos
+(`/datos`: exportar/importar, backups manuales y programados, sincronización
+de catálogo firmado) y cuenta (`/cuenta`: contraseña y clave unificada).
+
+El acceso es con usuario y contraseña contra las tablas `users`/`sessions`
+del original. No hay registro público: el administrador se crea por CLI.
+
+## Instalación
+
+Requiere Go 1.27 para compilar. El binario resultante no tiene dependencias
+en tiempo de ejecución (SQLite va embebido, sin CGO).
+
+```sh
+git clone <este-repositorio> gollm-api
+cd gollm-api
+cp .env.example .env   # ajustar, ver abajo
+CGO_ENABLED=0 go build -ldflags "-s -w" -o gollm-api .
+./gollm-api gollm:create-admin --username admin --password <contraseña>
+./gollm-api serve --host 127.0.0.1 --port 8099
+```
+
+En el primer arranque las migraciones se aplican solas sobre la base de
+datos indicada en `DATABASE_URL` y se genera la clave unificada `sk-...`.
+
+## Configuración
+
+Variables relevantes de `.env` (ver `.env.example` para la lista completa):
+
+| Variable | Uso |
+| --- | --- |
+| `APP_KEY` | Clave del framework (sesión cookie). |
+| `DATABASE_URL` | `sqlite:storage/gollm.db` por defecto. |
+| `ENCRYPTION_KEY` | 64 hex. Cifra las claves de proveedor. Obligatoria en producción; en local, si falta, se usa `.encryption-key` junto a la base de datos. |
+| `APP_ENV`, `APP_DEBUG`, `APP_URL` | En un VPS: `production`, `false` y la URL pública https. |
+
+## Conectar un cliente
+
+La clave unificada se revela en Cuenta, tras reautenticar con la contraseña.
+
+- Cliente OpenAI: base URL `http://localhost:8099/v1`, clave `sk-...`,
+  modelo `auto`.
+- Cliente Anthropic: base URL `http://localhost:8099` (sin `/v1`),
+  `x-api-key: sk-...`, modelo `claude-sonnet-4-5`.
+
+```sh
+curl http://localhost:8099/v1/chat/completions \
+  -H "Authorization: Bearer sk-..." \
+  -H "Content-Type: application/json" \
+  -d '{"model":"auto","messages":[{"role":"user","content":"Hola"}]}'
+```
+
+## Despliegue en un VPS
+
+1. Copiar el binario, un `.env` de producción y el directorio `storage/`
+   (o restaurar un backup desde Datos en una instalación limpia).
+2. Fijar `ENCRYPTION_KEY` con la misma clave que cifró las claves guardadas;
+   sin ella no se pueden descifrar.
+3. Ejecutar `serve --host 127.0.0.1 --port 8099` bajo systemd.
+4. Poner delante un proxy inverso con TLS (Caddy o nginx). En nginx,
+   `proxy_buffering off` para que el streaming SSE no se retenga.
+5. Cambiar cualquier contraseña de demostración antes de exponerlo.
+
+## Estructura
+
+```
+admin/       Panel Halogen: recursos, dashboard, traducciones
+bootstrap/   Arranque de la aplicación
+commands/    Comandos CLI (gollm:create-admin, freellm:migrate, ...)
+handlers/    Páginas propias: login, playground, datos, uso, cuenta
+internal/
+  freellmdb/   Migraciones y cifrado compatibles con el original
+  gollmauth/   Login scrypt y sesiones del original
+  llmapi/      Motor /v1: enrutado, cuotas, proveedores, búsqueda, media
+  playground/  Persistencia de conversaciones y adjuntos
+  portability/ Export/import, backups, catálogo, config declarativa
+  analytics/   Agregaciones de uso
+  shell/       Sidebar compartido de las páginas propias
+  brand/       Identidad visual embebida
+  platformicons/ Favicons de plataformas embebidos
+routes/      Definición de rutas web y /v1
+tests/       Tests de feature
+```
+
+`PROYECTO.md` es el documento vivo del proyecto: decisiones, alcance y el
+registro de cada ronda de trabajo con su verificación.
+
+## Desarrollo
+
+```sh
+go vet ./...
+go test ./...
+go run . serve --host 127.0.0.1 --port 8099
+```
+
+Las versiones de Laravel Go y Halogen están fijadas en `go.mod` como
+pseudo-versiones; no se actualiza una sin la otra.
+
+## Estado
+
+Funcional para uso personal: chat, embeddings, responses, messages, media,
+búsqueda, panel, playground, backups y sincronización de catálogo están
+implementados y verificados con mocks y copias de la base de datos. Quedan
+fuera, de momento: el subsistema decision/specialist del original, la
+herramienta `web_search` dentro de chat, el flujo de login OIDC (la
+configuración se valida y se guarda, el login no) y los adaptadores media
+nativos (hoy un genérico compatible con OpenAI).
+
+## Licencia y atribución
+
+El esquema de base de datos y los formatos de exportación se reimplementaron
+a partir de FreeLLMAPI, publicado bajo licencia MIT. El esqueleto inicial
+proviene de Laravel Go, también MIT (ver `LICENSE.md`).

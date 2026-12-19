@@ -176,18 +176,20 @@ label{font-size:13px; color:var(--muted); display:flex; gap:7px; align-items:cen
 .bubble .meta .dot{color:var(--lime-dim)}
 .bubble details{color:var(--muted); font-size:13.5px; margin-bottom:8px; white-space:pre-wrap}
 .bubble summary{cursor:pointer; color:var(--faint); font-size:12.5px; font-weight:600}
-.msg-actions{display:flex; gap:4px; margin-top:8px; opacity:0; transition:opacity .15s}
+.msg-col{display:flex; flex-direction:column; max-width:min(44rem,88%); min-width:0}
+.msg-col .bubble{max-width:100%}
+.msg-actions{display:flex; gap:2px; margin-top:5px; padding:0 4px; opacity:0; transition:opacity .15s}
 .row:hover .msg-actions, .msg-actions:focus-within{opacity:1}
 .row.user .msg-actions{justify-content:flex-end}
-.msg-actions button{display:inline-flex; align-items:center; gap:5px; background:transparent;
-  border:1px solid var(--line); color:var(--muted); border-radius:8px; padding:3px 8px;
-  font-size:12px; cursor:pointer}
-.msg-actions button:hover{color:var(--lime); border-color:var(--lime-dim)}
-.msg-actions svg{width:13px; height:13px}
+.msg-actions button{display:inline-flex; align-items:center; justify-content:center;
+  width:28px; height:28px; background:transparent; border:0; color:var(--faint);
+  border-radius:8px; padding:0; cursor:pointer}
+.msg-actions button:hover{color:var(--text); background:rgba(255,255,255,.06)}
+.msg-actions svg{width:16px; height:16px}
 .editbox{width:min(34rem,80vw)}
 .editbox textarea{width:100%; box-sizing:border-box; background:transparent; color:var(--text);
   border:0; outline:none; padding:0; font:inherit; line-height:1.55;
-  min-height:74px; resize:vertical}
+  min-height:24px; max-height:50vh; overflow-y:auto; resize:none}
 .editbox .edit-btns{display:flex; gap:8px; margin-top:8px; justify-content:flex-end}
 .editbox button{border-radius:9px; padding:6px 13px; font-size:13px; cursor:pointer;
   border:1px solid var(--line); background:transparent; color:var(--muted)}
@@ -279,6 +281,84 @@ label{font-size:13px; color:var(--muted); display:flex; gap:7px; align-items:cen
 .codewrap .copy{position:absolute;top:7px;right:7px;background:var(--panel2);border:1px solid var(--line);
   color:var(--muted);border-radius:8px;padding:4px 10px;font-size:12px;font-weight:600}
 .codewrap .copy:hover{color:var(--lime);border-color:var(--user-line)}
+.codewrap .codelang{position:absolute;top:9px;left:13px;color:var(--faint);
+  font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;pointer-events:none}
+.codewrap:has(.codelang) pre{padding-top:34px}
+/* syntax highlighting chroma github-dark (clases, sin CDN) */
+/* Background */ .bg { color: #e6edf3;  }
+/* PreWrapper */ .chroma { color: #e6edf3;  -webkit-text-size-adjust: none; }
+/* Error */ .chroma .err { color: #f85149 }
+/* LineLink */ .chroma .lnlinks { outline: none; text-decoration: none; color: inherit }
+/* LineTableTD */ .chroma .lntd { vertical-align: top; padding: 0; margin: 0; border: 0; }
+/* LineTable */ .chroma .lntable { border-spacing: 0; padding: 0; margin: 0; border: 0; }
+/* LineHighlight */ .chroma .hl {  -webkit-user-select: none; user-select: none; margin-right: 0.4em; padding: 0 0.4em 0 0.4em;color: #737679 }
+/* LineNumbers */ .chroma .ln { white-space: pre; -webkit-user-select: none; user-select: none; margin-right: 0.4em; padding: 0 0.4em 0 0.4em;color: #6e7681 }
+/* Line */ .chroma .line { display: flex; }
+/* Keyword */ .chroma .k { color: #ff7b72 }
+/* KeywordConstant */ .chroma .kc { color: #79c0ff }
+/* KeywordDeclaration */ .chroma .kd { color: #ff7b72 }
+/* KeywordNamespace */ .chroma .kn { color: #ff7b72 }
+/* KeywordPseudo */ .chroma .kp { color: #79c0ff }
+/* KeywordReserved */ .chroma .kr { color: #ff7b72 }
+/* KeywordType */ .chroma .kt { color: #ff7b72 }
+/* NameClass */ .chroma .nc { color: #f0883e; font-weight: bold }
+/* NameConstant */ .chroma .no { color: #79c0ff; font-weight: bold }
+/* NameDecorator */ .chroma .nd { color: #d2a8ff; font-weight: bold }
+/* NameEntity */ .chroma .ni { color: #ffa657 }
+/* NameException */ .chroma .ne { color: #f0883e; font-weight: bold }
+/* NameLabel */ .chroma .nl { color: #79c0ff; font-weight: bold }
+/* NameNamespace */ .chroma .nn { color: #ff7b72 }
+/* NameProperty */ .chroma .py { color: #79c0ff }
+/* NameTag */ .chroma .nt { color: #7ee787 }
+/* NameVariable */ .chroma .nv { color: #79c0ff }
+/* NameVariableClass */ .chroma .vc { color: #79c0ff }
+/* NameVariableGlobal */ .chroma .vg { color: #79c0ff }
+/* NameVariableInstance */ .chroma .vi { color: #79c0ff }
+/* NameVariableMagic */ .chroma .vm { color: #79c0ff }
+/* NameFunction */ .chroma .nf { color: #d2a8ff; font-weight: bold }
+/* NameFunctionMagic */ .chroma .fm { color: #d2a8ff; font-weight: bold }
+/* Literal */ .chroma .l { color: #a5d6ff }
+/* LiteralDate */ .chroma .ld { color: #79c0ff }
+/* LiteralString */ .chroma .s { color: #a5d6ff }
+/* LiteralStringAffix */ .chroma .sa { color: #79c0ff }
+/* LiteralStringBacktick */ .chroma .sb { color: #a5d6ff }
+/* LiteralStringChar */ .chroma .sc { color: #a5d6ff }
+/* LiteralStringDelimiter */ .chroma .dl { color: #79c0ff }
+/* LiteralStringDoc */ .chroma .sd { color: #a5d6ff }
+/* LiteralStringDouble */ .chroma .s2 { color: #a5d6ff }
+/* LiteralStringEscape */ .chroma .se { color: #79c0ff }
+/* LiteralStringHeredoc */ .chroma .sh { color: #79c0ff }
+/* LiteralStringInterpol */ .chroma .si { color: #a5d6ff }
+/* LiteralStringOther */ .chroma .sx { color: #a5d6ff }
+/* LiteralStringRegex */ .chroma .sr { color: #79c0ff }
+/* LiteralStringSingle */ .chroma .s1 { color: #a5d6ff }
+/* LiteralStringSymbol */ .chroma .ss { color: #a5d6ff }
+/* LiteralNumber */ .chroma .m { color: #a5d6ff }
+/* LiteralNumberBin */ .chroma .mb { color: #a5d6ff }
+/* LiteralNumberFloat */ .chroma .mf { color: #a5d6ff }
+/* LiteralNumberHex */ .chroma .mh { color: #a5d6ff }
+/* LiteralNumberInteger */ .chroma .mi { color: #a5d6ff }
+/* LiteralNumberIntegerLong */ .chroma .il { color: #a5d6ff }
+/* LiteralNumberOct */ .chroma .mo { color: #a5d6ff }
+/* Operator */ .chroma .o { color: #ff7b72; font-weight: bold }
+/* OperatorWord */ .chroma .ow { color: #ff7b72; font-weight: bold }
+/* OperatorReserved */ .chroma .or { color: #ff7b72; font-weight: bold }
+/* Comment */ .chroma .c { color: #8b949e; font-style: italic }
+/* CommentHashbang */ .chroma .ch { color: #8b949e; font-style: italic }
+/* CommentMultiline */ .chroma .cm { color: #8b949e; font-style: italic }
+/* CommentSingle */ .chroma .c1 { color: #8b949e; font-style: italic }
+/* CommentSpecial */ .chroma .cs { color: #8b949e; font-weight: bold; font-style: italic }
+/* CommentPreproc */ .chroma .cp { color: #8b949e; font-weight: bold; font-style: italic }
+/* CommentPreprocFile */ .chroma .cpf { color: #8b949e; font-weight: bold; font-style: italic }
+/* GenericDeleted */ .chroma .gd { color: #ffa198;  font-weight: bold }
+/* GenericInserted */ .chroma .gi { color: #56d364; background-color: #0f5323 }
+/* GenericOutput */ .chroma .go { color: #8b949e }
+/* GenericPrompt */ .chroma .gp { color: #8b949e }
+/* GenericStrong */ .chroma .gs { font-weight: bold }
+/* GenericSubheading */ .chroma .gu { color: #79c0ff }
+/* GenericTraceback */ .chroma .gt { color: #ff7b72 }
+/* GenericUnderline */ .chroma .gl { text-decoration: underline }
+/* TextWhitespace */ .chroma .w { color: #6e7681 }
 .bubble .imgs img{max-width:260px;max-height:260px;border-radius:11px;border:1px solid var(--line);display:block}
 .composer-hint{max-width:56rem; margin:9px auto 0; text-align:center; color:var(--faint); font-size:12px}
 
@@ -491,6 +571,14 @@ function enhanceCodeBlocks(root) {
     wrap.className = "codewrap";
     pre.parentElement.insertBefore(wrap, pre);
     wrap.appendChild(pre);
+    const lang = ((pre.closest(".codeblock") || {}).dataset || {}).lang ||
+      ((pre.querySelector("code") || {}).className || "").replace("language-", "");
+    if (lang) {
+      const tag = document.createElement("span");
+      tag.className = "codelang";
+      tag.textContent = lang;
+      wrap.appendChild(tag);
+    }
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "copy";
@@ -548,27 +636,44 @@ function bubble(role, content, meta, reasoning, isError, images, index, metaPlat
   div.appendChild(body);
   if (role === "assistant" && !isError && content) renderMarkdownInto(body, content);
   if (meta) div.appendChild(metaEl(meta, metaPlatform));
-  if (index !== null && index !== undefined && conversationId) {
+  const col = document.createElement("div");
+  col.className = "msg-col";
+  col.appendChild(div);
+  if (index !== null && index !== undefined && conversationId && content) {
     const actions = document.createElement("div");
     actions.className = "msg-actions";
+    const iconBtn = (icon, title, onclick) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.title = title;
+      btn.setAttribute("aria-label", title);
+      btn.innerHTML = '<i data-lucide="' + icon + '"></i>';
+      btn.onclick = onclick;
+      return btn;
+    };
+    actions.appendChild(iconBtn("copy", "Copiar mensaje", async ev => {
+      const btn = ev.currentTarget;
+      try { await navigator.clipboard.writeText(content); } catch (e) { return; }
+      btn.innerHTML = '<i data-lucide="check"></i>';
+      btn.title = "Copiado";
+      refreshIcons();
+      setTimeout(() => {
+        btn.innerHTML = '<i data-lucide="copy"></i>';
+        btn.title = "Copiar mensaje";
+        refreshIcons();
+      }, 1400);
+    }));
     if (role === "user") {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.title = "Editar mensaje y reenviar (trunca la conversación desde aquí)";
-      btn.innerHTML = '<i data-lucide="pencil"></i>Editar';
-      btn.onclick = () => startEdit(row, div, body, index);
-      actions.appendChild(btn);
-    } else if (role === "assistant" && index === messages.length - 1) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.title = "Regenerar la última respuesta";
-      btn.innerHTML = '<i data-lucide="refresh-cw"></i>Regenerar';
-      btn.onclick = () => regenerate(row);
-      actions.appendChild(btn);
+      actions.appendChild(iconBtn("pencil",
+        "Editar mensaje y reenviar (trunca la conversación desde aquí)",
+        () => startEdit(row, div, body, index)));
+    } else if (role === "assistant" && index === messages.length - 1 && !isError) {
+      actions.appendChild(iconBtn("refresh-cw", "Regenerar la última respuesta",
+        () => regenerate(row)));
     }
-    if (actions.children.length) div.appendChild(actions);
+    col.appendChild(actions);
   }
-  row.append(avatar, div);
+  row.append(avatar, col);
   refreshIcons();
   $("thread").appendChild(row);
   scrollChat();
@@ -940,7 +1045,7 @@ function startEdit(row, div, body, index) {
   // El editor ocupa el lugar del mensaje: el contenido original se
   // oculta (sin duplicado arriba como disabled ni bordes extra) y
   // Cancelar lo restaura tal cual.
-  const actions = div.querySelector(".msg-actions");
+  const actions = row.querySelector(".msg-actions");
   const imgs = div.querySelector(".imgs");
   body.style.display = "none";
   if (actions) actions.style.display = "none";
@@ -948,7 +1053,12 @@ function startEdit(row, div, body, index) {
   box.className = "editbox";
   const ta = document.createElement("textarea");
   ta.value = original;
-  ta.rows = Math.min(10, Math.max(2, original.split("\n").length));
+  ta.rows = 1;
+  const autosize = () => {
+    ta.style.height = "auto";
+    ta.style.height = Math.min(ta.scrollHeight, window.innerHeight / 2) + "px";
+  };
+  ta.addEventListener("input", autosize);
   const btns = document.createElement("div");
   btns.className = "edit-btns";
   const cancel = document.createElement("button");
@@ -983,6 +1093,7 @@ function startEdit(row, div, body, index) {
   btns.append(cancel, save);
   box.append(ta, btns);
   div.insertBefore(box, body);
+  autosize();
   ta.focus();
   ta.setSelectionRange(ta.value.length, ta.value.length);
 }

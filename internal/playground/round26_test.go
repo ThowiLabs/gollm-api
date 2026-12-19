@@ -22,7 +22,7 @@ func TestRenderMarkdownSanitizesAndFormats(t *testing.T) {
 	for _, want := range []string{
 		"<h1>Título</h1>", "<strong>mundo</strong>", "<code>código</code>",
 		"<li>uno</li>", "<table>", "<td>1</td>",
-		`<code class="language-go">`, "&lt;hola&gt;",
+		`data-lang="go"`, "&lt;hola&gt;",
 		`href="https://example.com"`, `rel="nofollow noreferrer noopener"`,
 	} {
 		if !strings.Contains(html, want) {
@@ -36,7 +36,7 @@ func TestRenderMarkdownSanitizesAndFormats(t *testing.T) {
 	}
 	// Partial markdown mid-stream renders as its current best form.
 	partial := RenderMarkdown("```go\nfmt.Println(1)")
-	if !strings.Contains(partial, "<pre>") || !strings.Contains(partial, "fmt.Println(1)") {
+	if !strings.Contains(partial, `<pre class="chroma">`) || !strings.Contains(partial, "Println") {
 		t.Fatalf("partial fence: %s", partial)
 	}
 }
