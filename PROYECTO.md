@@ -3717,3 +3717,99 @@ retiro de Halogen en el commit de esta sección):
   copiar/check también, y la fila se inserta antes de
   refreshIcons(). Test TestMsgActionsVisiblesEnReposo exige
   SVG directo y prohíbe el placeholder en iconBtn.
+
+## 44. Regenerar con el modelo seleccionado y orden auto de mejor a peor (2026-12-19)
+
+- **Bug del dueño**: cambiar de modelo en el picker y dar
+  Regenerar tomaba el modelo anterior. Causa raíz doble:
+  (1) el sticky de sesión (§40) fijaba el modelo que sirvió
+  la respuesta anterior también al regenerar — en `auto` la
+  re-tirada volvía al mismo modelo aunque el orden hubiera
+  cambiado — y (2) la recarga de la conversación al terminar
+  un turno restauraba el picker al modelo guardado,
+  revirtiendo en silencio un cambio hecho mientras llegaba
+  la respuesta. Corrección: regenerar viaja con el modelo
+  explícito del picker en el momento del clic, el backend
+  marca la ruta como fresca (`llmapi.WithFreshRoute`: sin
+  sticky en esa petición, el nuevo servido pasa a ser el
+  sticky siguiente) y la recarga ya no revierte un cambio de
+  picker posterior al envío. Editar/enviar conservan el
+  sticky normal.
+- **Orden auto, diagnóstico**: la página Orden auto mostraba
+  la prioridad guardada, pero el recorrido en vivo
+  re-puntuaba en cada petición (§42) y editar la prioridad
+  apenas cambiaba nada; además los importados custom
+  (51 modelos, `intelligence_rank=50`, tier `Custom`) caían
+  al fondo por detrás de cualquier Small del catálogo, y
+  modelos no-chat importados (embed/rerank/TTS) estaban en
+  la cadena de chat.
+- **Criterio documentado** (`internal/llmapi/bestfree.go`):
+  favoritos ★ primero; no-chat (embed/rerank/TTS/audio/
+  imagen por nombre) al final; rutas probablemente de pago
+  (TokenHarbor/OpenRouter sin `:free`) tras las free;
+  puntuación calidad 50 % (tier + intelligence_rank; sin
+  tier pero con rank de catálogo manda el rank, y en
+  importados custom sin rank útil se estima por familia/
+  versión/línea del nombre — max/ultra/pro arriba,
+  plus/omni/flash en medio, lite/mini/nano y parámetros
+  pequeños abajo, con tokens y no substrings: «minimax» no
+  es línea Max) + medición 7 días 20 % (fiabilidad; la
+  latencia media no se usa como TTFB) + holgura de límites
+  free 15 % + contexto 10 % + speed_rank 5 %. Es una
+  estimación declarada, no un benchmark.
+- **Aplicado y editable**: «Reordenar por calidad» en Orden
+  auto (y comando `gollm:orden-auto`) reescribe las
+  prioridades 1..N de `fallback_config` y de cada perfil
+  (`profile_models`) sobre todas las filas de cada cadena,
+  activos de chat primero y el resto después, sin tocar
+  membresía ni `enabled` (los deshabilitados/muertos no se
+  reactivan ni se borran; custom importados incluidos). El
+  recorrido en vivo del `auto` pelado ahora respeta esa
+  prioridad guardada — la que se ve y se edita en Orden
+  auto, subir/bajar incluido — con favoritos primero,
+  pago/no-chat al final y la penalización viva demotando
+  posiciones; la puntuación solo reescribe prioridades al
+  reordenar. Perfiles conservan su estrategia (priority =
+  orden guardado, presets puntúan encima), y sticky,
+  presupuesto y selección de key (§40) quedan intactos
+  salvo la excepción de regenerar.
+- **BD real reordenada** (226 modelos, 208 habilitados,
+  222 en fallback habilitados, 1 perfil Default, 10 keys;
+  conteos intactos, solo cambiaron prioridades). Top del
+  orden auto: 1 google/gemini-3.8-flash, 2
+  custom/qwen/qwen3.8-max:free, 3
+  custom/qwen/qwen3.8-max-preview:free, 4
+  custom/qwen/qwen3.7-max:free, 5
+  nvidia/minimaxai/minimax-m2.7, 6
+  opencode/deepseek-v4-flash-free, 7 nvidia/z-ai/glm-5.1,
+  8 nvidia/deepseek-ai/deepseek-v4-pro, 9
+  nvidia/moonshotai/kimi-k2.6, 10
+  opencode/nemotron-3-ultra-free. Entre los enrutables con
+  key hoy (google/tokenharbor/custom) siguen
+  subq-savant-1.4, qwen3.6-max-preview,
+  nemotron-3-ultra-550b, gemini-3.7-flash,
+  gemini-flash-latest, gemini-3.5/3.6-flash, qwen3-max,
+  glm-5.3, intellect-4, glm-5.3-flash, qwen3.5-397b y
+  tokenharbor/deepseek-v4.1-flash:free (posición 40, con
+  su medición 14/17 éxitos). Embed/rerank/TTS quedan en
+  posiciones 200+ y las rutas TokenHarbor sin `:free`
+  deshabilitadas cierran la cadena (223-226).
+- **Verificación**: `go vet ./...` limpio; `go test ./...
+  -count=1` verde salvo el `TestTheWelcomePageRenders`
+  heredado. Tests nuevos: regenerar con modelo cambiado
+  (el motor ve el nuevo y queda guardado),
+  `TestStickyFreshRouteReRolls` (mock: orden invertido +
+  sticky mantiene, regenerar sirve el nuevo y pasa a ser
+  sticky), estimación custom (Max > Flash > pequeño,
+  no-chat al final), `OrderAutoChain` respeta la prioridad
+  guardada/favoritos/penalización y `ReorderAutoChains`
+  sobre BD en memoria (1..N, activos primero, enabled y
+  membresía intactos). En vivo sobre copia de la BD real
+  (puerto 8107, sin cuota): login, `/orden-auto` 200 con
+  botón y top nuevo, POST reordenar 302 con aviso «226
+  modelos en auto y 1 perfiles», `/playground` 200 con el
+  JS nuevo. Binario estático `CGO_ENABLED=0` de 45.600.256
+  bytes; servidor real relanzado en 127.0.0.1:8099 con la
+  BD reordenada y dejado corriendo (`/up` 200, login 302,
+  `/orden-auto` y `/playground` 200, picker con 66
+  modelos enrutables). Sin gastar cuota real.

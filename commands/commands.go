@@ -7,4 +7,5 @@ var All = []laravel.Command{
 	&FreellmMigrate{},
 	&GollmSetup{},
 	&GollmCreateUser{},
+	&GollmOrdenAuto{},
 }

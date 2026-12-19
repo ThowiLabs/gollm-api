@@ -827,6 +827,13 @@ func (s *Service) Send(ctx context.Context, req SendRequest, emit func(Event) er
 	if err != nil {
 		return err
 	}
+	if req.Regenerate {
+		// Regenerar es una re-tirada explícita con el modelo
+		// actualmente seleccionado en el picker: el sticky de
+		// la conversación no debe fijar el modelo que sirvió
+		// la respuesta anterior (§44).
+		ctx = llmapi.WithFreshRoute(ctx)
+	}
 	start := s.now()
 	result := s.Chat(ctx, raw)
 	latency := func() int64 { return s.now().Sub(start).Milliseconds() }

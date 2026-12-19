@@ -170,6 +170,44 @@ func TestStickySessionKeepsModel(t *testing.T) {
 	}
 }
 
+// Regenerar (WithFreshRoute) no queda fijado por el sticky al
+// modelo que sirvió la respuesta anterior: auto recorre su
+// orden actual desde arriba, y el nuevo servido pasa a ser el
+// sticky de los turnos siguientes (§44).
+func TestStickyFreshRouteReRolls(t *testing.T) {
+	resetKeyRouting()
+	resetStickySessions()
+	upstream := httptest.NewServer(okHandler(&[]string{}, &sync.Mutex{}))
+	defer upstream.Close()
+
+	a := Model{DBID: 1, Platform: "custom", ModelID: "fresh-a"}
+	b := Model{DBID: 2, Platform: "custom", ModelID: "fresh-b"}
+	store := &fakeStore{models: []Model{a, b}, auto: []Model{a, b},
+		keys: map[int64][]Key{1: {customKey(1, upstream.URL)}, 2: {customKey(2, upstream.URL)}}}
+	svc := testService(store)
+	history := []byte(`{"model":"auto","messages":[{"role":"user","content":"re-tirada"},{"role":"assistant","content":"ok"},{"role":"user","content":"sigue"}]}`)
+	res := svc.Chat(context.Background(), []byte(`{"model":"auto","messages":[{"role":"user","content":"re-tirada"}]}`))
+	if res.ServedModel != "fresh-a" {
+		t.Fatalf("primer turno %q", res.ServedModel)
+	}
+	// El orden auto cambia (b primero): sin regenerar, el
+	// sticky mantiene a; regenerando, manda el orden actual.
+	store.auto = []Model{b, a}
+	res = svc.Chat(context.Background(), history)
+	if res.ServedModel != "fresh-a" {
+		t.Fatalf("sticky normal sirvió %q, quiero fresh-a", res.ServedModel)
+	}
+	res = svc.Chat(WithFreshRoute(context.Background()), history)
+	if res.ServedModel != "fresh-b" {
+		t.Fatalf("regenerar sirvió %q, quiero fresh-b (el anterior no manda)", res.ServedModel)
+	}
+	// Y el nuevo servido queda como sticky siguiente.
+	res = svc.Chat(context.Background(), history)
+	if res.ServedModel != "fresh-b" {
+		t.Fatalf("sticky tras regenerar sirvió %q, quiero fresh-b", res.ServedModel)
+	}
+}
+
 func TestSilentStreamFailsOverFast(t *testing.T) {
 	resetKeyRouting()
 	resetStickySessions()

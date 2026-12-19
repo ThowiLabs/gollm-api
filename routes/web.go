@@ -165,6 +165,7 @@ func Web(route *routing.Router, cfg *config.Config) {
 	oa.Post("/{id}/subir", panel.OrdenAutoMover(-1))
 	oa.Post("/{id}/bajar", panel.OrdenAutoMover(1))
 	oa.Post("/{id}/habilitado", panel.OrdenAutoHabilitado)
+	oa.Post("/reordenar", panel.OrdenAutoReordenar)
 	oa.Post("/{id}", panel.OrdenAutoGuardar)
 	mp := route.Prefix("/modelos-perfil").Middleware(auth.Authenticate{})
 	mp.Get("", panel.ModelosPerfil).Name("modelos-perfil")

@@ -154,3 +154,44 @@ func TestRegenerateReplacesLastAssistantReply(t *testing.T) {
 		t.Fatal("editing out of range accepted")
 	}
 }
+
+// Regenerar tras cambiar de modelo en el picker usa el modelo
+// nuevo seleccionado, no el que sirvió la respuesta anterior,
+// y marca la ruta como fresca para que el sticky no fije el
+// anterior (§44).
+func TestRegenerateUsesCurrentlySelectedModel(t *testing.T) {
+	db := testDB(t)
+	var models []string
+	svc := &Service{Q: db, Chat: func(ctx context.Context, raw []byte) llmapi.Result {
+		var body map[string]any
+		json.Unmarshal(raw, &body)
+		model, _ := body["model"].(string)
+		models = append(models, model)
+		// El efecto del contexto fresco (sin sticky) se
+		// comprueba en TestStickyFreshRouteReRolls.
+		return streamResult("data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n")
+	}}
+	emit := func(Event) error { return nil }
+	ctx := context.Background()
+	var convID int64
+	if err := svc.Send(ctx, SendRequest{Model: "modelo-viejo", Content: "hola"},
+		func(ev Event) error { convID = ev.ConversationID; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Send(ctx, SendRequest{ConversationID: convID, Model: "modelo-nuevo", Regenerate: true}, emit); err != nil {
+		t.Fatal(err)
+	}
+	if len(models) != 2 || models[0] != "modelo-viejo" || models[1] != "modelo-nuevo" {
+		t.Fatalf("modelos que vio el motor: %v, quiero [modelo-viejo modelo-nuevo]", models)
+	}
+	conv, err := svc.Get(ctx, convID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if conv.Model == nil || *conv.Model != "modelo-nuevo" {
+		t.Fatalf("modelo guardado = %v, quiero modelo-nuevo", conv.Model)
+	}
+	if len(conv.Messages) != 2 {
+		t.Fatalf("mensajes = %d, quiero 2 sin duplicar", len(conv.Messages))
+	}
+}

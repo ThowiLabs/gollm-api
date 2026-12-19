@@ -2,11 +2,14 @@ package panel
 
 import (
 	"fmt"
+	"net/url"
 	"strconv"
 	"strings"
 
 	"go.laravel.com/db"
 	"go.laravel.com/web"
+
+	"app/internal/llmapi"
 )
 
 type chainRow struct {
@@ -169,7 +172,11 @@ func OrdenAuto(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	body := heading("route", "Orden auto", "El orden que recorre <code>auto</code> (tus favoritos ★ y los mejores free van primero; esto es la base y el desempate). Subir/Bajar y el toggle se aplican al instante.") +
+	body := heading("route", "Orden auto", "El orden que recorre <code>auto</code>, de mejor a peor: esta prioridad guardada manda (tus favoritos ★ van primero y las rutas de pago o no-chat al final). Subir/Bajar, el toggle y la edición de prioridad se aplican al instante.") +
+		noticeHTML(r.URL.Query().Get("error"), r.URL.Query().Get("ok")) +
+		`<div class="card"><form method="post" action="/orden-auto/reordenar">` + csrfField(r) +
+		`<button type="submit" class="btn">Reordenar por calidad</button> ` +
+		`<span class="muted">Reescribe las prioridades de esta cadena y de los perfiles de mejor a peor: favoritos ★, calidad/intelligence_rank (estimada por nombre en importados custom), medición 7 días, límites free, contexto y velocidad. No borra ni habilita/deshabilita modelos; después puedes ajustar a mano.</span></form></div>` +
 		chainTableHTML(r, rows, "/orden-auto", "") + pagerHTML("/orden-auto", "", pageNum, 25, total)
 	return page(r, "fallback", "Orden auto", body)
 }
@@ -211,6 +218,20 @@ func OrdenAutoGuardar(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	return redirect(backTo(r, "/orden-auto"))
+}
+
+// OrdenAutoReordenar reescribe fallback_config y profile_models
+// de mejor a peor por la puntuación documentada (§44).
+func OrdenAutoReordenar(r *web.Request) *web.Response {
+	if currentUser(r) == nil {
+		return web.Redirect("/login")
+	}
+	result, err := llmapi.ReorderAutoChains(r, db.From(r))
+	if err != nil {
+		return redirect("/orden-auto?error=" + url.QueryEscape(err.Error()))
+	}
+	msg := fmt.Sprintf("Orden reescrito por calidad: %d modelos en auto y %d perfiles.", result.Fallback, result.Profiles)
+	return redirect("/orden-auto?ok=" + url.QueryEscape(msg))
 }
 
 // ModelosPerfil es /modelos-perfil?profile=<id>: la cadena de un

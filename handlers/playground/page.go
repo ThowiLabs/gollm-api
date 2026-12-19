@@ -963,6 +963,7 @@ function basePayload() {
 // meta y acciones (editar/regenerar) queden exactos.
 async function streamReply(payload) {
   sending = true;
+  const sentModel = (payload && payload.model) || $("model").value;
   $("sendBtn").disabled = true;
   const out = bubble("assistant", "", "", "", false);
   out.body.innerHTML = '<span class="typing"><i></i><i></i><i></i></span>';
@@ -1041,7 +1042,13 @@ async function streamReply(payload) {
   } finally {
     sending = false;
     $("sendBtn").disabled = false;
+    // La recarga restaura índices/meta, pero no debe revertir
+    // el picker si el dueño ya eligió otro modelo mientras
+    // llegaba la respuesta: ese cambio manda en el siguiente
+    // envío/regenerar.
+    const pickedNow = $("model").value;
     if (conversationId) await openConversation(conversationId);
+    if (pickedNow !== sentModel) { $("model").value = pickedNow; updateModelIcon(); }
     $("input").focus();
   }
 }
@@ -1109,12 +1116,16 @@ function startEdit(row, div, body, index) {
 }
 
 // Regenerar: misma historia, nueva respuesta que reemplaza la
-// última del asistente sin duplicar el historial.
+// última del asistente sin duplicar el historial. El modelo
+// viaja explícito desde el picker en el momento del clic: si
+// el dueño acaba de cambiarlo, regenera con el nuevo, no con
+// el que sirvió la respuesta anterior.
 async function regenerate(row) {
   if (sending) return;
+  const model = $("model").value;
   row.remove();
   messages = messages.slice(0, -1);
-  await streamReply({regenerate: true});
+  await streamReply({regenerate: true, model: model});
 }
 
 $("composer").onsubmit = async ev => {

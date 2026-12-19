@@ -14,7 +14,7 @@ import (
 // tables on the request context's connection.
 type DBStore struct{}
 
-const modelColumns = "id, platform, model_id, display_name, key_id, supports_vision, rpm_limit, rpd_limit, tpm_limit, tpd_limit, intelligence_rank, size_label, monthly_token_budget, context_window, supports_tools"
+const modelColumns = "id, platform, model_id, display_name, key_id, supports_vision, rpm_limit, rpd_limit, tpm_limit, tpd_limit, intelligence_rank, speed_rank, size_label, monthly_token_budget, context_window, supports_tools"
 
 func scanModels(rows *sql.Rows) ([]Model, error) {
 	defer rows.Close()
@@ -24,10 +24,10 @@ func scanModels(rows *sql.Rows) ([]Model, error) {
 		var keyID sql.NullInt64
 		var vision sql.NullInt64
 		var rpm, rpd, tpm, tpd sql.NullInt64
-		var intelRank sql.NullInt64
+		var intelRank, speedRank sql.NullInt64
 		var sizeLabel, budget sql.NullString
 		var contextWindow, supportsTools sql.NullInt64
-		if err := rows.Scan(&m.DBID, &m.Platform, &m.ModelID, &m.DisplayName, &keyID, &vision, &rpm, &rpd, &tpm, &tpd, &intelRank, &sizeLabel, &budget, &contextWindow, &supportsTools); err != nil {
+		if err := rows.Scan(&m.DBID, &m.Platform, &m.ModelID, &m.DisplayName, &keyID, &vision, &rpm, &rpd, &tpm, &tpd, &intelRank, &speedRank, &sizeLabel, &budget, &contextWindow, &supportsTools); err != nil {
 			return nil, err
 		}
 		if keyID.Valid {
@@ -46,6 +46,7 @@ func scanModels(rows *sql.Rows) ([]Model, error) {
 		m.ContextWindow = contextWindow.Int64
 		m.SupportsTools = supportsTools.Valid && supportsTools.Int64 != 0
 		m.IntelligenceRank = intelRank.Int64
+		m.SpeedRank = speedRank.Int64
 		m.SizeLabel = sizeLabel.String
 		m.MonthlyTokenBudget = budget.String
 		out = append(out, m)
@@ -89,7 +90,7 @@ func (DBStore) ModelByModelID(ctx context.Context, modelID string) (*Model, erro
 // original's auto routing chain.
 func (DBStore) AutoModels(ctx context.Context) ([]Model, error) {
 	rows, err := db.From(ctx).QueryContext(ctx, `
-		SELECT m.id, m.platform, m.model_id, m.display_name, m.key_id, m.supports_vision, m.rpm_limit, m.rpd_limit, m.tpm_limit, m.tpd_limit, m.intelligence_rank, m.size_label, m.monthly_token_budget, m.context_window, m.supports_tools
+		SELECT m.id, m.platform, m.model_id, m.display_name, m.key_id, m.supports_vision, m.rpm_limit, m.rpd_limit, m.tpm_limit, m.tpd_limit, m.intelligence_rank, m.speed_rank, m.size_label, m.monthly_token_budget, m.context_window, m.supports_tools
 		FROM fallback_config f
 		JOIN models m ON m.id = f.model_db_id
 		WHERE f.enabled = 1 AND m.enabled = 1
@@ -537,7 +538,7 @@ func (DBStore) ProfileModels(ctx context.Context, name string) ([]Model, bool, e
 	}
 	rows, err := db.From(ctx).QueryContext(ctx, `
 		SELECT m.id, m.platform, m.model_id, m.display_name, m.key_id, m.supports_vision,
-		       m.rpm_limit, m.rpd_limit, m.tpm_limit, m.tpd_limit, m.intelligence_rank, m.size_label, m.monthly_token_budget, m.context_window, m.supports_tools
+		       m.rpm_limit, m.rpd_limit, m.tpm_limit, m.tpd_limit, m.intelligence_rank, m.speed_rank, m.size_label, m.monthly_token_budget, m.context_window, m.supports_tools
 		FROM profile_models pm
 		JOIN models m ON m.id = pm.model_db_id
 		WHERE pm.profile_id = ? AND pm.enabled = 1 AND m.enabled = 1

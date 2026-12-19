@@ -170,6 +170,7 @@ type Model struct {
 	// Scoring inputs (routing.go): catalog intelligence tier/rank
 	// and the monthly free-tier budget label.
 	IntelligenceRank   int64
+	SpeedRank          int64
 	SizeLabel          string
 	MonthlyTokenBudget string
 	// ContextWindow is models.context_window (0 = unknown);
@@ -723,17 +724,19 @@ func (s *Service) chatOnce(ctx context.Context, raw []byte) Result {
 			if err != nil {
 				return Result{Status: 500, Body: ErrorBody(err.Error(), "server_error", "store_error")}
 			}
-			// Mejores modelos free primero (§42): favoritos,
-			// rutas free antes que probables de pago, y
-			// puntuación calidad/medición/límites/contexto.
-			// Con estrategia global, este orden es la base y
+			// Orden auto guardado (§44): la prioridad de
+			// fallback_config que se ve/edita en Orden auto,
+			// favoritos primero y rutas de pago/no-chat al
+			// final. La puntuación por calidad solo reescribe
+			// esas prioridades al reordenar (botón/comando);
+			// con estrategia global, este orden es la base y
 			// el preset puntúa encima.
 			var stats map[int64]ModelStats
 			if pcs, ok := s.Store.(ProfileChainStore); ok {
 				stats, _ = pcs.RoutingStats(ctx, auto)
 			}
 			now := s.now()
-			candidates = OrderBestFreeFirst(auto, favoriteIDs, stats,
+			candidates = OrderAutoChain(auto, favoriteIDs,
 				func(id int64) float64 { return ModelPenalty(id, now) })
 			if strategy := strings.ToLower(strings.TrimSpace(s.setting(ctx, "routing_strategy"))); strategy != "" && strategy != "priority" {
 				candidates = OrderProfileChain(candidates, strategy, stats,
@@ -785,8 +788,10 @@ func (s *Service) chatOnce(ctx context.Context, raw []byte) Result {
 		// Sticky session: the model that served this
 		// conversation goes first (30 min TTL), so a chat does
 		// not hop models mid-thread; failover walks the rest.
-		if stickyID, ok := stickyModel(raw, sessionID(ctx), stickyScope, s.now()); ok {
-			candidates = stickyFirst(candidates, stickyID)
+		if !freshRoute(ctx) {
+			if stickyID, ok := stickyModel(raw, sessionID(ctx), stickyScope, s.now()); ok {
+				candidates = stickyFirst(candidates, stickyID)
+			}
 		}
 	} else {
 		// A pinned model id may live on several providers: try
@@ -813,7 +818,7 @@ func (s *Service) chatOnce(ctx context.Context, raw []byte) Result {
 			candidates = []Model{*model}
 		}
 	}
-	if !isAuto && len(candidates) > 1 {
+	if !isAuto && len(candidates) > 1 && !freshRoute(ctx) {
 		if stickyID, ok := stickyModel(raw, sessionID(ctx), stickyScope, s.now()); ok {
 			candidates = stickyFirst(candidates, stickyID)
 		}

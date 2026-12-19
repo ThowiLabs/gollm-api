@@ -26,6 +26,7 @@ const (
 	ctxClientUA     ctxKey = "gollm_client_ua"
 	ctxClientAgent  ctxKey = "gollm_client_agent"
 	ctxSessionID    ctxKey = "gollm_session_id"
+	ctxFreshRoute   ctxKey = "gollm_fresh_route"
 )
 
 // WithSessionID carries the client's session header
@@ -39,6 +40,21 @@ func WithSessionID(ctx context.Context, id string) context.Context {
 
 func sessionID(ctx context.Context) string {
 	v, _ := ctx.Value(ctxSessionID).(string)
+	return v
+}
+
+// WithFreshRoute marks an explicit re-roll (playground
+// regenerar): sticky must not pin the model that served the
+// previous answer, because the owner may have just changed
+// the picker — or wants auto to walk its current order again
+// from the top. The new served model still becomes the
+// sticky one for the following turns.
+func WithFreshRoute(ctx context.Context) context.Context {
+	return context.WithValue(ctx, ctxFreshRoute, true)
+}
+
+func freshRoute(ctx context.Context) bool {
+	v, _ := ctx.Value(ctxFreshRoute).(bool)
 	return v
 }
 

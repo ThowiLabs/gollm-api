@@ -50,6 +50,155 @@ func TestOrderBestFreeFirst(t *testing.T) {
 	}
 }
 
+// Importados custom sin rank útil (ir=50, tier Custom): la
+// estimación por nombre pone un Max por delante de un Flash y
+// de un modelo pequeño, y los no-chat (embed/tts) al final
+// aunque traigan contexto grande.
+func TestOrderBestFreeFirstCustomEstimado(t *testing.T) {
+	max := Model{DBID: 1, Platform: "custom", ModelID: "qwen/qwen3.8-max:free",
+		IntelligenceRank: 50, SpeedRank: 5, SizeLabel: "Custom", ContextWindow: 1000000}
+	flash := Model{DBID: 2, Platform: "custom", ModelID: "qwen/qwen3.5-flash:free",
+		IntelligenceRank: 50, SpeedRank: 5, SizeLabel: "Custom", ContextWindow: 1000000}
+	small := Model{DBID: 3, Platform: "custom", ModelID: "liquid/lfm-3-1.7b:free",
+		IntelligenceRank: 50, SpeedRank: 5, SizeLabel: "Custom"}
+	embed := Model{DBID: 4, Platform: "custom", ModelID: "nvidia/nemotron-3.5-embed-8b:free",
+		IntelligenceRank: 50, SpeedRank: 5, SizeLabel: "Custom", ContextWindow: 1048576}
+	tts := Model{DBID: 5, Platform: "custom", ModelID: "google/gemini-3.8-flash-tts:free",
+		IntelligenceRank: 50, SpeedRank: 5, SizeLabel: "Custom", ContextWindow: 1048576}
+	got := OrderBestFreeFirst([]Model{embed, small, tts, flash, max}, nil, nil, nil)
+	want := []int64{1, 2, 3}
+	for i, id := range want {
+		if got[i].DBID != id {
+			t.Fatalf("posición %d = %d (%s), quiero %d; orden %v", i, got[i].DBID, got[i].ModelID, id, got)
+		}
+	}
+	if !LikelyNonChatRoute(got[3]) || !LikelyNonChatRoute(got[4]) {
+		t.Fatalf("no-chat no quedaron al final: %v", got)
+	}
+}
+
+// El recorrido en vivo respeta la prioridad guardada (la que
+// edita Orden auto): un movimiento manual manda sobre la
+// puntuación; favoritos primero, pago/no-chat al final y la
+// penalización viva demota posiciones.
+func TestOrderAutoChainRespetaPrioridadGuardada(t *testing.T) {
+	weak := Model{DBID: 1, Platform: "google", ModelID: "debil",
+		IntelligenceRank: 26, SizeLabel: "Medium", ContextWindow: 1048576}
+	strong := Model{DBID: 2, Platform: "google", ModelID: "fuerte",
+		IntelligenceRank: 3, SizeLabel: "Frontier", ContextWindow: 1048576}
+	paid := Model{DBID: 3, Platform: "tokenharbor", ModelID: "de-pago",
+		IntelligenceRank: 1, SizeLabel: "Frontier", ContextWindow: 1048576}
+	embed := Model{DBID: 4, Platform: "custom", ModelID: "x-embed-8b:free",
+		IntelligenceRank: 50, SizeLabel: "Custom"}
+	// El dueño subió el débil a mano: auto lo recorre primero.
+	got := OrderAutoChain([]Model{weak, strong, paid, embed}, nil, nil)
+	if got[0].DBID != 1 || got[1].DBID != 2 || got[2].DBID != 3 || got[3].DBID != 4 {
+		t.Fatalf("orden guardado no respetado: %v", got)
+	}
+	// Favorito manda; penalización fuerte demota al primero.
+	got = OrderAutoChain([]Model{weak, strong}, []int64{2}, nil)
+	if got[0].DBID != 2 {
+		t.Fatalf("favorito no va primero: %v", got)
+	}
+	got = OrderAutoChain([]Model{weak, strong}, nil,
+		func(id int64) float64 {
+			if id == 1 {
+				return 10
+			}
+			return 0
+		})
+	if got[0].DBID != 2 {
+		t.Fatalf("penalizado sigue primero: %v", got)
+	}
+}
+
+// ReorderAutoChains reescribe fallback y perfiles 1..N de
+// mejor a peor, activos primero, sin tocar enabled ni
+// membresía (custom importado incluido).
+func TestReorderAutoChains(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	stmts := []string{
+		`CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)`,
+		`CREATE TABLE requests (model_db_id INTEGER, status TEXT, latency_ms INTEGER, created_at TEXT)`,
+		`CREATE TABLE models (id INTEGER PRIMARY KEY, platform TEXT, model_id TEXT,
+			display_name TEXT, intelligence_rank INTEGER, speed_rank INTEGER,
+			size_label TEXT DEFAULT '', rpm_limit INTEGER, rpd_limit INTEGER,
+			tpm_limit INTEGER, tpd_limit INTEGER, monthly_token_budget TEXT DEFAULT '',
+			context_window INTEGER, enabled INTEGER DEFAULT 1,
+			supports_vision INTEGER DEFAULT 0, key_id INTEGER, supports_tools INTEGER DEFAULT 0)`,
+		`CREATE TABLE fallback_config (id INTEGER PRIMARY KEY, model_db_id INTEGER, priority INTEGER, enabled INTEGER DEFAULT 1)`,
+		`CREATE TABLE profiles (id INTEGER PRIMARY KEY, name TEXT)`,
+		`CREATE TABLE profile_models (id INTEGER PRIMARY KEY, profile_id INTEGER, model_db_id INTEGER, priority INTEGER, enabled INTEGER DEFAULT 1)`,
+		`INSERT INTO profiles VALUES (1,'Default')`,
+		// débil primero en la cadena guardada, fuerte después,
+		// custom max, embed y un Frontier deshabilitado.
+		`INSERT INTO models (id,platform,model_id,display_name,intelligence_rank,speed_rank,size_label,context_window,enabled) VALUES
+			(1,'google','debil','Débil',26,3,'Medium',1048576,1),
+			(2,'google','fuerte','Fuerte',3,5,'Frontier',1048576,1),
+			(3,'custom','qwen/qwen3.8-max:free','Qwen Max',50,5,'Custom',1000000,1),
+			(4,'custom','x-embed-8b:free','Embed',50,5,'Custom',1048576,1),
+			(5,'google','muerto','Muerto',1,8,'Frontier',1048576,0)`,
+		`INSERT INTO fallback_config (id,model_db_id,priority,enabled) VALUES
+			(1,1,10,1),(2,2,20,1),(3,3,30,1),(4,4,40,1),(5,5,5,1)`,
+		`INSERT INTO profile_models (id,profile_id,model_db_id,priority,enabled) VALUES
+			(1,1,1,10,1),(2,1,2,20,1),(3,1,3,30,1)`,
+	}
+	for _, s := range stmts {
+		if _, err := db.Exec(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	result, err := ReorderAutoChains(context.Background(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Fallback != 5 || result.Profiles != 1 || len(result.Top) == 0 {
+		t.Fatalf("resultado %+v", result)
+	}
+	order := func(table string) []int64 {
+		rows, err := db.Query("SELECT model_db_id FROM " + table + " ORDER BY priority ASC")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		var ids []int64
+		for rows.Next() {
+			var id int64
+			if err := rows.Scan(&id); err != nil {
+				t.Fatal(err)
+			}
+			ids = append(ids, id)
+		}
+		return ids
+	}
+	fb := order("fallback_config")
+	// Activos de chat primero (fuerte/max en algún orden por
+	// puntuación, débil tras ellos), embed y deshabilitado al
+	// final; el deshabilitado no se reactiva.
+	if fb[2] != 1 || fb[3] != 4 || fb[4] != 5 {
+		t.Fatalf("fallback reordenado = %v, quiero [fuerte/max débil embed muerto]", fb)
+	}
+	if !((fb[0] == 2 && fb[1] == 3) || (fb[0] == 3 && fb[1] == 2)) {
+		t.Fatalf("top fallback = %v", fb)
+	}
+	pm := order("profile_models")
+	if pm[2] != 1 {
+		t.Fatalf("perfil reordenado = %v", pm)
+	}
+	var enabled int
+	if err := db.QueryRow("SELECT enabled FROM models WHERE id=5").Scan(&enabled); err != nil || enabled != 0 {
+		t.Fatalf("deshabilitado reactivado: %d %v", enabled, err)
+	}
+	var prio int
+	if err := db.QueryRow("SELECT priority FROM fallback_config WHERE model_db_id=5").Scan(&prio); err != nil || prio != 5 {
+		t.Fatalf("prioridad final = %d %v, quiero 5 (1..N)", prio, err)
+	}
+}
+
 func TestGoogleUsageEstimate(t *testing.T) {
 	db, err := sql.Open("sqlite", ":memory:")
 	if err != nil {
