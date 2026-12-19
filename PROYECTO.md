@@ -3489,3 +3489,57 @@ API» preseleccionado y la ayuda de pegar la key de AI Studio.
   `TestComboboxProveedorFlujoCompleto` (Node + DOM falso) con el
   flujo completo: escribir «google», elegir, lista cerrada, foco
   en Etiqueta, clic en Etiqueta/token sin reabrir.
+
+- Segunda corrección del selector (mismo día): el dueño reportó
+  que el problema persistía tal cual tras la corrección anterior
+  (elegir Google AI Studio dejaba el selector abierto y el clic
+  en Etiqueta/token lo reabría) y preguntó si era bug de la
+  librería o de las imágenes metidas en el selector. Respuesta
+  con evidencia: no es la librería — `/claves-api` es página
+  propia (`handlers/claves`, sin import de Halogen; el recurso
+  Halogen es `/admin/api-keys`, aparte, y ahí el select
+  funcionaba). Las imágenes sí eran una trampa real: cada opción
+  era un botón con el favicon `<img>` dentro, sin
+  `pointer-events:none` ni `draggable=false`, y un `<img>`
+  arrastrable puede cancelar el clic si el puntero se mueve entre
+  `mousedown` y `mouseup`, dejando la lista abierta sobre
+  Etiqueta/Clave. Además la respuesta de la página no llevaba
+  `Cache-Control` ni ETag con el JS inline, así que una pestaña o
+  caché vieja hacía que las correcciones parecieran no aplicarse;
+  los síntomas eran idénticos a los de la versión previa a la
+  corrección anterior. Sin navegador headless en la ThinkPad no
+  se pudo reproducir en un navegador real, así que en vez de una
+  tercera corrección sobre el combobox se eliminó la clase entera
+  de fallo.
+- Arreglo de raíz: proveedor con `<select>` nativo como antes de
+  la vista agrupada (que funcionaba) + buscador separado
+  («Buscar proveedor…») que filtra las opciones reconstruyéndolas
+  y con Enter elige la primera coincidencia y pasa el foco a
+  Etiqueta. El popup lo abre y lo cierra el navegador: al elegir
+  o al hacer clic fuera se cierra y ningún clic en Etiqueta/clave
+  puede reabrirlo; no hay lista DOM absoluta que tape campos ni
+  imágenes dentro de las opciones (un `<option>` nativo no las
+  admite). Los favicons quedan en las tarjetas y el drill-down,
+  ahora con `pointer-events:none`. El label de «Habilitada» ya no
+  envuelve el checkbox. Test permanente de markup sin trampas:
+  todo botón con `type` explícito, ningún label envolviendo un
+  control, ninguna imagen dentro del select, ids únicos y labels
+  con `for` correcto. `Show` responde `Cache-Control: no-store`
+  (página de sesión con JS inline: nunca se cachea).
+- Verificación: `go vet ./...` limpio; `go test ./... -count=1`:
+  13 paquetes ok, único FAIL el heredado
+  `TestTheWelcomePageRenders`; en `handlers/claves`,
+  `TestSelectProveedorFlujoCompleto` (Node + DOM falso: buscar
+  «google» filtra, Enter elige Google y el foco va a Etiqueta,
+  clic en Etiqueta/token sin reabrir nada, custom muestra URL
+  base) sustituye al test del combobox. En vivo con la BD real en
+  127.0.0.1:8099 (sin gastar cuota): login demo, `/claves-api`
+  200 con `Cache-Control: no-store`, select nativo con la opción
+  Google y sin restos del combobox, JS servido parsea
+  (`node --check`), drill Google 200, `?crear=google` con Google
+  preseleccionada, `/admin/api-keys` 200 y conteos intactos
+  (3 claves TokenHarbor healthy). Servidor real dejado corriendo
+  en 8099 con el binario nuevo. Sin navegador headless: la
+  verificación es de markup/HTTP y simulación DOM; el dueño debe
+  recargar la pestaña una vez (Ctrl+F5) para descartar la página
+  vieja que tuviera abierta.

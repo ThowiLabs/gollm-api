@@ -86,23 +86,28 @@ func TestPageGroupedMarkup(t *testing.T) {
 	if strings.Contains(html, ` style="`) {
 		t.Error("page has inline styles")
 	}
-	// Combobox de proveedor buscable (sin popup nativo que se
-	// cierra solo) + buscador principal + anti-autofill.
+	// Proveedor: select nativo + buscador separado que filtra
+	// las opciones. El combobox propio (lista DOM absoluta con
+	// favicons en botones) se quedaba abierto sobre
+	// Etiqueta/Clave en el navegador real tras dos correcciones;
+	// el popup nativo lo cierra el navegador y ningún clic en
+	// otro campo lo reabre. Sin imágenes dentro de las opciones.
 	for _, want := range []string{
 		`id="buscar"`, `placeholder="Buscar plataforma…"`,
-		`id="fPlatformSearch"`, `placeholder="Escribe para buscar proveedor…"`,
-		`role="combobox"`, `id="fPlatformList"`, `role="listbox"`,
-		`data-platform-option`, `data-platform="google"`,
-		`platformBox.contains(ev.target)`, `ev.stopPropagation()`,
-		`filterPlatformOptions`, `behavior: "auto"`,
-		`focus({preventScroll: true})`,
+		`id="fPlatformSearch"`, `placeholder="Buscar proveedor…"`,
+		`<select id="fPlatform">`, `<option value="google"`,
+		`data-search="`, `renderPlatformOptions`,
+		`behavior: "auto"`, `focus({preventScroll: true})`,
+		`.fav{`, `pointer-events:none`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("page missing %q", want)
 		}
 	}
 	for _, banned := range []string{
-		`<select id="fPlatform"`, `behavior: "smooth"`,
+		`behavior: "smooth"`, `role="combobox"`, `role="listbox"`,
+		`id="fPlatformList"`, `data-platform-option`, `platformBox`,
+		`combo-option`, `combo-list`, `<input type="hidden" id="fPlatform"`,
 	} {
 		if strings.Contains(html, banned) {
 			t.Errorf("page still contains %q", banned)
@@ -119,11 +124,11 @@ func TestPageGroupedMarkup(t *testing.T) {
 	// Labels explícitos con for correcto e ids únicos en toda la
 	// página: clic en «Etiqueta» enfoca fLabel, no la clave.
 	for _, want := range []string{
-		`<label for="fPlatformSearch">Proveedor</label>`,
+		`<label for="fPlatform">Proveedor</label>`,
 		`<label for="fLabel">Etiqueta</label>`,
 		`<label for="fKey">Clave API</label>`,
 		`<label for="fBase">URL base (custom)</label>`,
-		`<label class="check" for="fEnabled">`,
+		`<label for="fEnabled">Habilitada</label>`,
 		`<label for="fCapReq">`, `<label for="fCapTok">`,
 	} {
 		if !strings.Contains(html, want) {
@@ -142,12 +147,43 @@ func TestPageGroupedMarkup(t *testing.T) {
 			t.Errorf("label for=%q sin id único (count=%d)", m[1], seenIDs[m[1]])
 		}
 	}
+	// Sin trampas de clic/foco: todo botón con type explícito
+	// (ningún submit implícito), ningún label envolviendo un
+	// control y ninguna imagen dentro del select de proveedor.
+	for _, m := range regexp.MustCompile(`<button[^>]*>`).FindAllString(html, -1) {
+		if !strings.Contains(m, ` type="`) {
+			t.Errorf("botón sin type: %s", m)
+		}
+	}
+	for rest := html; ; {
+		i := strings.Index(rest, "<label")
+		if i < 0 {
+			break
+		}
+		rest = rest[i:]
+		j := strings.Index(rest, "</label>")
+		if j < 0 {
+			break
+		}
+		seg := rest[:j]
+		if strings.Contains(seg, "<input") || strings.Contains(seg, "<select") || strings.Contains(seg, "<button") {
+			t.Errorf("un label envuelve un control: %s", seg)
+		}
+		rest = rest[j+len("</label>"):]
+	}
+	if i := strings.Index(html, `<select id="fPlatform">`); i >= 0 {
+		rest := html[i:]
+		if j := strings.Index(rest, `</select>`); j >= 0 && strings.Contains(rest[:j], "<img") {
+			t.Error("imagen dentro de las opciones del proveedor")
+		}
+	} else {
+		t.Error("select de proveedor no encontrado")
+	}
 	drill := page("tok", groupKeys(keys), keys, "google", "google")
 	for _, want := range []string{
 		"Google AI Studio", "Crear clave API", "AI Studio",
-		`id="fPlatform" value="google"`,
-		`data-platform="google"`,
-		`value="Google AI Studio (Gemini) (google)"`,
+		`<option value="google"`,
+		`selected>Google AI Studio (Gemini) (google)</option>`,
 	} {
 		if !strings.Contains(drill, want) {
 			t.Errorf("drill missing %q", want)
@@ -155,14 +191,15 @@ func TestPageGroupedMarkup(t *testing.T) {
 	}
 }
 
-// TestComboboxProveedorFlujoCompleto reproduce en Node con DOM
-// falso el flujo exacto del dueño: escribir «google», elegir
-// Google AI Studio y que la lista cierre con el foco fuera del
-// combobox; clic en Etiqueta/token sin reabrir el selector.
-// Regresión: el handler de focus abría la lista y elegir devolvía
-// el foco al buscador, así que el selector quedaba abierto
-// tapando Etiqueta/Clave.
-func TestComboboxProveedorFlujoCompleto(t *testing.T) {
+// TestSelectProveedorFlujoCompleto reproduce en Node con DOM
+// falso el flujo exacto del dueño con el select nativo: buscar
+// «google» filtra las opciones, Enter elige Google AI Studio y
+// el foco va a Etiqueta; clic en Etiqueta/token no reabre nada
+// (no hay lista DOM que abrir: el popup es del navegador).
+// Regresión: el combobox propio se quedaba abierto tapando
+// Etiqueta/Clave en el navegador real tras dos correcciones que
+// esta misma simulación daba por buenas.
+func TestSelectProveedorFlujoCompleto(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node no disponible para la simulación DOM")
@@ -178,93 +215,87 @@ func TestComboboxProveedorFlujoCompleto(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "script.js"), []byte(script), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "sim.cjs"), []byte(comboboxSim), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "sim.cjs"), []byte(selectSim), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	out, err := exec.Command(node, filepath.Join(dir, "sim.cjs"), filepath.Join(dir, "script.js")).CombinedOutput()
 	if err != nil {
-		t.Fatalf("simulación combobox falló: %v\n%s", err, out)
+		t.Fatalf("simulación select falló: %v\n%s", err, out)
 	}
 	if !strings.Contains(string(out), "TODO OK") {
-		t.Fatalf("simulación combobox sin TODO OK:\n%s", out)
+		t.Fatalf("simulación select sin TODO OK:\n%s", out)
 	}
 }
 
-const comboboxSim = `
+const selectSim = `
 const fs = require('fs');
 const script = fs.readFileSync(process.argv[2], 'utf8');
 class El {
   constructor(id) { this.id = id; this.value = ''; this.dataset = {}; this.listeners = {};
     this.attrs = {}; this.classes = new Set(); this.textContent = ''; this.checked = false;
-    this.children = []; this.parent = null; const self = this;
+    this.children = []; const self = this;
     this.classList = { add: c => self.classes.add(c), remove: c => self.classes.delete(c),
       toggle: (c, f) => { if (f) self.classes.add(c); else self.classes.delete(c); },
       contains: c => self.classes.has(c) }; }
+  get options() { return this.children; }
+  set innerHTML(v) { if (v === '') this.children = []; }
+  appendChild(el) { this.children.push(el); return el; }
   addEventListener(t, f) { (this.listeners[t] ||= []).push(f); }
   dispatch(t, ev) { ev = ev || {}; if (!ev.target) ev.target = this;
     let prevented = false; ev.preventDefault = () => { prevented = true; };
     ev.stopPropagation = () => {};
     (this.listeners[t] || []).forEach(f => f(ev)); return prevented; }
   setAttribute(k, v) { this.attrs[k] = v; }
-  select() { this.selected = true; }
-  focus() { if (globalThis.document.activeElement === this) return;
-    const prev = globalThis.document.activeElement;
-    globalThis.document.activeElement = this;
-    if (prev) { const ev = { relatedTarget: this };
-      prev.dispatch('focusout', ev);
-      if (prev.parent) prev.parent.dispatch('focusout', ev); }
-    this.dispatch('focus', {}); }
-  contains(el) { return el === this || this.children.includes(el); }
+  focus() { globalThis.document.activeElement = this; this.dispatch('focus', {}); }
   scrollIntoView() {}
 }
 const els = {};
 const mk = id => { if (!els[id]) els[id] = new El(id); return els[id]; };
-function option(platform, label) { const el = new El('opt-' + platform);
-  el.dataset = { platform: platform, label: label, search: (label + ' ' + platform).toLowerCase() };
+function option(value, label) { const el = new El('');
+  el.value = value; el.textContent = label;
+  el.dataset = { search: (label + ' ' + value).toLowerCase() };
   return el; }
-const optGoogle = option('google', 'Google AI Studio (Gemini) (google)');
-const optHarbor = option('tokenharbor', 'TokenHarbor (tokenharbor)');
-const options = [optHarbor, optGoogle];
+const sel = mk('fPlatform');
+sel.children = [option('tokenharbor', 'TokenHarbor (tokenharbor)'),
+  option('google', 'Google AI Studio (Gemini) (google)'),
+  option('custom', 'Custom (OpenAI-compatible) (custom)')];
+sel.value = 'tokenharbor';
+mk('formCard').dataset.crear = '';
+mk('formCard').classes.add('oculto');
 const docListeners = {};
 globalThis.document = { activeElement: null, getElementById: mk,
-  querySelectorAll: sel => sel.includes('data-platform-option') ? options : [],
+  createElement: tag => new El(''),
+  querySelectorAll: sel2 => [],
   addEventListener: (t, f) => { (docListeners[t] ||= []).push(f); } };
 globalThis.location = { href: '' };
-mk('fPlatform').value = 'tokenharbor';
-mk('fPlatformSearch').value = 'TokenHarbor (tokenharbor)';
-mk('fPlatformList').classes.add('oculto');
-mk('formCard').dataset.crear = '';
-const box = mk('platformBox');
-box.children = [mk('fPlatformSearch'), mk('fPlatformList'), optGoogle, optHarbor];
-box.children.forEach(el => { el.parent = box; });
 eval(script);
 let fails = 0;
 function check(name, cond) { console.log((cond ? 'PASS ' : 'FAIL ') + name); if (!cond) fails++; }
-const list = mk('fPlatformList'), search = mk('fPlatformSearch');
-const docClick = target => { const ev = { target: target, preventDefault: () => {}, stopPropagation: () => {} };
-  (docListeners['click'] || []).forEach(f => f(ev)); };
-search.focus(); search.dispatch('click');
-check('clic abre la lista', !list.classList.contains('oculto'));
+const search = mk('fPlatformSearch');
+const values = () => sel.children.map(o => o.value);
+mk('crearBtn').onclick();
+check('crear abre el formulario', !mk('formCard').classList.contains('oculto'));
+check('foco inicial en el buscador', document.activeElement === search);
+check('proveedor inicial tokenharbor', sel.value === 'tokenharbor');
 search.value = 'google'; search.dispatch('input');
-check('filtrar deja Google visible', !optGoogle.classList.contains('oculto'));
-check('filtrar oculta TokenHarbor', optHarbor.classList.contains('oculto'));
-const prevented = optGoogle.dispatch('mousedown');
-if (!prevented) optGoogle.focus();
-optGoogle.dispatch('click');
-check('elegir Google cierra la lista', list.classList.contains('oculto'));
-check('plataforma elegida es google', mk('fPlatform').value === 'google');
-check('foco sale del combobox tras elegir', document.activeElement !== search);
+check('filtrar deja Google y el elegido', JSON.stringify(values()) === JSON.stringify(['tokenharbor', 'google']));
+const prevented = search.dispatch('keydown', { key: 'Enter' });
+check('Enter no envía el formulario', prevented);
+check('Enter elige Google', sel.value === 'google');
+check('buscador limpio tras elegir', search.value === '');
+check('opciones completas tras elegir', values().length === 3);
 check('foco va a Etiqueta tras elegir', document.activeElement === mk('fLabel'));
-mk('fLabel').focus(); docClick(mk('fLabel'));
-check('clic Etiqueta mantiene foco en Etiqueta', document.activeElement === mk('fLabel'));
-check('clic Etiqueta no reabre combobox', list.classList.contains('oculto'));
-mk('fKey').focus(); docClick(mk('fKey'));
-check('clic token mantiene foco en token', document.activeElement === mk('fKey'));
-check('clic token no reabre combobox', list.classList.contains('oculto'));
-search.focus(); search.dispatch('click');
-check('clic en proveedor reabre a proposito', !list.classList.contains('oculto'));
-mk('fLabel').focus(); docClick(mk('fLabel'));
-check('clic fuera cierra la lista', list.classList.contains('oculto'));
+mk('fLabel').focus(); mk('fLabel').dispatch('click');
+check('clic Etiqueta mantiene foco y proveedor',
+  document.activeElement === mk('fLabel') && sel.value === 'google');
+mk('fKey').focus(); mk('fKey').dispatch('click');
+check('clic token mantiene foco y proveedor',
+  document.activeElement === mk('fKey') && sel.value === 'google');
+sel.value = 'custom'; sel.dispatch('change');
+check('cambiar a custom muestra URL base', !mk('baseRow').classList.contains('oculto'));
+check('ayuda de custom visible', mk('fAyuda').textContent.includes('Custom'));
+search.value = 'sin-resultado'; search.dispatch('input');
+check('filtro sin resultados conserva el elegido', JSON.stringify(values()) === JSON.stringify(['custom']));
 console.log(fails === 0 ? 'TODO OK' : fails + ' FALLOS');
 process.exit(fails === 0 ? 0 : 1);
 `

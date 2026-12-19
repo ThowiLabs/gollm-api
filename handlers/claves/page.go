@@ -65,89 +65,66 @@ function ayuda() {
   $("fAyuda").textContent = ayudas[p] || "Se cifra al guardar (AES-256-GCM, formato del original) y nunca se muestra de vuelta. En edición, déjala vacía para conservar la actual.";
   $("baseRow").classList.toggle("oculto", p !== "custom");
 }
-// Combobox propio de proveedor: el popup nativo del <select> se
-// cerraba solo al abrir el formulario (foco + scroll suave dentro
-// del contenedor .g-main mueven el ancla y el navegador descarta
-// el popup). Aquí la lista es DOM propio: abre al clic/foco, se
-// filtra escribiendo y solo cierra al elegir, Escape o clic fuera.
-const platformBox = $("platformBox");
+// Proveedor: <select> nativo + buscador separado que filtra las
+// opciones reconstruyéndolas. El combobox propio anterior (lista
+// DOM absoluta con favicons dentro de botones) se quedaba abierto
+// sobre Etiqueta/Clave en el navegador real del dueño tras dos
+// correcciones que la simulación DOM daba por buenas, y los clics
+// en Etiqueta/token caían en esa lista. Con el select nativo el
+// popup lo abre y lo cierra el navegador: al elegir o al hacer
+// clic fuera se cierra, y ningún clic en otro campo lo reabre.
+// Sin imágenes en las opciones (un <option> nativo no las admite
+// y un <img> arrastrable dentro de un botón puede cancelar el
+// clic); los favicons quedan en las tarjetas y el drill-down.
+// No es Halogen: esta página es propia (handlers/claves); el
+// recurso Halogen es /admin/api-keys, aparte.
+const platformSelect = $("fPlatform");
 const platformSearch = $("fPlatformSearch");
-const platformList = $("fPlatformList");
-const platformOptions = Array.from(document.querySelectorAll("[data-platform-option]"));
-function platformLabel(value) {
-  const opt = platformOptions.find(el => el.dataset.platform === value);
-  return opt ? opt.dataset.label : value;
-}
-function closePlatformList() {
-  platformList.classList.add("oculto");
-  platformSearch.setAttribute("aria-expanded", "false");
-}
-function filterPlatformOptions(showAll) {
-  const q = showAll ? "" : platformSearch.value.trim().toLowerCase();
-  let visible = 0;
-  platformOptions.forEach(el => {
-    const show = q === "" || el.dataset.search.includes(q);
-    el.classList.toggle("oculto", !show);
-    if (show) visible++;
+const platformOptions = Array.from(platformSelect.options).map(opt => ({
+  value: opt.value, label: opt.textContent, search: opt.dataset.search || opt.value
+}));
+function renderPlatformOptions() {
+  const q = platformSearch.value.trim().toLowerCase();
+  const current = platformSelect.value;
+  platformSelect.innerHTML = "";
+  platformOptions.forEach(o => {
+    if (q !== "" && !o.search.includes(q) && o.value !== current) return;
+    const opt = document.createElement("option");
+    opt.value = o.value;
+    opt.textContent = o.label;
+    opt.dataset.search = o.search;
+    platformSelect.appendChild(opt);
   });
-  $("fPlatformEmpty").classList.toggle("oculto", visible !== 0);
-}
-function openPlatformList(showAll) {
-  filterPlatformOptions(showAll);
-  platformList.classList.remove("oculto");
-  platformSearch.setAttribute("aria-expanded", "true");
+  platformSelect.value = current;
 }
 function syncPlatform(value) {
-  $("fPlatform").value = value;
-  platformSearch.value = platformLabel(value);
-  platformOptions.forEach(el => {
-    const selected = el.dataset.platform === value;
-    el.setAttribute("aria-selected", selected ? "true" : "false");
-    el.classList.toggle("selected", selected);
-  });
-  closePlatformList();
+  if (!platformOptions.some(o => o.value === value)) {
+    platformOptions.push({value: value, label: value, search: value});
+  }
+  platformSelect.value = value;
+  platformSearch.value = "";
+  renderPlatformOptions();
+  platformSelect.value = value;
   ayuda();
 }
-platformBox.addEventListener("click", ev => ev.stopPropagation());
-// El foco NO abre la lista: abrir al enfocar hacía que elegir una
-// opción reabriera el selector (el clic devolvía el foco al
-// buscador) y la lista abierta tapaba Etiqueta/Clave, así que los
-// clics ahí caían en la lista. Abre al clic, al escribir o con
-// ArrowDown, como un select nativo; cierra al salir del combobox.
-platformSearch.addEventListener("focus", () => platformSearch.select());
-platformBox.addEventListener("focusout", ev => {
-  if (!platformBox.contains(ev.relatedTarget)) closePlatformList();
-});
-platformSearch.addEventListener("click", () => openPlatformList(true));
-platformSearch.addEventListener("input", () => openPlatformList(false));
+platformSelect.addEventListener("change", ayuda);
+platformSearch.addEventListener("input", renderPlatformOptions);
 platformSearch.addEventListener("keydown", ev => {
-  if (ev.key === "Escape") { closePlatformList(); syncPlatform($("fPlatform").value); }
-  if (ev.key === "ArrowDown") {
-    ev.preventDefault();
-    openPlatformList(platformSearch.value === platformLabel($("fPlatform").value));
-    const first = platformOptions.find(el => !el.classList.contains("oculto"));
-    if (first) first.focus();
-  }
-});
-platformOptions.forEach(el => {
-  // mousedown sin foco: el botón de la opción no roba el foco.
-  el.addEventListener("mousedown", ev => ev.preventDefault());
-  el.addEventListener("click", ev => {
-    ev.preventDefault();
-    ev.stopPropagation();
-    syncPlatform(el.dataset.platform);
-    // Foco al siguiente campo, no de vuelta al buscador: eso
-    // reabría la lista sobre Etiqueta/Clave.
+  if (ev.key !== "Enter") return;
+  ev.preventDefault();
+  const q = platformSearch.value.trim().toLowerCase();
+  if (q === "") { platformSelect.focus({preventScroll: true}); return; }
+  const first = platformOptions.find(o => o.search.includes(q));
+  if (first) {
+    syncPlatform(first.value);
     $("fLabel").focus({preventScroll: true});
-  });
-});
-document.addEventListener("click", ev => {
-  if (!platformBox.contains(ev.target)) closePlatformList();
+  }
 });
 function mostrarForm(foco) {
   $("formCard").classList.remove("oculto");
   // Scroll instantáneo y foco sin desplazamiento: nada se mueve
-  // después de abrir, así la lista de proveedores no se cierra.
+  // después de abrir, así el popup nativo del select no se
+  // descarta por mover su ancla (el bug original del select).
   $("formCard").scrollIntoView({behavior: "auto", block: "start"});
   foco.focus({preventScroll: true});
 }
@@ -163,7 +140,6 @@ function abrirCrear(platform) {
   $("fCapReq").value = "";
   $("fCapTok").value = "";
   mostrarForm(platform ? $("fKey") : platformSearch);
-  if (!platform) openPlatformList(true);
 }
 function abrirEditar(btn) {
   const d = btn.dataset;
@@ -190,18 +166,6 @@ document.querySelectorAll("[data-editar]").forEach(el => {
 $("cancelBtn").onclick = () => $("formCard").classList.add("oculto");
 $("keyForm").addEventListener("submit", async ev => {
   ev.preventDefault();
-  if (platformSearch.value !== platformLabel($("fPlatform").value)) {
-    const q = platformSearch.value.trim().toLowerCase();
-    const exact = platformOptions.find(el =>
-      el.dataset.platform === q || el.dataset.label.toLowerCase() === q);
-    if (!exact) {
-      show("Elige un proveedor de la lista.", true);
-      openPlatformList(false);
-      platformSearch.focus({preventScroll: true});
-      return;
-    }
-    syncPlatform(exact.dataset.platform);
-  }
   const cap = id => $(id).value === "" ? null : Number($(id).value);
   const body = {
     platform: $("fPlatform").value,
@@ -439,7 +403,6 @@ func formView(crear, platform string) string {
 		preselect = platform
 	}
 	universe := platformUniverse()
-	selectedLabel := ""
 	var options strings.Builder
 	for _, p := range universe {
 		label := p.Name + " (" + p.Platform + ")"
@@ -449,32 +412,18 @@ func formView(crear, platform string) string {
 		if p.Keyless {
 			label += " · sin key"
 		}
-		selected := p.Platform == preselect
-		if selected {
-			selectedLabel = label
-		}
-		ariaSelected, cls := "false", "combo-option"
-		if selected {
-			ariaSelected, cls = "true", "combo-option selected"
-		}
 		search := strings.ToLower(p.Name + " " + p.Platform + " " + p.Kind + " " + label)
-		options.WriteString(fmt.Sprintf(`<button type="button" class="%s" role="option" tabindex="-1" aria-selected="%s" data-platform-option data-platform="%s" data-label="%s" data-search="%s"><img class="fav" src="%s" alt="" width="22" height="22"><span>%s</span></button>`,
-			cls, ariaSelected, html.EscapeString(p.Platform),
-			html.EscapeString(label), html.EscapeString(search),
-			platformicons.URL(p.Platform), html.EscapeString(label)))
-	}
-	if preselect == "" && len(universe) > 0 {
-		// Como el <select> nativo anterior: primera plataforma por
-		// defecto si no viene preseleccionada desde una tarjeta.
-		preselect = universe[0].Platform
-		selectedLabel = universe[0].Name + " (" + universe[0].Platform + ")"
-		if universe[0].Kind != "chat" && universe[0].Kind != "custom" {
-			selectedLabel += " · " + universe[0].Kind
+		selected := ""
+		if p.Platform == preselect {
+			selected = " selected"
 		}
-		if universe[0].Keyless {
-			selectedLabel += " · sin key"
-		}
+		options.WriteString(fmt.Sprintf(`<option value="%s" data-search="%s"%s>%s</option>`,
+			html.EscapeString(p.Platform), html.EscapeString(search),
+			selected, html.EscapeString(label)))
 	}
+	// Sin preselección, el navegador deja elegida la primera
+	// opción del select, como antes de la vista agrupada, y
+	// syncPlatform() lo fija al abrir el formulario.
 	// data-bwignore/data-lpignore + autocomplete=off: los gestores
 	// de contraseñas no deben inyectar su menú en este formulario
 	// (la clave API no es una contraseña de login). El login no
@@ -484,18 +433,14 @@ func formView(crear, platform string) string {
 <h2 id="formTitle">Crear clave API</h2>
 <form id="keyForm" autocomplete="off">
 <input type="hidden" id="fId">
-<div class="field"><label for="fPlatformSearch">Proveedor</label>
-<div class="combo" id="platformBox">
-<input type="text" id="fPlatformSearch" value="` + html.EscapeString(selectedLabel) + `" placeholder="Escribe para buscar proveedor…" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="fPlatformList"` + noAutofill + `>
-<input type="hidden" id="fPlatform" value="` + html.EscapeString(preselect) + `">
-<div class="combo-list oculto" id="fPlatformList" role="listbox" aria-label="Proveedores">` + options.String() + `
-<p class="muted combo-empty oculto" id="fPlatformEmpty">Sin proveedores con ese texto.</p>
-</div></div></div>
+<div class="field"><label for="fPlatform">Proveedor</label>
+<input type="search" id="fPlatformSearch" placeholder="Buscar proveedor…" aria-label="Buscar proveedor"` + noAutofill + `>
+<select id="fPlatform">` + options.String() + `</select></div>
 <div class="field"><label for="fLabel">Etiqueta</label><input type="text" id="fLabel" maxlength="120" placeholder="Opcional"` + noAutofill + `></div>
 <div class="field"><label for="fKey">Clave API</label><input type="password" id="fKey"` + noAutofill + ` placeholder="Se cifra al guardar; en edición, vacía = conservar"></div>
 <p class="muted" id="fAyuda"></p>
 <div class="field oculto" id="baseRow"><label for="fBase">URL base (custom)</label><input type="text" id="fBase" placeholder="http://127.0.0.1:8080/v1"` + noAutofill + `></div>
-<label class="check" for="fEnabled"><input type="checkbox" id="fEnabled" checked` + noAutofill + `> Habilitada</label>
+<div class="checkrow"><input type="checkbox" id="fEnabled" checked` + noAutofill + `><label for="fEnabled">Habilitada</label></div>
 <div class="field"><label for="fCapReq">Cap mensual de peticiones (opcional)</label><input type="number" id="fCapReq" min="0" placeholder="Vacío = sin límite"` + noAutofill + `></div>
 <div class="field"><label for="fCapTok">Cap mensual de tokens (opcional)</label><input type="number" id="fCapTok" min="0" placeholder="Vacío = sin límite"` + noAutofill + `></div>
 <div class="row"><button type="submit" class="btn"><i data-lucide="check"></i>Guardar</button>
@@ -521,7 +466,7 @@ h3{font-size:15px;margin:0}h3 a{color:var(--text);text-decoration:none}h3 a:hove
 .card.compact{padding:12px;background:var(--card2)}
 .card-head{display:flex;gap:12px;align-items:center}
 .card-head.grande h2{margin:0;font-size:20px}
-.fav{border-radius:8px;background:#fff;object-fit:contain;flex:none}
+.fav{border-radius:8px;background:#fff;object-fit:contain;flex:none;pointer-events:none}
 .counts{margin:0;font-size:14px;line-height:1.55}
 .ok{color:var(--lime)}.warn{color:var(--warn)}.bad{color:var(--danger)}
 .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
@@ -550,16 +495,10 @@ th{color:var(--muted);font-weight:600}
 .form{max-width:640px}
 .form form{display:grid;gap:12px}
 .form label{display:grid;gap:6px;font-size:13px;color:var(--muted)}
-.form label.check{display:flex;align-items:center;gap:8px;color:var(--text)}
-.form label.check input{width:auto}
+.checkrow{display:flex;align-items:center;gap:8px}
+.checkrow input{width:auto}
+.checkrow label{color:var(--text);font-size:14px}
 .field{display:grid;gap:6px;font-size:13px;color:var(--muted)}
-.combo{position:relative}
-.combo-list{position:absolute;left:0;right:0;top:calc(100% + 6px);z-index:40;max-height:320px;overflow-y:auto;background:var(--card2);border:1px solid var(--border);border-radius:14px;padding:6px;box-shadow:0 18px 44px rgba(0,0,0,.5);display:grid;gap:2px}
-.combo-option{display:flex;align-items:center;gap:10px;width:100%;text-align:left;background:transparent;color:var(--text);border:0;border-radius:10px;padding:8px 10px;font-size:14px;cursor:pointer}
-.combo-option:hover,.combo-option:focus{background:#232d18;outline:none}
-.combo-option.selected{background:#2a3a16;color:var(--lime)}
-.combo-option .fav{width:22px;height:22px;border-radius:6px}
-.combo-empty{margin:0;padding:10px}
 .out{white-space:pre-wrap;font-size:14px;color:var(--lime)}
 .out.error{color:var(--danger)}
 .oculto{display:none!important}

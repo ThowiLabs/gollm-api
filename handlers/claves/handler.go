@@ -300,7 +300,13 @@ func Show(r *web.Request) *web.Response {
 	if r.HasSession() {
 		token = r.Session().Token()
 	}
-	return web.HTML(page(token, groupKeys(keys), keys, platform, crear))
+	// no-store: el JS va inline en el HTML y la respuesta no
+	// llevaba Cache-Control ni ETag; una pestaña o caché vieja
+	// hacía parecer que las correcciones del selector no se
+	// aplicaban. Esta página es de sesión: nunca se cachea.
+	res := web.HTML(page(token, groupKeys(keys), keys, platform, crear))
+	res.WithHeader("Cache-Control", "no-store")
+	return res
 }
 
 type keyInput struct {
