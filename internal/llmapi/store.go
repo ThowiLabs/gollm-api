@@ -14,7 +14,7 @@ import (
 // tables on the request context's connection.
 type DBStore struct{}
 
-const modelColumns = "id, platform, model_id, display_name, key_id, supports_vision, rpm_limit, rpd_limit, tpm_limit, tpd_limit, intelligence_rank, size_label, monthly_token_budget"
+const modelColumns = "id, platform, model_id, display_name, key_id, supports_vision, rpm_limit, rpd_limit, tpm_limit, tpd_limit, intelligence_rank, size_label, monthly_token_budget, context_window, supports_tools"
 
 func scanModels(rows *sql.Rows) ([]Model, error) {
 	defer rows.Close()
@@ -26,7 +26,8 @@ func scanModels(rows *sql.Rows) ([]Model, error) {
 		var rpm, rpd, tpm, tpd sql.NullInt64
 		var intelRank sql.NullInt64
 		var sizeLabel, budget sql.NullString
-		if err := rows.Scan(&m.DBID, &m.Platform, &m.ModelID, &m.DisplayName, &keyID, &vision, &rpm, &rpd, &tpm, &tpd, &intelRank, &sizeLabel, &budget); err != nil {
+		var contextWindow, supportsTools sql.NullInt64
+		if err := rows.Scan(&m.DBID, &m.Platform, &m.ModelID, &m.DisplayName, &keyID, &vision, &rpm, &rpd, &tpm, &tpd, &intelRank, &sizeLabel, &budget, &contextWindow, &supportsTools); err != nil {
 			return nil, err
 		}
 		if keyID.Valid {
@@ -37,11 +38,13 @@ func scanModels(rows *sql.Rows) ([]Model, error) {
 			src sql.NullInt64
 			dst **int64
 		}{{rpm, &m.RPMLimit}, {rpd, &m.RPDLimit}, {tpm, &m.TPMLimit}, {tpd, &m.TPDLimit}} {
-			if pair.src.Valid {
+			if pair.src.Valid && pair.src.Int64 > 0 {
 				v := pair.src.Int64
 				*pair.dst = &v
 			}
 		}
+		m.ContextWindow = contextWindow.Int64
+		m.SupportsTools = supportsTools.Valid && supportsTools.Int64 != 0
 		m.IntelligenceRank = intelRank.Int64
 		m.SizeLabel = sizeLabel.String
 		m.MonthlyTokenBudget = budget.String
@@ -86,7 +89,7 @@ func (DBStore) ModelByModelID(ctx context.Context, modelID string) (*Model, erro
 // original's auto routing chain.
 func (DBStore) AutoModels(ctx context.Context) ([]Model, error) {
 	rows, err := db.From(ctx).QueryContext(ctx, `
-		SELECT m.id, m.platform, m.model_id, m.display_name, m.key_id, m.supports_vision, m.rpm_limit, m.rpd_limit, m.tpm_limit, m.tpd_limit, m.intelligence_rank, m.size_label, m.monthly_token_budget
+		SELECT m.id, m.platform, m.model_id, m.display_name, m.key_id, m.supports_vision, m.rpm_limit, m.rpd_limit, m.tpm_limit, m.tpd_limit, m.intelligence_rank, m.size_label, m.monthly_token_budget, m.context_window, m.supports_tools
 		FROM fallback_config f
 		JOIN models m ON m.id = f.model_db_id
 		WHERE f.enabled = 1 AND m.enabled = 1
@@ -106,13 +109,13 @@ func (DBStore) FavoriteIDs(ctx context.Context) ([]int64, error) {
 // keys, oldest first, skipping keys in cooldown for this model.
 func (DBStore) KeysFor(ctx context.Context, model Model) ([]Key, error) {
 	nowMs := time.Now().UnixMilli()
-	cols := "k.id, k.platform, k.label, k.encrypted_key, k.iv, k.auth_tag, k.base_url, k.monthly_request_cap, k.monthly_token_cap, k.status"
+	cols := "k.id, k.platform, k.label, k.encrypted_key, k.iv, k.auth_tag, k.base_url, k.monthly_request_cap, k.monthly_token_cap, k.status, k.model_scope_json"
 	cooldown := `
 		  AND NOT EXISTS (
 			SELECT 1 FROM rate_limit_cooldowns c
 			WHERE c.platform = k.platform AND c.model_id = ? AND c.key_id = k.id
 			  AND c.expires_at_ms > ?)
-		ORDER BY k.id ASC`
+		ORDER BY CASE k.status WHEN 'healthy' THEN 0 WHEN 'unknown' THEN 1 ELSE 2 END, k.id ASC`
 	query := "SELECT " + cols + " FROM api_keys k WHERE k.enabled = 1 AND k.platform = ?" + cooldown
 	args := []any{model.Platform, model.ModelID, nowMs}
 	if model.KeyID != nil && model.Platform == "custom" {
@@ -136,12 +139,16 @@ func (DBStore) KeysFor(ctx context.Context, model Model) ([]Key, error) {
 	var out []Key
 	for rows.Next() {
 		var k Key
-		var baseURL sql.NullString
-		if err := rows.Scan(&k.ID, &k.Platform, &k.Label, &k.EncryptedKey, &k.IV, &k.AuthTag, &baseURL, &k.MonthlyRequestCap, &k.MonthlyTokenCap, &k.Status); err != nil {
+		var baseURL, scope sql.NullString
+		if err := rows.Scan(&k.ID, &k.Platform, &k.Label, &k.EncryptedKey, &k.IV, &k.AuthTag, &baseURL, &k.MonthlyRequestCap, &k.MonthlyTokenCap, &k.Status, &scope); err != nil {
 			return nil, err
 		}
 		if baseURL.Valid {
 			k.BaseURL = &baseURL.String
+		}
+		k.ModelScope = scope.String
+		if k.Status == "invalid" {
+			continue
 		}
 		out = append(out, k)
 	}
@@ -180,10 +187,11 @@ func (DBStore) RecordAttempt(ctx context.Context, a Attempt) {
 		INSERT INTO requests
 			(platform, model_id, key_id, status, input_tokens, output_tokens,
 			 latency_ms, error, requested_model, served_model, model_db_id, request_type,
-			 media_model_db_id)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			 media_model_db_id, client_ip, client_user_agent, client_agent)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		a.Platform, a.ModelID, a.KeyID, a.Status, a.InputTokens, a.OutputTokens,
-		a.LatencyMs, errText, requested, served, modelDBID, requestType, mediaModelDBID)
+		a.LatencyMs, errText, requested, served, modelDBID, requestType, mediaModelDBID,
+		nullIfEmpty(a.ClientIP), nullIfEmpty(a.ClientUA), nullIfEmpty(a.ClientAgent))
 }
 
 // MediaModels returns enabled media_models rows of one modality
@@ -251,7 +259,7 @@ func (DBStore) EmbeddingCatalog(ctx context.Context) ([]EmbeddingModel, error) {
 			src sql.NullInt64
 			dst **int64
 		}{{rpm, &m.RPMLimit}, {rpd, &m.RPDLimit}, {tpm, &m.TPMLimit}, {tpd, &m.TPDLimit}} {
-			if pair.src.Valid {
+			if pair.src.Valid && pair.src.Int64 > 0 {
 				v := pair.src.Int64
 				*pair.dst = &v
 			}
@@ -299,12 +307,16 @@ func (DBStore) TokenHarborKeys(ctx context.Context) ([]Key, error) {
 	var out []Key
 	for rows.Next() {
 		var k Key
-		var baseURL sql.NullString
+		var baseURL, scope sql.NullString
 		if err := rows.Scan(&k.ID, &k.Platform, &k.Label, &k.EncryptedKey, &k.IV, &k.AuthTag, &baseURL); err != nil {
 			return nil, err
 		}
 		if baseURL.Valid {
 			k.BaseURL = &baseURL.String
+		}
+		k.ModelScope = scope.String
+		if k.Status == "invalid" {
+			continue
 		}
 		out = append(out, k)
 	}
@@ -333,7 +345,7 @@ func (DBStore) ProfileModels(ctx context.Context, name string) ([]Model, bool, e
 	}
 	rows, err := db.From(ctx).QueryContext(ctx, `
 		SELECT m.id, m.platform, m.model_id, m.display_name, m.key_id, m.supports_vision,
-		       m.rpm_limit, m.rpd_limit, m.tpm_limit, m.tpd_limit, m.intelligence_rank, m.size_label, m.monthly_token_budget
+		       m.rpm_limit, m.rpd_limit, m.tpm_limit, m.tpd_limit, m.intelligence_rank, m.size_label, m.monthly_token_budget, m.context_window, m.supports_tools
 		FROM profile_models pm
 		JOIN models m ON m.id = pm.model_db_id
 		WHERE pm.profile_id = ? AND pm.enabled = 1 AND m.enabled = 1
@@ -715,4 +727,11 @@ func itoa(v int64) string {
 		buf[i] = '-'
 	}
 	return string(buf[i:])
+}
+
+func nullIfEmpty(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
 }

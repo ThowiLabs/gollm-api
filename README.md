@@ -29,8 +29,20 @@ Todas las rutas `/v1` se autentican con la clave unificada
 
 | Ruta | Descripción |
 | --- | --- |
-| `GET /v1/models` | Catálogo de modelos de chat. Con cabecera `anthropic-version` responde en formato Anthropic. |
+| `GET /v1/models` | Catálogo de modelos de chat, con `context_length` anunciado (también en `auto`, `fusion` y alias `claude-*`). Con cabecera `anthropic-version` responde en formato Anthropic. |
+| `GET /v1/models/{id}` | Un modelo del catálogo (o `auto`/`fusion`/`auto:<perfil>`). |
 | `POST /v1/chat/completions` | Chat estilo OpenAI, con streaming SSE y herramientas. |
+| `POST /v1/completions` | Completions legacy (prompt de texto). |
+| `GET /v1/usage` | Consumo del mes por plataforma y clave (solo key unificada). |
+| `POST /v1/moderations` | Moderación de contenido. |
+| `POST /v1/rerank` | Reordenación de documentos (Cohere o endpoint custom). |
+| `GET /v1/codex/models` | Catálogo en formato Codex. |
+| `GET /v1/providers` | Estado operativo por proveedor. |
+| `GET /v1/openapi.json`, `GET /v1/docs` | Especificación y documentación de la superficie. |
+| `GET /livez`, `GET /readyz` | Salud del proceso y de los upstreams (sin auth). |
+| `POST /mcp` | Servidor MCP mínimo (ask, modelos, salud, uso, routing, web_search). |
+| `/v1beta/models` | Superficie Gemini (generateContent, stream, countTokens). |
+| `/api/tags`, `/api/chat`, `/api/generate`, `/api/embed` | Emulación Ollama (apagada por defecto; ver Ajustes). |
 | `POST /v1/embeddings` | Embeddings, con failover dentro de la misma familia. |
 | `POST /v1/responses` | API Responses de OpenAI traducida sobre el motor de chat. |
 | `POST /v1/messages` | Formato Anthropic (`claude-*` enruta a `auto`). |
@@ -42,7 +54,17 @@ Todas las rutas `/v1` se autentican con la clave unificada
 | `GET /v1/search/engines` | Motores de búsqueda disponibles. |
 
 El campo `model` acepta un modelo exacto del catálogo, `auto` (cadena de
-fallback, favoritos primero) o `auto:<perfil>`. El enrutado solo recorre
+fallback, favoritos primero), `auto:<perfil>` o `fusion` (panel de modelos
+con juez que sintetiza). Los alias sin `/v1` y con `/v1/v1` duplicado también
+resuelven, y `POST /v1` a secas es chat.
+
+El `max_tokens` efectivo se resuelve por modelo servido: mínimo entre lo
+pedido (o el default del proveedor/modelo), el cap unificado, el cap de
+proveedor, el cap de modelo, el techo aprendido de rechazos del proveedor y
+el contexto libre. Los defaults y caps por proveedor y modelo se configuran
+en Ajustes (`gollm_max_tokens_config`). El `context_length` anunciado es la
+ventana del catálogo dividida por el factor de seguridad del router (1,25);
+`auto` anuncia la mediana de los modelos disponibles. El enrutado solo recorre
 modelos con una clave habilitada y descifrable, respeta cuotas
 rpm/rpd/tpm/tpd por modelo y clave, caps mensuales por clave, cooldowns
 tras 429 y la allowance gratuita de TokenHarbor. Cada intento se registra
@@ -52,7 +74,9 @@ en la tabla `requests`.
 
 Chat: Groq, Cerebras, NVIDIA, Mistral, OpenRouter, Hugging Face, Ollama,
 Kilo, LLM7, OpenCode, Cohere, Zhipu, Pollinations, TokenHarbor, Google
-(Gemini por su endpoint compatible con OpenAI), Cloudflare Workers AI y
+(Gemini por su endpoint compatible con OpenAI), Cloudflare Workers AI,
+OpenAI y una treintena de gateways compatibles con OpenAI (SiliconFlow,
+Requesty, OVH, VolcEngine, Qianfan, LongCat, entre otros), además de
 endpoints `custom` compatibles con OpenAI (por ejemplo un llama.cpp local).
 
 Búsqueda: Tavily, Exa, Firecrawl, Linkup, Parallel, Keenable (sin clave),
@@ -67,7 +91,10 @@ El panel (Halogen, en `/admin`) gestiona claves, modelos, perfiles, orden
 de fallback, modelos media y motores de búsqueda. Las páginas propias
 comparten el mismo sidebar: playground (`/playground`), uso (`/uso`), datos
 (`/datos`: exportar/importar, backups manuales y programados, sincronización
-de catálogo firmado) y cuenta (`/cuenta`: contraseña y clave unificada).
+de catálogo firmado), ajustes (`/ajustes`: estrategia global, caps de
+max_tokens por proveedor/modelo, caché exacta, perfiles de cliente con
+system prompt forzado, tokens de URL, emulación Ollama, MCP) y cuenta
+(`/cuenta`: contraseña y clave unificada).
 
 El acceso es con usuario y contraseña contra las tablas `users`/`sessions`
 del original. No hay registro público: el administrador se crea por CLI.

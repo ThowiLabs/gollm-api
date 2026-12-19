@@ -36,6 +36,7 @@ var Items = []Item{
 	{"specialist-models", "Especialistas", "/admin/specialist-models", "languages"},
 	{"uso", "Uso", "/uso", "activity"},
 	{"datos", "Datos", "/datos", "database"},
+	{"ajustes", "Ajustes", "/ajustes", "zap"},
 	{"cuenta", "Cuenta", "/cuenta", "circle-user-round"},
 }
 

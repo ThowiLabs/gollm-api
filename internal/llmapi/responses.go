@@ -280,12 +280,26 @@ func responsesToChat(req *responsesRequest) ([]byte, *Result) {
 	}
 	if len(req.Text) > 0 && string(req.Text) != "null" {
 		var text struct {
-			Format struct {
+			Verbosity string `json:"verbosity"`
+			Format    struct {
 				Type   string          `json:"type"`
 				Name   string          `json:"name"`
 				Schema json.RawMessage `json:"schema"`
 				Strict *bool           `json:"strict"`
 			} `json:"format"`
+		}
+		if json.Unmarshal(req.Text, &text) == nil {
+			// Verbosity has no chat field: it becomes a system
+			// instruction, the only channel free models honor.
+			switch text.Verbosity {
+			case "low":
+				chat["messages"] = prependSystem(chat["messages"], "Answer concisely; keep the response brief.")
+			case "high":
+				chat["messages"] = prependSystem(chat["messages"], "Answer thoroughly and in detail.")
+			case "", "medium":
+			default:
+				return fail(fmt.Sprintf("unsupported text.verbosity %q", text.Verbosity), "unsupported_parameter")
+			}
 		}
 		if json.Unmarshal(req.Text, &text) == nil && text.Format.Type != "" {
 			switch text.Format.Type {
@@ -308,10 +322,20 @@ func responsesToChat(req *responsesRequest) ([]byte, *Result) {
 	}
 	if len(req.Reasoning) > 0 && string(req.Reasoning) != "null" {
 		var reasoning struct {
-			Effort string `json:"effort"`
+			Effort  string `json:"effort"`
+			Summary string `json:"summary"`
 		}
-		if json.Unmarshal(req.Reasoning, &reasoning) == nil && reasoning.Effort != "" {
-			chat["reasoning_effort"] = reasoning.Effort
+		if json.Unmarshal(req.Reasoning, &reasoning) == nil {
+			if reasoning.Effort != "" {
+				chat["reasoning_effort"] = reasoning.Effort
+			}
+			// summary auto/detailed asks for visible reasoning:
+			// reasoning_effort is the lever free models expose,
+			// and the reasoning item is emitted whenever the
+			// provider returns reasoning (see responseObject).
+			if (reasoning.Summary == "auto" || reasoning.Summary == "detailed") && reasoning.Effort == "" {
+				chat["reasoning_effort"] = "medium"
+			}
 		}
 	}
 	body, err := json.Marshal(chat)
@@ -399,7 +423,12 @@ func (s *Service) responseObject(id string, req *responsesRequest, servedModel s
 			"summary": []map[string]any{{"type": "summary_text", "text": ans.Reasoning}},
 		})
 	}
-	if ans.Text != "" || len(ans.ToolCalls) == 0 {
+	if ans.Refusal != "" {
+		output = append(output, map[string]any{
+			"id": newID("msg_"), "type": "message", "status": "completed", "role": "assistant",
+			"content": []map[string]any{{"type": "refusal", "refusal": ans.Refusal}},
+		})
+	} else if ans.Text != "" || len(ans.ToolCalls) == 0 {
 		output = append(output, map[string]any{
 			"id": newID("msg_"), "type": "message", "status": "completed", "role": "assistant",
 			"content": []map[string]any{{"type": "output_text", "text": ans.Text, "annotations": []any{}}},
@@ -845,4 +874,11 @@ func newResponsesStream(result Result, req *responsesRequest, id string, now tim
 	}
 
 	return newSSETransform(result.Stream, initial, onChunk, onDone)
+}
+
+// prependSystem inserts a system instruction at the head of the
+// chat messages value built by responsesToChat.
+func prependSystem(messages any, instruction string) any {
+	list, _ := messages.([]map[string]any)
+	return append([]map[string]any{{"role": "system", "content": instruction}}, list...)
 }

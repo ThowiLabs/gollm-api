@@ -82,6 +82,7 @@ type embeddingsRequest struct {
 	Dimensions     *int64          `json:"dimensions"`
 	EncodingFormat string          `json:"encoding_format"`
 	InputType      json.RawMessage `json:"input_type"`
+	User           string          `json:"user"`
 }
 
 // clientInputType maps the client's input_type dialects to
@@ -245,7 +246,7 @@ func (s *Service) Embeddings(ctx context.Context, raw []byte) Result {
 					continue
 				}
 			}
-			vectors, inputTokens, status, message, supported := s.embedAttempt(ctx, row, key, inputs, req.Dimensions, inputType, estimated)
+			vectors, inputTokens, status, message, supported := s.embedAttempt(ctx, row, key, inputs, req.Dimensions, inputType, req.User, estimated)
 			if !supported {
 				unsupportedNote = message
 				continue
@@ -319,7 +320,7 @@ func encodeEmbeddingBase64(v []float64) string {
 // means the platform has no embeddings adapter (skip, do not
 // record an attempt). Every real attempt is recorded with
 // request_type='embedding'.
-func (s *Service) embedAttempt(ctx context.Context, row EmbeddingModel, key Key, inputs []string, dimensions *int64, inputType string, estimated int64) (vectors [][]float64, inputTokens int64, status int, message string, supported bool) {
+func (s *Service) embedAttempt(ctx context.Context, row EmbeddingModel, key Key, inputs []string, dimensions *int64, inputType string, user string, estimated int64) (vectors [][]float64, inputTokens int64, status int, message string, supported bool) {
 	start := s.now()
 	record := func(st string, tokens int64, errText string) {
 		keyID := key.ID
@@ -377,7 +378,7 @@ func (s *Service) embedAttempt(ctx context.Context, row EmbeddingModel, key Key,
 			record("error", 0, err.Error())
 			return nil, 0, 502, err.Error(), true
 		}
-		url, body = openAIEmbeddingsCall(base, row, inputs, dimensions, "")
+		url, body = openAIEmbeddingsCall(base, row, inputs, dimensions, "", user)
 	case "cloudflare":
 		account, token, err := parseCloudflareKey(plain)
 		if err != nil {
@@ -399,7 +400,7 @@ func (s *Service) embedAttempt(ctx context.Context, row EmbeddingModel, key Key,
 		} else {
 			// Dimensions override is not forwarded: Workers AI
 			// ignores it and returns the native width.
-			url, body = openAIEmbeddingsCall(strings.Replace(base, "{account}", account, 1), row, inputs, nil, "")
+			url, body = openAIEmbeddingsCall(strings.Replace(base, "{account}", account, 1), row, inputs, nil, "", user)
 		}
 	case "nvidia":
 		// NeMo Retriever NIMs require input_type; default query.
@@ -407,7 +408,7 @@ func (s *Service) embedAttempt(ctx context.Context, row EmbeddingModel, key Key,
 		if effective == "" {
 			effective = "query"
 		}
-		url, body = openAIEmbeddingsCall(base, row, inputs, dimensions, effective)
+		url, body = openAIEmbeddingsCall(base, row, inputs, dimensions, effective, user)
 	case "custom":
 		if base == "" {
 			msg := fmt.Sprintf("custom key %d has no base_url", key.ID)
@@ -423,7 +424,7 @@ func (s *Service) embedAttempt(ctx context.Context, row EmbeddingModel, key Key,
 				effective = inputType
 			}
 		}
-		url, body = openAIEmbeddingsCall(base, row, inputs, dimensions, effective)
+		url, body = openAIEmbeddingsCall(base, row, inputs, dimensions, effective, user)
 	default:
 		if !known {
 			return nil, 0, 501, fmt.Sprintf("no embeddings adapter for platform '%s'", row.Platform), false
@@ -431,7 +432,7 @@ func (s *Service) embedAttempt(ctx context.Context, row EmbeddingModel, key Key,
 		if base == "" {
 			return nil, 0, 501, fmt.Sprintf("no embeddings adapter for platform '%s'", row.Platform), false
 		}
-		url, body = openAIEmbeddingsCall(base, row, inputs, dimensions, "")
+		url, body = openAIEmbeddingsCall(base, row, inputs, dimensions, "", user)
 	}
 
 	reqCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
@@ -483,13 +484,16 @@ func (s *Service) embedAttempt(ctx context.Context, row EmbeddingModel, key Key,
 	return vectors, inputTokens, 200, "", true
 }
 
-func openAIEmbeddingsCall(base string, row EmbeddingModel, inputs []string, dimensions *int64, inputType string) (string, []byte) {
+func openAIEmbeddingsCall(base string, row EmbeddingModel, inputs []string, dimensions *int64, inputType string, user string) (string, []byte) {
 	payload := map[string]any{"model": row.ModelID, "input": inputs}
 	if dimensions != nil {
 		payload["dimensions"] = *dimensions
 	}
 	if inputType != "" {
 		payload["input_type"] = inputType
+	}
+	if user != "" {
+		payload["user"] = user
 	}
 	body, _ := json.Marshal(payload)
 	return strings.TrimRight(base, "/") + "/embeddings", body
@@ -502,6 +506,26 @@ func parseEmbeddingVectors(platform string, body []byte, want int) ([][]float64,
 	var tokens int64
 	switch platform {
 	case "huggingface":
+		// Per-token output (batch x tokens x dims) from models
+		// without pooling: mean-pool over tokens, the standard
+		// sentence-embedding reduction, instead of failing.
+		var perToken [][][]float64
+		if json.Unmarshal(body, &perToken) == nil && len(perToken) > 0 && len(perToken[0]) > 0 && len(perToken[0][0]) > 0 {
+			for _, tokens := range perToken {
+				dims := len(tokens[0])
+				vec := make([]float64, dims)
+				for _, tok := range tokens {
+					for i := 0; i < dims && i < len(tok); i++ {
+						vec[i] += tok[i]
+					}
+				}
+				for i := range vec {
+					vec[i] /= float64(len(tokens))
+				}
+				vectors = append(vectors, vec)
+			}
+			break
+		}
 		var multi [][]float64
 		if json.Unmarshal(body, &multi) == nil && len(multi) > 0 {
 			vectors = multi

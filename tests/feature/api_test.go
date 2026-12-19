@@ -11,5 +11,7 @@ import (
 func TestTheAPIReportsLaravelsVersion(t *testing.T) {
 	client := tests.New(t)
 
-	client.GetJSON("/api/version").AssertOK().AssertJSON(map[string]string{"laravel": laravel.Version})
+	// /api/version is the Ollama emulation surface; the skeleton
+	// Laravel version route lives at /api/laravel-version.
+	client.GetJSON("/api/laravel-version").AssertOK().AssertJSON(map[string]string{"laravel": laravel.Version})
 }

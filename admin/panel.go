@@ -85,6 +85,10 @@ func Panel() *halogen.Panel[models.User] {
 				URL("/datos").
 				Icon(schema.IconDatabase).
 				Sort(11),
+			navigation.NewItem("Ajustes").
+				URL("/ajustes").
+				Icon(schema.IconSettings).
+				Sort(12),
 			navigation.NewItem("Cuenta").
 				URL("/cuenta").
 				Icon(schema.IconUser).

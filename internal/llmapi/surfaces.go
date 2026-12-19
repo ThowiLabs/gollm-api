@@ -40,7 +40,9 @@ type chatToolCall struct {
 // chatAnswer is the parsed essence of a chat completion.
 type chatAnswer struct {
 	Text         string
+	Refusal      string
 	Reasoning    string
+	Signature    string
 	ToolCalls    []chatToolCall
 	FinishReason string
 	InputTokens  int64
@@ -105,8 +107,11 @@ func parseChatAnswer(body []byte) (*chatAnswer, error) {
 		Choices []struct {
 			Message struct {
 				Content          json.RawMessage `json:"content"`
+				Refusal          string          `json:"refusal"`
 				ReasoningContent string          `json:"reasoning_content"`
 				Reasoning        string          `json:"reasoning"`
+				Signature        string          `json:"signature"`
+				ReasoningSig     string          `json:"reasoning_signature"`
 				ToolCalls        []rawToolCall   `json:"tool_calls"`
 			} `json:"message"`
 			FinishReason string `json:"finish_reason"`
@@ -135,9 +140,19 @@ func parseChatAnswer(body []byte) (*chatAnswer, error) {
 	if len(parsed.Choices) > 0 {
 		c := parsed.Choices[0]
 		ans.Text = contentText(c.Message.Content)
+		ans.Refusal = c.Message.Refusal
 		ans.Reasoning = c.Message.ReasoningContent
 		if ans.Reasoning == "" {
 			ans.Reasoning = c.Message.Reasoning
+		}
+		ans.Signature = c.Message.Signature
+		if ans.Signature == "" {
+			ans.Signature = c.Message.ReasoningSig
+		}
+		if ans.Reasoning == "" {
+			if reasoning, rest := extractThink(ans.Text); reasoning != "" {
+				ans.Reasoning, ans.Text = reasoning, rest
+			}
 		}
 		ans.FinishReason = c.FinishReason
 		for i, tc := range c.Message.ToolCalls {
@@ -171,7 +186,10 @@ func estimateTextTokens(texts ...string) int64 {
 // chatChunk is one parsed SSE chunk of a streaming chat answer.
 type chatChunk struct {
 	Text         string
+	Refusal      string
 	Reasoning    string
+	Signature    string
+	CachedTokens int64
 	ToolDeltas   []chatToolCall // Args carries the fragment
 	FinishReason string
 	InputTokens  int64
@@ -187,8 +205,11 @@ func parseChatChunk(payload string) (*chatChunk, bool) {
 		Choices []struct {
 			Delta struct {
 				Content          json.RawMessage `json:"content"`
+				Refusal          string          `json:"refusal"`
 				ReasoningContent string          `json:"reasoning_content"`
 				Reasoning        string          `json:"reasoning"`
+				Signature        string          `json:"signature"`
+				ReasoningSig     string          `json:"reasoning_signature"`
 				ToolCalls        []rawToolCall   `json:"tool_calls"`
 			} `json:"delta"`
 			FinishReason *string `json:"finish_reason"`
@@ -196,6 +217,9 @@ func parseChatChunk(payload string) (*chatChunk, bool) {
 		Usage *struct {
 			PromptTokens     int64 `json:"prompt_tokens"`
 			CompletionTokens int64 `json:"completion_tokens"`
+			PromptDetails    struct {
+				CachedTokens int64 `json:"cached_tokens"`
+			} `json:"prompt_tokens_details"`
 		} `json:"usage"`
 	}
 	if json.Unmarshal([]byte(payload), &parsed) != nil {
@@ -206,13 +230,19 @@ func parseChatChunk(payload string) (*chatChunk, bool) {
 		chunk.HasUsage = true
 		chunk.InputTokens = parsed.Usage.PromptTokens
 		chunk.OutputTokens = parsed.Usage.CompletionTokens
+		chunk.CachedTokens = parsed.Usage.PromptDetails.CachedTokens
 	}
 	if len(parsed.Choices) > 0 {
 		c := parsed.Choices[0]
 		chunk.Text = contentText(c.Delta.Content)
+		chunk.Refusal = c.Delta.Refusal
 		chunk.Reasoning = c.Delta.ReasoningContent
 		if chunk.Reasoning == "" {
 			chunk.Reasoning = c.Delta.Reasoning
+		}
+		chunk.Signature = c.Delta.Signature
+		if chunk.Signature == "" {
+			chunk.Signature = c.Delta.ReasoningSig
 		}
 		if c.FinishReason != nil {
 			chunk.FinishReason = *c.FinishReason
@@ -258,6 +288,84 @@ type sseTransform struct {
 	InputTokens  int64
 	OutputTokens int64
 	FinishReason string
+	CachedTokens int64
+
+	// Inline <think> splitting state (streaming): undecided
+	// buffers the first text until the prefix is known.
+	thinkDecided bool
+	inThink      bool
+	thinkBuf     string
+	// Tool deltas without index get a stable synthetic index by
+	// id/name, so parallel calls do not collide on index 0.
+	toolIndexByKey map[string]int
+	nextToolIndex  int
+}
+
+// splitThink routes inline <think>...</think> content to
+// Reasoning and assigns stable indexes to index-less tool deltas.
+func (t *sseTransform) splitThink(chunk *chatChunk) {
+	for i := range chunk.ToolDeltas {
+		frag := &chunk.ToolDeltas[i]
+		if frag.HasIndex {
+			if frag.Index >= t.nextToolIndex {
+				t.nextToolIndex = frag.Index + 1
+			}
+			continue
+		}
+		key := frag.ID
+		if key == "" {
+			key = "name:" + frag.Name
+		}
+		if t.toolIndexByKey == nil {
+			t.toolIndexByKey = map[string]int{}
+		}
+		idx, ok := t.toolIndexByKey[key]
+		if !ok {
+			idx = t.nextToolIndex
+			t.nextToolIndex++
+			t.toolIndexByKey[key] = idx
+		}
+		frag.Index = idx
+		frag.HasIndex = true
+	}
+	if chunk.Text == "" || chunk.Reasoning != "" {
+		return
+	}
+	text := t.thinkBuf + chunk.Text
+	t.thinkBuf = ""
+	if !t.thinkDecided {
+		trimmed := strings.TrimLeft(text, " \t\r\n")
+		if len(trimmed) < len("<think>") && strings.HasPrefix("<think>", trimmed) {
+			t.thinkBuf = text
+			chunk.Text = ""
+			return
+		}
+		t.thinkDecided = true
+		if strings.HasPrefix(trimmed, "<think>") {
+			t.inThink = true
+			text = trimmed[len("<think>"):]
+		}
+	}
+	if t.inThink {
+		if end := strings.Index(text, "</think>"); end >= 0 {
+			chunk.Reasoning = text[:end]
+			chunk.Text = strings.TrimLeft(text[end+len("</think>"):], " \t\r\n")
+			t.inThink = false
+		} else {
+			// Hold a possible partial closing tag.
+			hold := 0
+			for n := 1; n < len("</think>") && n <= len(text); n++ {
+				if strings.HasSuffix(text, "</think>"[:n]) {
+					hold = n
+				}
+			}
+			chunk.Reasoning = text[:len(text)-hold]
+			t.thinkBuf = text[len(text)-hold:]
+			chunk.Text = ""
+		}
+		return
+	}
+	chunk.Text = text
 }
 
 func newSSETransform(src io.ReadCloser, initial []byte, onChunk func(*chatChunk) []byte, onDone func(error) []byte) *sseTransform {
@@ -287,8 +395,10 @@ func (t *sseTransform) Read(p []byte) (int, error) {
 				// the attempt as error.
 				err = errors.New(msg)
 			} else if chunk, _ := parseChatChunk(payload); chunk != nil {
+				t.splitThink(chunk)
 				if chunk.HasUsage {
 					t.InputTokens, t.OutputTokens = chunk.InputTokens, chunk.OutputTokens
+					t.CachedTokens = chunk.CachedTokens
 				}
 				if chunk.FinishReason != "" {
 					t.FinishReason = chunk.FinishReason

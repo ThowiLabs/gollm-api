@@ -29,7 +29,6 @@ import (
 // 503 no_key_available.
 func MediaModels() *Resource[models.MediaModel] {
 	platformOptions := platformFilterOptions()
-	platformOptions = append(platformOptions, form.Option("siliconflow", "SiliconFlow (siliconflow)"))
 	return panels.NewResource[models.MediaModel]().
 		Slug("media-models").
 		NavigationLabel("Modelos media").

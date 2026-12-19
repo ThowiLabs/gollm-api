@@ -16,6 +16,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -56,7 +58,45 @@ var Platforms = map[string]Platform{
 	// TokenHarbor is not in the original; its free models are
 	// seeded by EnsureTokenHarborModels (seed.go).
 	"tokenharbor": {Name: "TokenHarbor", BaseURL: "https://tokenharbor.ai/v1"},
-	"custom":      {Name: "Custom (OpenAI-compatible)", BaseURL: ""},
+	// OpenAI-compatible gateways registered by the original
+	// (providers/index.ts and per-provider files): catalog sync can
+	// seed models for them, and without an adapter auto skipped
+	// those rows entirely. Base URLs are the original's.
+	"openai":         {Name: "OpenAI", BaseURL: "https://api.openai.com/v1"},
+	"agnes":          {Name: "Agnes", BaseURL: "https://apihub.agnes-ai.com/v1"},
+	"ainative":       {Name: "AI Native", BaseURL: "https://api.ainative.studio/api/v1"},
+	"aion":           {Name: "Aion", BaseURL: "https://api.aionlabs.ai/v1"},
+	"airforce":       {Name: "Airforce", BaseURL: "https://api.airforce/v1"},
+	"anyapi":         {Name: "AnyAPI", BaseURL: "https://api.anyapi.ai/v1"},
+	"bai":            {Name: "B.AI", BaseURL: "https://api.b.ai/v1"},
+	"bazaarlink":     {Name: "BazaarLink", BaseURL: "https://bazaarlink.ai/api/v1"},
+	"cheapllm":       {Name: "CheapLLM", BaseURL: "https://cheapllm.shop/v1"},
+	"clod":           {Name: "Clod", BaseURL: "https://api.clod.io/v1"},
+	"dreamprompting": {Name: "DreamPrompting", BaseURL: "https://dreamprompting.com/api/v1"},
+	"experiential":   {Name: "Experiential", BaseURL: "https://api.experientiallabs.ai/v1"},
+	"logfare":        {Name: "LogFare", BaseURL: "https://logfare.ai/v1"},
+	"longcat":        {Name: "LongCat", BaseURL: "https://api.longcat.chat/openai/v1"},
+	"lucidity":       {Name: "Lucidity", BaseURL: "https://composite.lucidity.sh/v1"},
+	"nara":           {Name: "Nara", BaseURL: "https://router.bynara.id/v1"},
+	"navy":           {Name: "Navy", BaseURL: "https://api.navy/v1"},
+	"orcarouter":     {Name: "OrcaRouter", BaseURL: "https://api.orcarouter.ai/v1"},
+	"ovh":            {Name: "OVHcloud", BaseURL: "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1"},
+	"powertokens":    {Name: "PowerTokens", BaseURL: "https://api.powertokens.ai/v1"},
+	"qianfan":        {Name: "Qianfan", BaseURL: "https://qianfan.baidubce.com/v2"},
+	"radeon":         {Name: "Radeon", BaseURL: "https://developer.amd.com.cn/radeon/api/v1"},
+	"reka":           {Name: "Reka", BaseURL: "https://api.reka.ai/v1"},
+	"requesty":       {Name: "Requesty", BaseURL: "https://router.requesty.ai/v1"},
+	"routeway":       {Name: "Routeway", BaseURL: "https://api.routeway.ai/v1"},
+	"sealion":        {Name: "Sea Lion", BaseURL: "https://api.sea-lion.ai/v1"},
+	"septor":         {Name: "Septor", BaseURL: "https://api.septorlabs.com/v1"},
+	"siliconflow":    {Name: "SiliconFlow", BaseURL: "https://api.siliconflow.com/v1"},
+	"tokenreply":     {Name: "TokenReply", BaseURL: "https://api.tokenreply.com/v1"},
+	"unorouter":      {Name: "UnoRouter", BaseURL: "https://api.unorouter.com/v1"},
+	"volcengine":     {Name: "Volcengine", BaseURL: "https://ark.cn-beijing.volces.com/api/v3"},
+	"waterfall":      {Name: "Waterfall", BaseURL: "https://api.getwaterfall.org/v1"},
+	"xfyun":          {Name: "XFYun", BaseURL: "https://spark-api-open.xf-yun.com/v1"},
+	"xkiro":          {Name: "XKiro", BaseURL: "https://api.xkiro.com/v1"},
+	"custom":         {Name: "Custom (OpenAI-compatible)", BaseURL: ""},
 }
 
 // PlatformNames lists the registry for the panel's select, custom
@@ -65,7 +105,13 @@ func PlatformNames() []string {
 	return []string{
 		"groq", "cerebras", "mistral", "openrouter", "nvidia",
 		"huggingface", "cohere", "cloudflare", "google", "ollama",
-		"kilo", "llm7", "opencode", "zhipu", "pollinations", "tokenharbor", "custom",
+		"kilo", "llm7", "opencode", "zhipu", "pollinations", "tokenharbor",
+		"openai", "agnes", "ainative", "aion", "airforce", "anyapi", "bai",
+		"bazaarlink", "cheapllm", "clod", "dreamprompting", "experiential",
+		"logfare", "longcat", "lucidity", "nara", "navy", "orcarouter", "ovh",
+		"powertokens", "qianfan", "radeon", "reka", "requesty", "routeway",
+		"sealion", "septor", "siliconflow", "tokenreply", "unorouter",
+		"volcengine", "waterfall", "xfyun", "xkiro", "custom",
 	}
 }
 
@@ -89,6 +135,12 @@ type Model struct {
 	IntelligenceRank   int64
 	SizeLabel          string
 	MonthlyTokenBudget string
+	// ContextWindow is models.context_window (0 = unknown);
+	// routing skips models the request cannot fit in.
+	ContextWindow int64
+	// SupportsTools is models.supports_tools; tool requests
+	// prefer (and, when any exist, only try) tool-capable rows.
+	SupportsTools bool
 }
 
 // Key is an api_keys row as routing needs it. The clear key is
@@ -108,6 +160,9 @@ type Key struct {
 	// Monthly caps; 0 = unlimited (see quota.go).
 	MonthlyRequestCap int64
 	MonthlyTokenCap   int64
+	// ModelScope is api_keys.model_scope_json: when non-empty,
+	// the key only serves the listed model ids.
+	ModelScope string
 }
 
 // Attempt is one upstream try, recorded in the original requests
@@ -130,6 +185,9 @@ type Attempt struct {
 	RequestType string
 	// MediaModelDBID is requests.media_model_db_id (media only).
 	MediaModelDBID int64
+	ClientIP       string
+	ClientUA       string
+	ClientAgent    string
 }
 
 // Store is what the gateway reads and writes. The production store
@@ -200,6 +258,17 @@ func (s *Service) streamHeaderTimeout() time.Duration {
 		return s.StreamHeaderTimeout
 	}
 	return defaultStreamHeaderTimeout
+}
+
+// providerTimeout honors PROVIDER_TIMEOUT_<PLATFORM> (seconds),
+// the original's per-provider override for slow gateways.
+func (s *Service) providerTimeout(platform string) time.Duration {
+	if v := os.Getenv("PROVIDER_TIMEOUT_" + strings.ToUpper(platform)); v != "" {
+		if secs, err := strconv.Atoi(v); err == nil && secs > 0 {
+			return time.Duration(secs) * time.Second
+		}
+	}
+	return s.chatTimeout()
 }
 
 func (s *Service) streamStallTimeout() time.Duration {
@@ -290,11 +359,14 @@ func ErrorBody(message, typ, code string) []byte {
 	return body
 }
 
-// ModelsBody renders GET /v1/models: auto first, then the enabled
-// catalog. Each model carries a favorite flag (an extra field
-// OpenAI clients ignore) so clients can surface the owner's ★
-// models; a model_id served by several platforms is favorite if
-// any of its rows is.
+// ModelsBody renders GET /v1/models: auto and fusion first
+// (with the advertised auto context window, context_max.go),
+// claude-family discovery aliases, profile chains, then the
+// enabled catalog deduped by model_id (available row first,
+// then smartest). Context fields are the advertised window
+// (raw/1.25), matching the original: a harness sizes compaction
+// from context_length, and an entry without it compacts against
+// a small assumed default even on a 1M model.
 func (s *Service) ModelsBody(ctx context.Context) ([]byte, error) {
 	models, err := s.Store.EnabledModels(ctx)
 	if err != nil {
@@ -314,16 +386,52 @@ func (s *Service) ModelsBody(ctx context.Context) ([]byte, error) {
 			favoriteByModelID[m.ModelID] = true
 		}
 	}
+	available := map[int64]bool{}
+	for _, m := range s.availableModels(ctx, models) {
+		available[m.DBID] = true
+	}
+	autoCtx := s.autoContextWindow(ctx, models)
+	virtual := func(id, name string, ctxWin int64) map[string]any {
+		entry := map[string]any{
+			"id": id, "object": "model", "created": 0,
+			"owned_by": "gollm-api", "name": name, "favorite": false,
+			"available": ctxWin > 0 || len(available) > 0,
+		}
+		if ctxWin > 0 {
+			entry["context_window"] = ctxWin
+			entry["context_length"] = ctxWin
+		}
+		return entry
+	}
+	autoEntry := virtual("auto", "Auto (router picks the best available model)", autoCtx)
+	if maxCtx := s.autoMaxContextWindow(ctx, models); maxCtx > 0 {
+		autoEntry["max_context_window"] = maxCtx
+	}
 	data := []map[string]any{
-		{"id": "auto", "object": "model", "created": 0, "owned_by": "gollm-api", "favorite": false},
+		autoEntry,
+		virtual("fusion", "Fusion (panel of models answer in parallel, a judge synthesizes one answer)", autoCtx),
+	}
+	for _, alias := range []struct{ id, name string }{
+		{"claude-opus-4-5", "Opus (auto)"},
+		{"claude-sonnet-4-5", "Sonnet (auto)"},
+		{"claude-haiku-4-5", "Haiku (auto)"},
+	} {
+		collides := false
+		for _, m := range models {
+			if m.ModelID == alias.id {
+				collides = true
+				break
+			}
+		}
+		if !collides && len(available) > 0 {
+			data = append(data, virtual(alias.id, alias.name, autoCtx))
+		}
 	}
 	if ps, ok := s.Store.(ProfileStore); ok {
 		if names, err := ps.ProfileNames(ctx); err == nil {
 			for _, name := range names {
-				data = append(data, map[string]any{
-					"id": "auto:" + name, "object": "model", "created": 0,
-					"owned_by": "gollm-api", "favorite": false,
-				})
+				ctxWin := s.profileContextWindow(ctx, name, autoCtx)
+				data = append(data, virtual("auto:"+name, "Auto: "+name+" (named fallback chain)", ctxWin))
 			}
 		}
 	}
@@ -331,15 +439,45 @@ func (s *Service) ModelsBody(ctx context.Context) ([]byte, error) {
 	for _, d := range data {
 		seen[d["id"].(string)] = true
 	}
+	// Representative row per model_id: available first, then
+	// smartest, like the original's dedupe.
+	representative := map[string]Model{}
+	for _, m := range models {
+		cur, ok := representative[m.ModelID]
+		if !ok ||
+			(available[m.DBID] && !available[cur.DBID]) ||
+			(available[m.DBID] == available[cur.DBID] && m.IntelligenceRank < cur.IntelligenceRank) {
+			representative[m.ModelID] = m
+		}
+	}
 	for _, m := range models {
 		if seen[m.ModelID] {
 			continue
 		}
 		seen[m.ModelID] = true
-		data = append(data, map[string]any{
-			"id": m.ModelID, "object": "model", "created": 0, "owned_by": m.Platform,
-			"favorite": favoriteByModelID[m.ModelID],
-		})
+		rep := representative[m.ModelID]
+		entry := map[string]any{
+			"id": rep.ModelID, "object": "model", "created": 0, "owned_by": rep.Platform,
+			"favorite": favoriteByModelID[rep.ModelID],
+			"name":     rep.DisplayName,
+		}
+		if adv := advertisedContextWindow(rep.ContextWindow); adv > 0 {
+			entry["context_window"] = adv
+			entry["context_length"] = adv
+		}
+		if available[rep.DBID] {
+			entry["available"] = true
+			entry["unavailable_reason"] = nil
+		} else {
+			entry["available"] = false
+			entry["unavailable_reason"] = "no_key"
+		}
+		params := []string{"temperature", "top_p", "max_tokens", "max_completion_tokens", "stop", "stream"}
+		if rep.SupportsTools {
+			params = append(params, "tools", "tool_choice")
+		}
+		entry["supported_parameters"] = params
+		data = append(data, entry)
 	}
 	return json.Marshal(map[string]any{"object": "list", "data": data})
 }
@@ -400,6 +538,9 @@ type Result struct {
 	OutputTokens int64
 	// RetryAfterSec rides quota/allowance 429s (Retry-After header).
 	RetryAfterSec int64
+	// Trail is the fallback ladder walked (platform/model:status),
+	// surfaced as X-Fallback-Trail like the original.
+	Trail string
 }
 
 // usableKeys filters to keys that decrypt to something: a stored
@@ -423,6 +564,21 @@ func (s *Service) chatOnce(ctx context.Context, raw []byte) Result {
 	var req chatRequest
 	if err := json.Unmarshal(raw, &req); err != nil || req.Model == "" {
 		return Result{Status: 400, Body: ErrorBody("falta el campo model o el cuerpo no es JSON válido", "invalid_request_error", "invalid_model")}
+	}
+
+	if req.Model == "fusion" || strings.HasPrefix(req.Model, "fusion:") {
+		return s.fusionChat(ctx, raw, req)
+	}
+	// Guardrail: per-request token budget (settings.guardrail_max_tokens,
+	// off by default), estimated input + requested output.
+	if budgetText := s.setting(ctx, "guardrail_max_tokens"); budgetText != "" {
+		if budget, err := strconv.ParseInt(budgetText, 10, 64); err == nil && budget > 0 {
+			if EstimateTokens(raw)+requestedMaxTokens(raw) > budget {
+				return Result{Status: 413, Body: ErrorBody(
+					"la petición supera el presupuesto de tokens por petición configurado",
+					"invalid_request_error", "guardrail_token_budget")}
+			}
+		}
 	}
 
 	var candidates []Model
@@ -491,6 +647,17 @@ func (s *Service) chatOnce(ctx context.Context, raw []byte) Result {
 				return Result{Status: 500, Body: ErrorBody(err.Error(), "server_error", "store_error")}
 			}
 			candidates = favoritesFirst(auto, favoriteIDs)
+			// Global routing strategy (settings.routing_strategy):
+			// bare auto can use the same bandit presets as profiles.
+			if strategy := strings.ToLower(strings.TrimSpace(s.setting(ctx, "routing_strategy"))); strategy != "" && strategy != "priority" {
+				var stats map[int64]ModelStats
+				if pcs, ok := s.Store.(ProfileChainStore); ok {
+					stats, _ = pcs.RoutingStats(ctx, candidates)
+				}
+				now := s.now()
+				candidates = OrderProfileChain(candidates, strategy, stats,
+					func(id int64) float64 { return ModelPenalty(id, now) }, s.SampleBeta)
+			}
 		}
 		prefetched = map[int64][]Key{}
 		routable := candidates[:0:0]
@@ -502,7 +669,7 @@ func (s *Service) chatOnce(ctx context.Context, raw []byte) Result {
 			if err != nil {
 				return Result{Status: 500, Body: ErrorBody(err.Error(), "server_error", "store_error")}
 			}
-			if usable := s.usableKeys(keys); len(usable) > 0 {
+			if usable := keysForModel(s.usableKeys(keys), m); len(usable) > 0 {
 				prefetched[m.DBID] = usable
 				routable = append(routable, m)
 			}
@@ -533,21 +700,38 @@ func (s *Service) chatOnce(ctx context.Context, raw []byte) Result {
 				candidates = vision
 			}
 		}
+		candidates = s.filterCandidates(ctx, candidates, raw)
 	} else {
-		model, err := s.Store.ModelByModelID(ctx, req.Model)
-		if err != nil {
-			return Result{Status: 500, Body: ErrorBody(err.Error(), "server_error", "store_error")}
+		// A pinned model id may live on several providers: try
+		// every row (model group), not just the first.
+		if group, ok := s.Store.(interface {
+			ModelsByModelID(ctx context.Context, modelID string) ([]Model, error)
+		}); ok {
+			rows, err := group.ModelsByModelID(ctx, req.Model)
+			if err != nil {
+				return Result{Status: 500, Body: ErrorBody(err.Error(), "server_error", "store_error")}
+			}
+			if len(rows) == 0 {
+				return Result{Status: 404, Body: ErrorBody(fmt.Sprintf("el modelo %q no existe en el catálogo o está deshabilitado; revisa Modelos en el panel", req.Model), "invalid_request_error", "model_not_found")}
+			}
+			candidates = rows
+		} else {
+			model, err := s.Store.ModelByModelID(ctx, req.Model)
+			if err != nil {
+				return Result{Status: 500, Body: ErrorBody(err.Error(), "server_error", "store_error")}
+			}
+			if model == nil {
+				return Result{Status: 404, Body: ErrorBody(fmt.Sprintf("el modelo %q no existe en el catálogo o está deshabilitado; revisa Modelos en el panel", req.Model), "invalid_request_error", "model_not_found")}
+			}
+			candidates = []Model{*model}
 		}
-		if model == nil {
-			return Result{Status: 404, Body: ErrorBody(fmt.Sprintf("el modelo %q no existe en el catálogo o está deshabilitado; revisa Modelos en el panel", req.Model), "invalid_request_error", "model_not_found")}
-		}
-		candidates = []Model{*model}
 	}
 	if len(candidates) == 0 {
 		return Result{Status: 503, Body: ErrorBody("ningún modelo habilitado puede servir esta petición", "server_error", "no_model_available")}
 	}
 
 	var lastErr string
+	var trail []string
 	var allowanceNote string
 	var quotaNote string
 	var quotaRetryAfter int64
@@ -565,7 +749,7 @@ func (s *Service) chatOnce(ctx context.Context, raw []byte) Result {
 			if err != nil {
 				return Result{Status: 500, Body: ErrorBody(err.Error(), "server_error", "store_error")}
 			}
-			keys = s.usableKeys(fetched)
+			keys = keysForModel(s.usableKeys(fetched), model)
 			if len(fetched) > 0 && len(keys) == 0 && !isAuto {
 				return Result{Status: 503, Body: ErrorBody(
 					"la API key guardada para este modelo no descifra (¿clave de cifrado distinta?); vuelve a pegarla en API Keys",
@@ -609,11 +793,13 @@ func (s *Service) chatOnce(ctx context.Context, raw []byte) Result {
 			}
 			tried++
 			res, retryable, done := s.attempt(ctx, raw, req, model, platform, key)
+			trail = append(trail, fmt.Sprintf("%s/%s:%d", model.Platform, model.ModelID, res.status))
 			if done {
 				return Result{Status: res.status, Body: res.body, Stream: res.stream, Finish: res.finish,
 					Platform: model.Platform, ServedModel: model.ModelID, ModelDBID: model.DBID,
 					KeyLabel: key.Label, KeyID: key.ID,
-					InputTokens: res.inputTokens, OutputTokens: res.outputTokens}
+					InputTokens: res.inputTokens, OutputTokens: res.outputTokens,
+					Trail: strings.Join(trail, ",")}
 			}
 			lastErr = res.message
 			if !retryable {
@@ -665,11 +851,13 @@ func (s *Service) attempt(ctx context.Context, raw []byte, req chatRequest, mode
 			}
 		}
 		keyID := key.ID
+		ip, ua, agent := requestMeta(ctx)
 		s.Store.RecordAttempt(ctx, Attempt{
 			Platform: model.Platform, ModelID: model.ModelID, ModelDBID: model.DBID,
 			KeyID: &keyID, Status: status, InputTokens: in, OutputTokens: out,
 			LatencyMs: s.now().Sub(start).Milliseconds(), Error: errText,
 			RequestedModel: req.Model, ServedModel: model.ModelID,
+			ClientIP: ip, ClientUA: ua, ClientAgent: agent,
 		})
 	}
 
@@ -719,69 +907,132 @@ func (s *Service) attempt(ctx context.Context, raw []byte, req chatRequest, mode
 	if err != nil {
 		return attemptResult{status: 400, body: ErrorBody("invalid JSON body", "invalid_request_error", "invalid_json"), message: "invalid JSON"}, false, false
 	}
-	url := strings.TrimRight(base, "/") + "/chat/completions"
-	// Per-attempt timeouts: a hung provider must fail over, not eat
-	// the whole route budget. Non-streaming bounds the whole
-	// attempt; streaming bounds time to headers here and silence
-	// between bytes in stallReader below (a long generation that
-	// keeps sending is never cut).
-	reqCtx, cancel := context.WithCancel(ctx)
-	var headerTimer *time.Timer
-	if req.Stream {
-		headerTimer = time.AfterFunc(s.streamHeaderTimeout(), cancel)
-	} else {
-		var timeoutCancel context.CancelFunc
-		reqCtx, timeoutCancel = context.WithTimeout(ctx, s.chatTimeout())
-		defer timeoutCancel()
-		defer cancel()
-	}
-	httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, url, bytes.NewReader(body))
-	if err != nil {
-		record("error", 0, 0, err.Error())
-		return attemptResult{status: 502, body: ErrorBody(err.Error(), "server_error", "upstream_error"), message: err.Error()}, true, false
-	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	if bearer != "" {
-		httpReq.Header.Set("Authorization", "Bearer "+bearer)
-	}
-	for name, value := range platform.Headers {
-		httpReq.Header.Set(name, value)
-	}
-
-	resp, err := s.client().Do(httpReq)
-	if headerTimer != nil {
-		headerTimer.Stop()
-	}
-	if err != nil {
-		if req.Stream {
-			cancel()
+	// Platform quirks + enforced prompts, applied to the body:
+	// nvidia single tool call, client-profile system prompt,
+	// opt-in system date.
+	{
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(body, &fields) == nil {
+			changed := false
+			if model.Platform == "nvidia" && declaresTools(body) {
+				fields["parallel_tool_calls"] = json.RawMessage("false")
+				changed = true
+			}
+			if prompt := clientPrompt(ctx); prompt != "" {
+				fields["messages"] = prependSystemRaw(fields["messages"], prompt)
+				changed = true
+			}
+			dateMode := s.setting(ctx, "system_date_injection")
+			if dateMode == "always" || (dateMode == "web_search" && strings.Contains(string(body), "web_search")) {
+				fields["messages"] = prependSystemRaw(fields["messages"],
+					"Current date (UTC): "+s.now().UTC().Format("2006-01-02")+".")
+				changed = true
+			}
+			if changed {
+				if encoded, err := json.Marshal(fields); err == nil {
+					body = encoded
+				}
+			}
 		}
-		RecordModelFailure(model.DBID, penaltyPerFail, s.now())
-		record("error", 0, 0, err.Error())
-		return attemptResult{status: 502, body: ErrorBody("proveedor inalcanzable: "+err.Error(), "server_error", "upstream_error"), message: err.Error()}, true, false
 	}
-	if resp.StatusCode == http.StatusTooManyRequests {
-		RecordModelFailure(model.DBID, penaltyPer429, s.now())
-	} else if resp.StatusCode >= 500 {
-		RecordModelFailure(model.DBID, penaltyPerFail, s.now())
+	// max_tokens resolution for THIS served model (context_max.go):
+	// min(requested or provider/model default, unified cap,
+	// provider cap, model cap, learned ceiling, context budget).
+	// Resolved per attempt, so failover to a model with a
+	// different limit clamps that hop to its own ceiling.
+	{
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(body, &fields) == nil {
+			normalizeChatFields(fields)
+			s.resolveMaxTokensFor(ctx, model, fields, EstimateTokens(raw)-requestedMaxTokens(raw))
+			if encoded, err := json.Marshal(fields); err == nil {
+				body = encoded
+			}
+		}
 	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+	url := strings.TrimRight(base, "/") + "/chat/completions"
+	// One corrected retry on a parameter-dialect 400 (stream_options
+	// rejected, max_tokens naming, output ceiling): the same key
+	// retries with the transformed body instead of the request
+	// dying or failing over over a field name.
+	var resp *http.Response
+	var cancel context.CancelFunc
+	for try := 0; ; try++ {
+		// Per-attempt timeouts: a hung provider must fail over, not
+		// eat the whole route budget. Non-streaming bounds the
+		// whole attempt; streaming bounds time to headers here and
+		// silence between bytes in stallReader below.
+		reqCtx, reqCancel := context.WithCancel(ctx)
+		cancel = reqCancel
+		var headerTimer *time.Timer
+		if req.Stream {
+			headerTimer = time.AfterFunc(s.streamHeaderTimeout(), reqCancel)
+		} else {
+			var timeoutCancel context.CancelFunc
+			reqCtx, timeoutCancel = context.WithTimeout(ctx, s.providerTimeout(model.Platform))
+			defer timeoutCancel()
+			defer reqCancel()
+		}
+		httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, url, bytes.NewReader(body))
+		if err != nil {
+			record("error", 0, 0, err.Error())
+			return attemptResult{status: 502, body: ErrorBody(err.Error(), "server_error", "upstream_error"), message: err.Error()}, true, false
+		}
+		httpReq.Header.Set("Content-Type", "application/json")
+		if bearer != "" && bearer != "no-key" && bearer != "none" {
+			httpReq.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		for name, value := range platform.Headers {
+			httpReq.Header.Set(name, value)
+		}
+		resp, err = s.client().Do(httpReq)
+		if headerTimer != nil {
+			headerTimer.Stop()
+		}
+		if err != nil {
+			if req.Stream {
+				cancel()
+			}
+			RecordModelFailure(model.DBID, penaltyPerFail, s.now())
+			record("error", 0, 0, err.Error())
+			return attemptResult{status: 502, body: ErrorBody("proveedor inalcanzable: "+err.Error(), "server_error", "upstream_error"), message: err.Error()}, true, false
+		}
+		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			break
+		}
 		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 		msg := upstreamMessage(errBody, resp.StatusCode)
+		retryAfter := resp.Header.Get("Retry-After")
+		status := resp.StatusCode
 		resp.Body.Close()
 		if req.Stream {
 			cancel()
 		}
+		if ceiling := parseOutputCeiling(msg); ceiling > 0 {
+			learnOutputCap(model.Platform, model.ModelID, ceiling)
+		}
+		if try == 0 {
+			if fixed, ok := retryTransform(body, status, msg); ok {
+				body = fixed
+				continue
+			}
+		}
+		if status == http.StatusTooManyRequests {
+			RecordModelFailure(model.DBID, penaltyPer429, s.now())
+		} else if status >= 500 {
+			RecordModelFailure(model.DBID, penaltyPerFail, s.now())
+		}
 		record("error", 0, 0, msg)
-		s.benchKey(ctx, model, key.ID, resp.StatusCode,
-			parseRetryAfterSec(resp.Header.Get("Retry-After"), errBody, s.now()))
-		retryable := resp.StatusCode == 429 || resp.StatusCode == 401 || resp.StatusCode == 403 ||
-			resp.StatusCode == 402 || resp.StatusCode == 408 || resp.StatusCode >= 500
+		s.benchKey(ctx, model, key.ID, status,
+			parseRetryAfterSec(retryAfter, errBody, s.now()))
+		retryable := status == 429 || status == 401 || status == 403 ||
+			status == 402 || status == 408 || status >= 500 ||
+			classifyModelError(status, msg)
 		if !retryable {
 			if len(errBody) == 0 || !json.Valid(errBody) {
 				errBody = ErrorBody(msg, "invalid_request_error", "upstream_rejected")
 			}
-			return attemptResult{status: resp.StatusCode, body: errBody, message: msg}, false, false
+			return attemptResult{status: status, body: errBody, message: msg}, false, false
 		}
 		return attemptResult{status: 502, body: ErrorBody(msg, "server_error", "upstream_error"), message: msg}, true, false
 	}
@@ -791,6 +1042,23 @@ func (s *Service) attempt(ctx context.Context, raw []byte, req chatRequest, mode
 		if model.Platform == "cloudflare" {
 			streamBody = newTextifyStream(streamBody)
 		}
+		// Hold the stream until the first useful token: an empty
+		// stream, an in-band error, or a reasoning-only answer
+		// can still fail over instead of reaching the client as
+		// a dead stream (the original buffers the same way).
+		buffered, meaningful, peekErr := peekFirstToken(streamBody)
+		if peekErr != nil || !meaningful {
+			msg := "el proveedor devolvió un stream vacío"
+			if peekErr != nil {
+				msg = peekErr.Error()
+			}
+			streamBody.Close()
+			cancel()
+			RecordModelFailure(model.DBID, penaltyPerFail, s.now())
+			record("error", 0, 0, msg)
+			return attemptResult{status: 502, body: ErrorBody(msg, "server_error", "upstream_error"), message: msg}, true, false
+		}
+		streamBody = buffered
 		finish := func(in, out int64, copyErr error) {
 			cancel()
 			if errors.Is(copyErr, ErrClientDisconnected) {
@@ -821,6 +1089,18 @@ func (s *Service) attempt(ctx context.Context, raw []byte, req chatRequest, mode
 	if model.Platform == "cloudflare" {
 		respBody = textifyScalarContent(respBody)
 	}
+	// Think-tag extraction, inline tool-call rescue and JSON
+	// fence stripping; a JSON-mode answer that still is not JSON
+	// is a provider failure, so failover tries the next
+	// candidate instead of returning prose as success.
+	respBody = normalizeChatResponseBody(respBody, raw)
+	respBody = rewriteServedModel(respBody, model.ModelID)
+	if !structuredSatisfied(respBody, raw) {
+		msg := "el proveedor no devolvió JSON válido en modo JSON"
+		RecordModelFailure(model.DBID, penaltyPerFail, s.now())
+		record("error", 0, 0, msg)
+		return attemptResult{status: 502, body: ErrorBody(msg, "server_error", "upstream_error"), message: msg}, true, false
+	}
 	in, out := usageOf(respBody)
 	RecordModelSuccess(model.DBID, s.now())
 	record("success", in, out, "")
@@ -837,6 +1117,8 @@ func rewriteModel(raw []byte, modelID string, stream bool) ([]byte, error) {
 	}
 	encoded, _ := json.Marshal(modelID)
 	fields["model"] = encoded
+	normalizeChatFields(fields)
+	normalizeInboundMessages(fields)
 	if stream {
 		if _, ok := fields["stream_options"]; !ok {
 			fields["stream_options"] = json.RawMessage(`{"include_usage":true}`)
@@ -925,12 +1207,45 @@ func (r *stallReader) Close() error { return r.src.Close() }
 // CopyStream forwards SSE chunks as they arrive, harvesting usage
 // from the final chunk when the provider sends it.
 func CopyStream(src io.Reader, w io.Writer) (in, out int64, err error) {
-	buf := make([]byte, 8192)
+	// Keepalive comments during long silent reasoning, so
+	// proxies and agent watchdogs do not kill the stream.
+	type readResult struct {
+		data []byte
+		err  error
+	}
+	reads := make(chan readResult, 1)
+	go func() {
+		buf := make([]byte, 8192)
+		for {
+			n, readErr := src.Read(buf)
+			var data []byte
+			if n > 0 {
+				data = append(data, buf[:n]...)
+			}
+			reads <- readResult{data, readErr}
+			if readErr != nil {
+				return
+			}
+		}
+	}()
 	var tail []byte
 	for {
-		n, readErr := src.Read(buf)
+		var chunk []byte
+		var readErr error
+		select {
+		case rr := <-reads:
+			chunk, readErr = rr.data, rr.err
+		case <-time.After(15 * time.Second):
+			if _, writeErr := io.WriteString(w, ": keepalive\n\n"); writeErr != nil {
+				return in, out, fmt.Errorf("%w: %v", ErrClientDisconnected, writeErr)
+			}
+			if flusher, ok := w.(interface{ Flush() }); ok {
+				flusher.Flush()
+			}
+			continue
+		}
+		n := len(chunk)
 		if n > 0 {
-			chunk := buf[:n]
 			if _, writeErr := w.Write(chunk); writeErr != nil {
 				return in, out, fmt.Errorf("%w: %v", ErrClientDisconnected, writeErr)
 			}

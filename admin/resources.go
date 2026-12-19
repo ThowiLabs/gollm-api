@@ -52,8 +52,9 @@ func platformFilterOptions() []form.SelectOption {
 	return options
 }
 
-// Models is the seeded catalog. Only Enabled is editable; the rest
-// is catalog data.
+// Models is the seeded catalog. Identity fields are catalog data;
+// limits, context and capability flags are editable (the router
+// honors them: context fit, tool filtering, quotas).
 func Models() *Resource[models.CatalogModel] {
 	return panels.NewResource[models.CatalogModel]().
 		Slug("models").
@@ -73,7 +74,55 @@ func Models() *Resource[models.CatalogModel] {
 				form.NewTextInput(&m.Platform).Label("Plataforma").Disabled(),
 				form.NewTextInput(&m.ModelID).Label("ID del modelo").Disabled(),
 				form.NewToggle(&m.Enabled).Label("Habilitado"),
+				form.NewTextInput(&m.ContextWindow).Label("Ventana de contexto").Integer().MinValue(0).
+					Placeholder("Vacío = desconocida").
+					HelperText("Tokens de contexto del modelo; auto salta modelos donde la petición no cabe."),
+				form.NewTextInput(&m.RPMLimit).Label("RPM (peticiones/min)").Integer().MinValue(0).
+					Placeholder("Vacío o 0 = sin límite"),
+				form.NewTextInput(&m.RPDLimit).Label("RPD (peticiones/día)").Integer().MinValue(0).
+					Placeholder("Vacío o 0 = sin límite"),
+				form.NewTextInput(&m.TPMLimit).Label("TPM (tokens/min)").Integer().MinValue(0).
+					Placeholder("Vacío o 0 = sin límite"),
+				form.NewTextInput(&m.TPDLimit).Label("TPD (tokens/día)").Integer().MinValue(0).
+					Placeholder("Vacío o 0 = sin límite"),
+				form.NewToggle(&m.SupportsTools).Label("Soporta herramientas"),
+				form.NewToggle(&m.SupportsVision).Label("Soporta visión"),
 			)
+		}).
+		SaveRecordFunc(func(ctx context.Context, record *models.CatalogModel, values db.Values) error {
+			if v, ok := values["enabled"]; ok {
+				record.Enabled = valueBool(v)
+			}
+			if v, ok := values["context_window"]; ok {
+				record.ContextWindow = valueInt64Ptr(v)
+			}
+			if v, ok := values["rpm_limit"]; ok {
+				record.RPMLimit = valueInt64Ptr(v)
+			}
+			if v, ok := values["rpd_limit"]; ok {
+				record.RPDLimit = valueInt64Ptr(v)
+			}
+			if v, ok := values["tpm_limit"]; ok {
+				record.TPMLimit = valueInt64Ptr(v)
+			}
+			if v, ok := values["tpd_limit"]; ok {
+				record.TPDLimit = valueInt64Ptr(v)
+			}
+			if v, ok := values["supports_tools"]; ok {
+				record.SupportsTools = valueBool(v)
+			}
+			if v, ok := values["supports_vision"]; ok {
+				record.SupportsVision = valueBool(v)
+			}
+			_, err := db.From(ctx).ExecContext(ctx, `
+				UPDATE models
+				SET enabled = ?, context_window = ?, rpm_limit = ?, rpd_limit = ?,
+				    tpm_limit = ?, tpd_limit = ?, supports_tools = ?, supports_vision = ?
+				WHERE id = ?`,
+				boolToInt(record.Enabled), record.ContextWindow, record.RPMLimit,
+				record.RPDLimit, record.TPMLimit, record.TPDLimit,
+				boolToInt(record.SupportsTools), boolToInt(record.SupportsVision), record.ID)
+			return err
 		}).
 		Table(func(m *models.CatalogModel) *table.Table {
 			return table.New(
@@ -706,10 +755,10 @@ func ProfileModels() *Resource[models.ProfileModel] {
 		}).
 		Form(func(pm *models.ProfileModel) *form.Form {
 			return form.New(
-				form.NewTextInput(&pm.ProfileID).Label("Perfil (id)").Integer().Required().
-					HelperText("El ID de la tabla Perfiles."),
-				form.NewTextInput(&pm.ModelDBID).Label("Modelo (id)").Integer().Required().
-					HelperText("El ID de la tabla Modelos."),
+				form.NewSelect(&pm.ProfileID).Label("Perfil").Required().Searchable().
+					SearchResultsFunc(profileSearchResults).OptionLabelsFunc(profileOptionLabels),
+				form.NewSelect(&pm.ModelDBID).Label("Modelo").Required().Searchable().
+					SearchResultsFunc(modelSearchResults).OptionLabelsFunc(modelOptionLabels),
 				form.NewTextInput(&pm.Priority).Label("Prioridad").Integer().
 					HelperText("Menor = se prueba antes dentro del perfil."),
 				form.NewToggle(&pm.Enabled).Label("Habilitado").Default(true),

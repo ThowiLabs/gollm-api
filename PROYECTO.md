@@ -3059,3 +3059,151 @@ Corrección sin tocar la CSP (nada de `unsafe-inline`):
   usar `.style.` ni `style=`, y la hoja del tema debe definir
   las clases de los elementos.
 
+
+## 39. Brecha de texto vs original + contexto/max_tokens (2026-12-19)
+
+Ronda pedida por el dueño: pendientes opinables de §35 primero,
+después análisis de brecha de LLM de texto contra el original
+(referencia de solo lectura, commit c40b958) e implementar lo
+que faltara de texto en orden de valor. Foco solo texto: media
+nativa, expansión decision/search y OIDC siguen aparcados.
+Durante la ronda el dueño reportó dos cosas que entraron en la
+misma ronda: el max_tokens debe configurarse por proveedor y
+modelo, y su harness compactaba («Context compacted») a cada
+rato con `auto` mientras TokenHarbor directo no.
+
+### El bug de «Context compacted»: causa raíz y corrección
+
+Evidencia: en la BD real solo hay keys de TokenHarbor y los
+cuatro modelos `:free` habilitados tenían `context_window`
+NULL (se sembraron sin ventana); la entrada `auto` de
+`GET /v1/models` no llevaba `context_length` en absoluto. Un
+harness que no ve `context_length` asume una ventana pequeña
+(la doc de integración de opencode de TokenHarbor: sin
+`limit.context` asume 200.000 y compacta hacia 170.000),
+mientras TokenHarbor directo reporta 1.048.576 para
+DeepSeek V4.1 Flash. El usage no estaba inflado (passthrough
+del proveedor; filas recientes con input_tokens pequeños y
+coherentes) y no había cap unificado configurado.
+
+Corrección, igual que el original (`services/model-listing.ts`):
+
+- Las filas TokenHarbor conocidas se siembran con su ventana
+  publicada (DeepSeek V4/V4.1 Flash y MiMo V2.6 Flash:
+  1.048.576; MiMo V2.5 queda desconocida, no se inventa) y el
+  arranque rellena las filas existentes con NULL sin tocar un
+  valor editado por el dueño.
+- `auto`, `fusion`, `auto:<perfil>` y los alias `claude-*`
+  anuncian `context_window`/`context_length`: mediana superior
+  de las ventanas anunciadas de los modelos disponibles (con
+  key), como el original. `auto` lleva además
+  `max_context_window` (mayor ventana anunciada entre modelos
+  con tools, topada por TPM).
+- La ventana anunciada de cada modelo es la cruda / 1,25, el
+  factor de seguridad del router: anunciar la cruda dejaba al
+  cliente crecer hasta tamaños que el propio fit-check rechaza.
+  En la BD real: `auto` anuncia 838.860 (antes: nada).
+- Lo mismo en `GET /v1/models/{id}`, `/v1/codex/models`,
+  Ollama `show` y Gemini `models` (antes 128.000 fijo o nada).
+
+### max_tokens por proveedor y modelo
+
+Como el original (`lib/sampling-params.ts` + `lib/output-cap.ts`:
+el catálogo no tiene columna de límite de salida):
+
+- Efectivo por intento = mínimo entre lo pedido (o el default
+  del proveedor/modelo si el cliente no pide), cap unificado
+  (`unified_max_tokens`: vacío/off = sin cap, `auto` = 32768, o
+  entero), cap de proveedor, cap de modelo, techo aprendido y
+  presupuesto de contexto (ventana − entrada estimada). Se
+  resuelve por modelo servido, así el failover a un modelo con
+  otro límite recorta ese salto a su techo en vez de arrastrar
+  un valor inválido por toda la cadena.
+- Defaults/caps de plataforma del original: Cloudflare default
+  8192, Inferbase 1024/1024, Gizmo 1024/32768, Moondream cap
+  4096. TokenHarbor (no está en el original): default 32000 y
+  cap 128000, de su doc de integración y páginas de modelo.
+- Configurable por el dueño en Ajustes, campo
+  `gollm_max_tokens_config` (JSON en settings, sin tocar el
+  esquema Nivel B): clave plataforma o `plataforma/modelo`,
+  valor `{"default":N,"cap":N}` o un número (cap).
+- Techo aprendido: si el proveedor rechaza nombrando su techo
+  («max_tokens (128000) exceeds model's maximum output tokens
+  (65536)»), se parsea el techo real (no el valor pedido, que
+  era el bug del regex anterior), se reintenta el mismo intento
+  recortado y el techo se recuerda en memoria por
+  plataforma/modelo para las siguientes peticiones. Un reinicio
+  lo olvida y se reaprende con un reintento, como el original.
+- `max_completion_tokens` se normaliza a `max_tokens` y un 400
+  de dialecto reintenta intercambiando el nombre (§35).
+
+### Pendientes de §35: disposición
+
+Hechos: reintento sin `stream_options` si el proveedor lo
+rechaza; `max_tokens`/`max_completion_tokens` (arriba); refusal
+visible en chat/Responses/Messages/playground; deltas de tool
+sin `index` con índice sintético estable por id/nombre;
+`text.format.verbosity` y `reasoning.summary` en Responses;
+cache tokens y firma thinking en Messages; stop-sequence en
+cualquier posición; `count_tokens` cuenta imágenes; embeddings
+HF 3D con mean-pool y campo `user` reenviado; límite de cuota
+`0` = ilimitado; swap de prioridad transaccional; límites,
+contexto, tools y visión del modelo editables en el panel;
+selects buscables perfil/modelo con nombre y favicon (con
+`OptionLabelsFunc`, sin el que Halogen no arranca).
+No hecho a propósito: arrays de tokens en embeddings siguen
+rechazados con mensaje claro (no hay tokenizer; inventar la
+decodificación sería peor).
+
+### Brecha vs original: tabla
+
+| Área | Estado |
+| --- | --- |
+| Fit de contexto al rutear (estimado ×1,25 + reserva), suelo min-context, filtro tools | Hecho |
+| Clasificación de errores 4xx y failover (modelo/contexto/tools/parámetro) | Hecho |
+| Think-tag, rescate tool-call inline (2 dialectos), reparación de argumentos, fence JSON + failover structured | Hecho (dialectos completos DeepSeek/Kimi/GLM y streaming con buffering: pendiente) |
+| Stream: keepalive, retener hasta primer token útil, failover de stream vacío | Hecho |
+| Registro de gateways OpenAI-compat (34 plataformas más) | Hecho, sin verificación con key real |
+| Superficies: completions legacy, models/{id}, usage, moderations, rerank, codex/models, providers, livez/readyz, openapi/docs | Hecho (simplificaciones abajo) |
+| Ollama (/api) y Gemini (/v1beta) | Hecho (sin unload keep_alive:0; Gemini sin GET de modelo individual) |
+| MCP mínimo (ask/list/health/usage/routing/web_search) | Hecho (streamable HTTP completo y tools de routing/caché: pendiente) |
+| Fusion (panel hasta 4 + juez auto) | Hecho simplificado (config panel/juez del original: pendiente) |
+| Client profiles (key sk-cp- + system prompt forzado) y URL tokens | Hecho (borrar/editar en panel y rutas admin originales: pendiente) |
+| Idempotencia chat no-stream, caché exacta opt-in, guardrail de presupuesto, fecha de sistema opt-in | Hecho (stats/panel de caché y circuit breaker: pendiente) |
+| Estrategia global para auto, headers X-Request-ID/routed-via/fallback-trail, CORS, rate limit por IP, alias /v1/v1 y sin /v1, POST /v1 | Hecho |
+| Scope de key por modelo, estado invalid filtrado, meta cliente (IP/UA/agente) en requests | Hecho |
+| Scheduler de salud periódico | Hecho (cooldown-probe/model-probe/retirement: pendiente) |
+| Página Ajustes de texto con todo lo anterior configurable | Hecho |
+| Compresión de contexto (pipeline, engines, fidelity gate) | Pendiente, grande: no entra sin orden expresa |
+| Context handoff, sticky session + replay reasoning, hedging/TTFB adaptativo | Pendiente, grande |
+| Adaptadores dedicados no OpenAI-compat (sail, puter, aclide, aihorde, modelscope, etc.) y quirks nativos (Google nativo, Zhipu consola) | Pendiente por plataforma |
+| Egress proxy global/por key/por modelo | Pendiente |
+| Descubrimiento/sync programado de modelos, probe de cuota y pronóstico, unify completo con overrides | Pendiente (grupo por model_id con failover: hecho) |
+| Estrategias completas (custom weights, peak-hours, exploration, community) y selección de key con concurrencia/reserva mensual atómica | Pendiente |
+| Gate de visión duro 422 | No aplica a propósito: se mantiene preferencia para no romper TokenHarbor/catálogo imperfecto |
+| Panel embeddings/free-tier/logs/analytics completo, CLI setup/doctor, allowed-hosts | Pendiente |
+| Dashboard /api/* del original, clon React | No aplica (Nivel B: solo BD y export/import) |
+
+Simplificaciones declaradas: readyz no distingue
+all_rate_limited/all_unhealthy; providers lista nombre =
+plataforma; rerank sin MegaNova; codex sin catálogo completo;
+openapi mínimo; fusion sin config; caché sin stats; guardrail
+solo presupuesto. La caché exacta y la idempotencia usan
+delete+insert porque las tablas originales no tienen índice
+único en la clave (un ON CONFLICT erroraba en silencio).
+
+### Verificación
+
+Tests nuevos en `internal/llmapi/textgap_test.go`, incluidos
+`TestAutoContextAdvertised` (regresión del bug: auto/fusion/
+claude/modelo anuncian 838860) y `TestMaxTokensClampPerModel`
+(pedido 999999 → 128000 en TokenHarbor, failover a modelo con
+cap 4096 → 4096, default 32000 sin pedido, parseo de techo).
+En vivo en la BD real tras reiniciar en 8099: `/up`, `/livez`,
+`/readyz`, `/login` 200; `GET /v1/models` con la key unificada
+anuncia auto/fusion/claude-sonnet-4-5/deepseek/mimo-v2.6 con
+context_length 838860; filas TokenHarbor con context_window
+1.048.576 rellenado; conteos intactos (116 modelos, 3 keys,
+13 requests, 1 usuario). Sin navegador headless en la
+ThinkPad: no es verificación visual; el aspecto lo juzga el
+dueño. Sin gasto de cuota real (mocks y lecturas).

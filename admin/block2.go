@@ -26,7 +26,17 @@ func swapPriority(ctx context.Context, table string, scopeProfile *int64, id, pr
 	if table != "fallback_config" && table != "profile_models" {
 		return false, fmt.Errorf("tabla no reordenable: %s", table)
 	}
-	q := db.From(ctx)
+	// Both updates in one transaction: a crash between them
+	// used to leave duplicate priorities behind.
+	q, err := db.From(ctx).Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer func() {
+		if err != nil {
+			_ = q.Rollback(ctx)
+		}
+	}()
 	op, order := ">", "ASC"
 	if dir < 0 {
 		op, order = "<", "DESC"
@@ -44,7 +54,7 @@ func swapPriority(ctx context.Context, table string, scopeProfile *int64, id, pr
 	}
 	query += " ORDER BY priority " + order + ", id " + order + " LIMIT 1"
 	var otherID, otherPriority int64
-	err := q.QueryRowContext(ctx, query, args...).Scan(&otherID, &otherPriority)
+	err = q.QueryRowContext(ctx, query, args...).Scan(&otherID, &otherPriority)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -60,6 +70,9 @@ func swapPriority(ctx context.Context, table string, scopeProfile *int64, id, pr
 		return false, err
 	}
 	if _, err := q.ExecContext(ctx, "UPDATE "+table+" SET priority = ? WHERE id = ?", priority, otherID); err != nil {
+		return false, err
+	}
+	if err := q.Commit(ctx); err != nil {
 		return false, err
 	}
 	return true, nil

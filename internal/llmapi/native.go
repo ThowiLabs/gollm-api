@@ -64,6 +64,7 @@ func normalizeCloudflareBody(raw []byte, modelID string, stream bool) ([]byte, e
 	}
 	encoded, _ := json.Marshal(modelID)
 	fields["model"] = encoded
+	normalizeChatFields(fields)
 	if stream {
 		if _, ok := fields["stream_options"]; !ok {
 			fields["stream_options"] = json.RawMessage(`{"include_usage":true}`)

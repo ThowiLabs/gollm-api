@@ -8,7 +8,7 @@ import (
 )
 
 func API(route *routing.Router, cfg *config.Config) {
-	route.Get("/version", version)
+	route.Get("/laravel-version", version)
 }
 
 func version(*web.Request) *web.Response {

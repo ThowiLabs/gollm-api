@@ -160,30 +160,30 @@ func readBodyShape(r *web.Request, anthropic bool) ([]byte, *web.Response) {
 // the original: /v1/models is the chat catalog (see PROYECTO §22).
 func Models(r *web.Request) *web.Response {
 	if r.Header.Get("anthropic-version") != "" {
-		svc, denied := authorizeAnthropic(r)
+		svc, ctx, _, denied := authCtx(r, true)
 		if denied != nil {
 			return denied
 		}
-		body, err := svc.AnthropicModelsBody(r)
+		body, err := svc.AnthropicModelsBody(ctx)
 		if err != nil {
 			return web.Fail(err)
 		}
-		return web.JSON(rawJSON(body))
+		return withHeaders(web.JSON(rawJSON(body)), r, nil)
 	}
-	svc, denied := authorizeOpenAI(r)
+	svc, ctx, _, denied := authCtx(r, false)
 	if denied != nil {
 		return denied
 	}
-	body, err := svc.ModelsBody(r)
+	body, err := svc.ModelsBody(ctx)
 	if err != nil {
 		return web.Fail(err)
 	}
-	return web.JSON(rawJSON(body))
+	return withHeaders(web.JSON(rawJSON(body)), r, nil)
 }
 
 // ChatCompletions serves POST /v1/chat/completions.
 func ChatCompletions(r *web.Request) *web.Response {
-	svc, denied := authorizeOpenAI(r)
+	svc, ctx, _, denied := authCtx(r, false)
 	if denied != nil {
 		return denied
 	}
@@ -191,12 +191,12 @@ func ChatCompletions(r *web.Request) *web.Response {
 	if failRes != nil {
 		return failRes
 	}
-	return resultResponse(svc.Chat(r, raw))
+	return chatWithExtras(svc, ctx, r, raw)
 }
 
 // Embeddings serves POST /v1/embeddings.
 func Embeddings(r *web.Request) *web.Response {
-	svc, denied := authorizeOpenAI(r)
+	svc, ctx, _, denied := authCtx(r, false)
 	if denied != nil {
 		return denied
 	}
@@ -204,12 +204,12 @@ func Embeddings(r *web.Request) *web.Response {
 	if failRes != nil {
 		return failRes
 	}
-	return resultResponse(svc.Embeddings(r, raw))
+	return respond(r, svc.Embeddings(ctx, raw))
 }
 
 // Responses serves POST /v1/responses.
 func Responses(r *web.Request) *web.Response {
-	svc, denied := authorizeOpenAI(r)
+	svc, ctx, _, denied := authCtx(r, false)
 	if denied != nil {
 		return denied
 	}
@@ -217,12 +217,12 @@ func Responses(r *web.Request) *web.Response {
 	if failRes != nil {
 		return failRes
 	}
-	return resultResponse(svc.Responses(r, raw))
+	return respond(r, svc.Responses(ctx, raw))
 }
 
 // Messages serves POST /v1/messages (Anthropic Messages API).
 func Messages(r *web.Request) *web.Response {
-	svc, denied := authorizeAnthropic(r)
+	svc, ctx, _, denied := authCtx(r, true)
 	if denied != nil {
 		return denied
 	}
@@ -230,12 +230,12 @@ func Messages(r *web.Request) *web.Response {
 	if failRes != nil {
 		return failRes
 	}
-	return resultResponse(svc.Messages(r, raw))
+	return respond(r, svc.Messages(ctx, raw))
 }
 
 // CountTokens serves POST /v1/messages/count_tokens.
 func CountTokens(r *web.Request) *web.Response {
-	svc, denied := authorizeAnthropic(r)
+	svc, _, _, denied := authCtx(r, true)
 	if denied != nil {
 		return denied
 	}
@@ -243,12 +243,12 @@ func CountTokens(r *web.Request) *web.Response {
 	if failRes != nil {
 		return failRes
 	}
-	return resultResponse(svc.CountTokens(raw))
+	return respond(r, svc.CountTokens(raw))
 }
 
 // Images serves POST /v1/images/generations.
 func Images(r *web.Request) *web.Response {
-	svc, denied := authorizeOpenAI(r)
+	svc, ctx, _, denied := authCtx(r, false)
 	if denied != nil {
 		return denied
 	}
@@ -256,13 +256,13 @@ func Images(r *web.Request) *web.Response {
 	if failRes != nil {
 		return failRes
 	}
-	return resultResponse(svc.Images(r, raw))
+	return respond(r, svc.Images(ctx, raw))
 }
 
 // Search serves POST /v1/search (web search over the key pool,
 // ronda C). Error envelope and codes mirror the original.
 func Search(r *web.Request) *web.Response {
-	svc, denied := authorizeOpenAI(r)
+	svc, ctx, _, denied := authCtx(r, false)
 	if denied != nil {
 		return denied
 	}
@@ -270,17 +270,17 @@ func Search(r *web.Request) *web.Response {
 	if failRes != nil {
 		return failRes
 	}
-	return resultResponse(svc.Search(r, raw))
+	return respond(r, svc.Search(ctx, raw))
 }
 
 // SearchEngines serves GET /v1/search/engines: the enabled engines
 // a caller can pin with `engine`, with availability.
 func SearchEngines(r *web.Request) *web.Response {
-	svc, denied := authorizeOpenAI(r)
+	svc, ctx, _, denied := authCtx(r, false)
 	if denied != nil {
 		return denied
 	}
-	body, err := svc.SearchEnginesBody(r)
+	body, err := svc.SearchEnginesBody(ctx)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -290,7 +290,7 @@ func SearchEngines(r *web.Request) *web.Response {
 // Decisions serves POST /v1/decisions and its /v1/systemone
 // alias (decision models, ronda D1).
 func Decisions(r *web.Request) *web.Response {
-	svc, denied := authorizeOpenAI(r)
+	svc, ctx, _, denied := authCtx(r, false)
 	if denied != nil {
 		return denied
 	}
@@ -298,16 +298,16 @@ func Decisions(r *web.Request) *web.Response {
 	if failRes != nil {
 		return failRes
 	}
-	return resultResponse(svc.Decisions(r, raw))
+	return respond(r, svc.Decisions(ctx, raw))
 }
 
 // DecisionModels serves GET /v1/decisions/models.
 func DecisionModels(r *web.Request) *web.Response {
-	svc, denied := authorizeOpenAI(r)
+	svc, ctx, _, denied := authCtx(r, false)
 	if denied != nil {
 		return denied
 	}
-	body, err := svc.DecisionModelsBody(r)
+	body, err := svc.DecisionModelsBody(ctx)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -316,11 +316,11 @@ func DecisionModels(r *web.Request) *web.Response {
 
 // TextModels serves GET /v1/text/models (specialists).
 func TextModels(r *web.Request) *web.Response {
-	svc, denied := authorizeOpenAI(r)
+	svc, ctx, _, denied := authCtx(r, false)
 	if denied != nil {
 		return denied
 	}
-	body, err := svc.TextModelsBody(r)
+	body, err := svc.TextModelsBody(ctx)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -338,7 +338,7 @@ func TextSummarize(r *web.Request) *web.Response {
 }
 
 func specialistHandler(r *web.Request, task string) *web.Response {
-	svc, denied := authorizeOpenAI(r)
+	svc, ctx, _, denied := authCtx(r, false)
 	if denied != nil {
 		return denied
 	}
@@ -346,13 +346,13 @@ func specialistHandler(r *web.Request, task string) *web.Response {
 	if failRes != nil {
 		return failRes
 	}
-	return resultResponse(svc.Specialist(r, task, raw))
+	return respond(r, svc.Specialist(ctx, task, raw))
 }
 
 // Speech serves POST /v1/audio/speech: raw audio bytes out, like
 // OpenAI; errors keep the JSON envelope.
 func Speech(r *web.Request) *web.Response {
-	svc, denied := authorizeOpenAI(r)
+	svc, ctx, _, denied := authCtx(r, false)
 	if denied != nil {
 		return denied
 	}
@@ -360,7 +360,7 @@ func Speech(r *web.Request) *web.Response {
 	if failRes != nil {
 		return failRes
 	}
-	out := svc.Speech(r, raw)
+	out := svc.Speech(ctx, raw)
 	if out.Status != 200 || len(out.Audio) == 0 {
 		return resultResponse(out.Result)
 	}
@@ -396,7 +396,7 @@ func transcriptionError(status int, message, code string) *web.Response {
 // router), response_format in json/text/verbose_json/vtt, srt
 // refused 400 unsupported_format, temperature 0..1.
 func Transcriptions(r *web.Request) *web.Response {
-	svc, denied := authorizeOpenAI(r)
+	svc, ctx, _, denied := authCtx(r, false)
 	if denied != nil {
 		return denied
 	}
@@ -471,7 +471,7 @@ func Transcriptions(r *web.Request) *web.Response {
 		prompt = r.FormValue("prompt")
 	}
 	mimeType := mime.TypeByExtension(strings.ToLower(filepath.Ext(form.File.Name)))
-	out := svc.Transcribe(r, TranscriptionRequest{
+	out := svc.Transcribe(ctx, TranscriptionRequest{
 		Model:          model,
 		File:           content,
 		Filename:       form.File.Name,

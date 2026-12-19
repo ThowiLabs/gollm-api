@@ -537,7 +537,7 @@ func anthropicStopReason(ans *chatAnswer, stopSequences []string) (string, *stri
 		return "refusal", nil
 	}
 	for _, seq := range stopSequences {
-		if seq != "" && strings.HasSuffix(ans.Text, seq) {
+		if seq != "" && strings.Contains(ans.Text, seq) {
 			found := seq
 			return "stop_sequence", &found
 		}
@@ -549,11 +549,15 @@ func anthropicContentBlocks(ans *chatAnswer) []map[string]any {
 	blocks := []map[string]any{}
 	if ans.Reasoning != "" {
 		blocks = append(blocks, map[string]any{
-			"type": "thinking", "thinking": ans.Reasoning, "signature": "",
+			"type": "thinking", "thinking": ans.Reasoning, "signature": ans.Signature,
 		})
 	}
-	if ans.Text != "" || len(ans.ToolCalls) == 0 {
-		blocks = append(blocks, map[string]any{"type": "text", "text": ans.Text})
+	text := ans.Text
+	if text == "" {
+		text = ans.Refusal
+	}
+	if text != "" || len(ans.ToolCalls) == 0 {
+		blocks = append(blocks, map[string]any{"type": "text", "text": text})
 	}
 	for _, call := range ans.ToolCalls {
 		var input any
@@ -574,6 +578,24 @@ func (s *Service) messagesOnce(ctx context.Context, raw []byte) Result {
 	var req messagesRequest
 	if err := json.Unmarshal(raw, &req); err != nil {
 		return messagesError(400, "Invalid request: body must be JSON", "invalid_request")
+	}
+	// Operator anthropic-map (settings.anthropic_map JSON:
+	// {"opus":"...","sonnet":"...","haiku":"..."}): pin each
+	// Claude family to a model/profile instead of bare auto, so
+	// Claude Code's background haiku can ride a fast model.
+	if mapText := s.setting(ctx, "anthropic_map"); mapText != "" {
+		var familyMap map[string]string
+		if json.Unmarshal([]byte(mapText), &familyMap) == nil {
+			lower := strings.ToLower(req.Model)
+			for _, family := range []string{"opus", "sonnet", "haiku"} {
+				if strings.Contains(lower, family) {
+					if target := strings.TrimSpace(familyMap[family]); target != "" {
+						req.Model = target
+					}
+					break
+				}
+			}
+		}
 	}
 	chatBody, plainText, failRes := messagesToChat(&req)
 	if failRes != nil {
@@ -608,8 +630,23 @@ func (s *Service) messagesOnce(ctx context.Context, raw []byte) Result {
 		"content":       anthropicContentBlocks(ans),
 		"stop_reason":   stopReason,
 		"stop_sequence": stopSequence,
-		"usage":         map[string]any{"input_tokens": ans.InputTokens, "output_tokens": ans.OutputTokens},
+		"usage": map[string]any{
+			"input_tokens": ans.InputTokens, "output_tokens": ans.OutputTokens,
+			"cache_creation_input_tokens": 0, "cache_read_input_tokens": ans.CachedTokens,
+		},
 	})
+	if strings.Contains(string(raw), `"safeguards"`) {
+		// Claude Code auto-mode classifier: declare the
+		// safeguard unsupported instead of omitting the field,
+		// which can block tool use.
+		var obj map[string]any
+		if json.Unmarshal(body, &obj) == nil {
+			obj["safeguard_results"] = []map[string]any{
+				{"type": "dangerous_tool_use", "status": "unsupported"},
+			}
+			body, _ = json.Marshal(obj)
+		}
+	}
 	result.Body = body
 	result.InputTokens, result.OutputTokens = ans.InputTokens, ans.OutputTokens
 	return result
@@ -627,7 +664,21 @@ func (s *Service) CountTokens(raw []byte) Result {
 	if failRes != nil {
 		return *failRes
 	}
-	body, _ := json.Marshal(map[string]any{"input_tokens": estimateTextTokens(plainText)})
+	// Images cost roughly a thousand tokens each on vision
+	// models; count them so the estimate is not text-only.
+	var images int64
+	var rawReq struct {
+		Messages []struct {
+			Content json.RawMessage `json:"content"`
+		} `json:"messages"`
+	}
+	if json.Unmarshal(raw, &rawReq) == nil {
+		for _, msg := range rawReq.Messages {
+			images += int64(strings.Count(string(msg.Content), `"type":"image"`))
+			images += int64(strings.Count(string(msg.Content), `"type": "image"`))
+		}
+	}
+	body, _ := json.Marshal(map[string]any{"input_tokens": estimateTextTokens(plainText) + images*1000})
 	return Result{Status: 200, Body: body}
 }
 
@@ -638,6 +689,8 @@ type messagesStreamState struct {
 	servedModel   string
 	stopSequences []string
 	estimatedIn   int64
+	cachedTokens  int64
+	signature     string
 	nextIndex     int
 	openKind      string // "" | text | thinking
 	openIndex     int
@@ -738,6 +791,13 @@ func newMessagesStream(result Result, req *messagesRequest, estimatedIn int64) *
 		var out []byte
 		if chunk.HasUsage {
 			st.usageIn, st.usageOut = chunk.InputTokens, chunk.OutputTokens
+			st.cachedTokens = chunk.CachedTokens
+		}
+		if chunk.Refusal != "" && st.textBuf.Len() == 0 {
+			chunk.Text = chunk.Refusal
+		}
+		if chunk.Signature != "" {
+			st.signature = chunk.Signature
 		}
 		if chunk.FinishReason != "" {
 			st.finishReason = chunk.FinishReason
@@ -851,7 +911,10 @@ func newMessagesStream(result Result, req *messagesRequest, estimatedIn int64) *
 			"delta": map[string]any{
 				"stop_reason": stopReason, "stop_sequence": stopSequence,
 			},
-			"usage": map[string]any{"input_tokens": inputTokens, "output_tokens": outputTokens},
+			"usage": map[string]any{
+				"input_tokens": inputTokens, "output_tokens": outputTokens,
+				"cache_creation_input_tokens": 0, "cache_read_input_tokens": st.cachedTokens,
+			},
 		})...)
 		out = append(out, sseEvent("message_stop", map[string]any{"type": "message_stop"})...)
 		return out

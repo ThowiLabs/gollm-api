@@ -12,6 +12,7 @@ import (
 	"go.laravel.com/routing"
 	"go.laravel.com/web"
 
+	"app/handlers/ajustes"
 	"app/handlers/cuenta"
 	"app/handlers/datos"
 	"app/handlers/login"
@@ -124,6 +125,16 @@ func Web(route *routing.Router, cfg *config.Config) {
 	route.Post("/cuenta/key/reveal", cuenta.RevealKey).Middleware(auth.Authenticate{})
 	route.Post("/cuenta/key/regenerate", cuenta.RegenerateKey).Middleware(auth.Authenticate{})
 
+	// Ajustes: text routing settings, client profiles, URL tokens.
+	aj := route.Prefix("/ajustes").Middleware(auth.Authenticate{})
+	aj.Get("", ajustes.Show).Name("ajustes")
+	aj.Post("", ajustes.Save)
+	aj.Post("/client-profiles", ajustes.CreateClientProfile)
+	aj.Post("/client-profiles/{id}/toggle", ajustes.ToggleClientProfile)
+	aj.Post("/client-profiles/{id}/rotate", ajustes.RotateClientProfile)
+	aj.Post("/url-tokens", ajustes.CreateURLToken)
+	aj.Post("/url-tokens/{id}/revoke", ajustes.RevokeURLToken)
+
 	// The OpenAI-compatible gateway. It lives in the web group
 	// because the API group mounts under /api and clients expect
 	// /v1 at the root; CSRF is removed (bearer-key auth, no session)
@@ -146,6 +157,64 @@ func Web(route *routing.Router, cfg *config.Config) {
 	v1.Get("/text/models", llmapi.TextModels)
 	v1.Post("/text/translate", llmapi.TextTranslate)
 	v1.Post("/text/summarize", llmapi.TextSummarize)
+	// Text-gap surfaces (§39): legacy completions, model
+	// retrieve, usage ledger, moderations, rerank, Codex
+	// catalog, providers, OpenAPI/docs, URL tokens.
+	v1.Post("/completions", llmapi.Completions)
+	v1.Get("/models/{id...}", llmapi.ModelRetrieve)
+	v1.Get("/usage", llmapi.Usage)
+	v1.Post("/moderations", llmapi.Moderations)
+	v1.Post("/rerank", llmapi.Rerank)
+	v1.Get("/codex/models", llmapi.CodexModels)
+	v1.Get("/providers", llmapi.Providers)
+	v1.Get("/openapi.json", llmapi.OpenAPI)
+	v1.Get("/docs", llmapi.Docs)
+	v1.Post("/t/{token}/chat/completions", llmapi.URLTokenSurface("chat"))
+	v1.Post("/t/{token}/responses", llmapi.URLTokenSurface("responses"))
+	v1.Post("/t/{token}/messages", llmapi.URLTokenSurface("messages"))
+	v1.Options("/chat/completions", llmapi.CORSPreflight)
+	v1.Options("/messages", llmapi.CORSPreflight)
+	v1.Options("/responses", llmapi.CORSPreflight)
+	v1.Options("/models", llmapi.CORSPreflight)
+
+	// Doubled /v1/v1 and missing-/v1 tolerance, like the
+	// original: clients that paste a base URL ending in /v1 and
+	// then append /v1/messages (Claude Desktop) or paste the
+	// bare root (Dyad) still land on the same handlers.
+	doubled := route.Prefix("/v1/v1").Without(middleware.ValidateCSRFToken{}).Timeout(10 * time.Minute)
+	doubled.Get("/models", llmapi.Models)
+	doubled.Post("/chat/completions", llmapi.ChatCompletions)
+	doubled.Post("/completions", llmapi.Completions)
+	doubled.Post("/responses", llmapi.Responses)
+	doubled.Post("/messages", llmapi.Messages)
+	doubled.Post("/messages/count_tokens", llmapi.CountTokens)
+	doubled.Post("/embeddings", llmapi.Embeddings)
+	bare := route.Without(middleware.ValidateCSRFToken{}).Timeout(10 * time.Minute)
+	bare.Post("/chat/completions", llmapi.ChatCompletions)
+	bare.Post("/completions", llmapi.Completions)
+	bare.Post("/responses", llmapi.Responses)
+	bare.Post("/messages", llmapi.Messages)
+	bare.Post("/embeddings", llmapi.Embeddings)
+	route.Without(middleware.ValidateCSRFToken{}).Timeout(10*time.Minute).
+		Post("/v1", llmapi.ChatCompletions)
+
+	// Gemini surface (/v1beta) and Ollama emulation (/api),
+	// MCP, and balancer status.
+	gemini := route.Prefix("/v1beta").Without(middleware.ValidateCSRFToken{}).Timeout(10 * time.Minute)
+	gemini.Get("/models", llmapi.GeminiModels)
+	gemini.Post("/models/{rest...}", llmapi.GeminiAction)
+	ollama := route.Prefix("/api").Without(middleware.ValidateCSRFToken{}).Timeout(10 * time.Minute)
+	ollama.Get("/tags", llmapi.OllamaTags)
+	ollama.Get("/version", llmapi.OllamaVersion)
+	ollama.Post("/show", llmapi.OllamaShow)
+	ollama.Post("/chat", llmapi.OllamaChat)
+	ollama.Post("/generate", llmapi.OllamaGenerate)
+	ollama.Post("/embed", llmapi.OllamaEmbed)
+	ollama.Post("/embeddings", llmapi.OllamaEmbeddings)
+	route.Without(middleware.ValidateCSRFToken{}).Timeout(10*time.Minute).
+		Post("/mcp", llmapi.MCPHandler)
+	route.Get("/livez", llmapi.Livez)
+	route.Get("/readyz", llmapi.Readyz)
 
 	// Phase 0 spike: proves SSE streams survive past 60 seconds.
 	route.Timeout(5*time.Minute).Get("/spike/stream", spike.Stream)

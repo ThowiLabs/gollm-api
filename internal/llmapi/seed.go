@@ -17,16 +17,26 @@ import (
 // SyncTokenHarborFreeModels seeds and records. Seeded rows that fall
 // out of the lineup stay in the catalog (never deleted) and are
 // flagged "no vigente" in the panel from the recorded list.
+// ContextWindow values are TokenHarbor's own published windows
+// (its model pages / catalog: DeepSeek V4/V4.1 Flash and MiMo
+// V2.6 Flash are 1,048,576 with 128K max output). Seeding them
+// matters beyond routing: /v1/models advertises the auto window
+// from catalog rows, and a NULL here made a harness compact
+// against a small assumed default while TokenHarbor direct
+// reported 1048576. MiMo V2.5's TokenHarbor window is not
+// published in the sources checked, so it stays unknown (0)
+// instead of inventing a number.
 var TokenHarborModels = []struct {
 	ModelID          string
 	DisplayName      string
 	IntelligenceRank int64
 	SpeedRank        int64
+	ContextWindow    int64
 }{
-	{"deepseek-v4.1-flash:free", "DeepSeek V4.1 Flash (TokenHarbor free)", 18, 4},
-	{"deepseek-v4-flash:free", "DeepSeek V4 Flash (TokenHarbor free)", 20, 4},
-	{"mimo-v2.6-flash:free", "MiMo V2.6 Flash (TokenHarbor free)", 21, 4},
-	{"mimo-v2.5:free", "MiMo V2.5 (TokenHarbor free)", 22, 5},
+	{"deepseek-v4.1-flash:free", "DeepSeek V4.1 Flash (TokenHarbor free)", 18, 4, 1048576},
+	{"deepseek-v4-flash:free", "DeepSeek V4 Flash (TokenHarbor free)", 20, 4, 1048576},
+	{"mimo-v2.6-flash:free", "MiMo V2.6 Flash (TokenHarbor free)", 21, 4, 1048576},
+	{"mimo-v2.5:free", "MiMo V2.5 (TokenHarbor free)", 22, 5, 0},
 }
 
 // TokenHarborFreeModelsSetting is the settings row holding the last
@@ -40,7 +50,7 @@ const TokenHarborFreeModelsSetting = "gollm_tokenharbor_free_models"
 // row (source='gollm': rows the original does not own) and appends
 // it to fallback_config after the existing priorities. It reports
 // whether the model row was inserted.
-func seedTokenHarborModel(ctx context.Context, q Querier, modelID, displayName string, intelligenceRank, speedRank int64) (bool, error) {
+func seedTokenHarborModel(ctx context.Context, q Querier, modelID, displayName string, intelligenceRank, speedRank, contextWindow int64) (bool, error) {
 	var id int64
 	err := q.QueryRowContext(ctx,
 		"SELECT id FROM models WHERE platform = 'tokenharbor' AND model_id = ?",
@@ -56,7 +66,7 @@ func seedTokenHarborModel(ctx context.Context, q Querier, modelID, displayName s
 				 size_label, rpm_limit, monthly_token_budget, enabled,
 				 supports_vision, supports_tools, source, endpoint_scope)
 			VALUES ('tokenharbor', ?, ?, ?, ?, '', 60, '', 1, 0, 1, 'gollm', '')`,
-			modelID, displayName, intelligenceRank, speedRank)
+			modelID, displayName, intelligenceRank, speedRank, nullIfZero(contextWindow))
 		if err != nil {
 			return false, err
 		}
@@ -67,6 +77,16 @@ func seedTokenHarborModel(ctx context.Context, q Querier, modelID, displayName s
 		inserted = true
 	} else if err != nil {
 		return false, err
+	}
+	if contextWindow > 0 {
+		// Backfill rows seeded before the window was known; an
+		// operator-edited value is never overwritten.
+		if _, err := q.ExecContext(ctx, `
+			UPDATE models SET context_window = ?
+			WHERE id = ? AND (context_window IS NULL OR context_window <= 0)`,
+			contextWindow, id); err != nil {
+			return inserted, err
+		}
 	}
 
 	var fallbackID int64
@@ -101,7 +121,7 @@ func seedTokenHarborModel(ctx context.Context, q Querier, modelID, displayName s
 func EnsureTokenHarborModels(ctx context.Context, q Querier) (int, error) {
 	inserted := 0
 	for _, m := range TokenHarborModels {
-		was, err := seedTokenHarborModel(ctx, q, m.ModelID, m.DisplayName, m.IntelligenceRank, m.SpeedRank)
+		was, err := seedTokenHarborModel(ctx, q, m.ModelID, m.DisplayName, m.IntelligenceRank, m.SpeedRank, m.ContextWindow)
 		if err != nil {
 			return inserted, err
 		}
@@ -138,13 +158,15 @@ func SyncTokenHarborFreeModels(ctx context.Context, q Querier, current []string)
 			continue
 		}
 		displayName := modelID + " (TokenHarbor free)"
+		var contextWindow int64
 		for _, known := range TokenHarborModels {
 			if known.ModelID == modelID {
 				displayName = known.DisplayName
+				contextWindow = known.ContextWindow
 				break
 			}
 		}
-		was, err := seedTokenHarborModel(ctx, q, modelID, displayName, int64(30+i), 5)
+		was, err := seedTokenHarborModel(ctx, q, modelID, displayName, int64(30+i), 5, contextWindow)
 		if err != nil {
 			return seeded, err
 		}
@@ -173,4 +195,13 @@ func TokenHarborCurrentFreeModels(ctx context.Context, q Querier) ([]string, boo
 		return nil, false, err
 	}
 	return models, true, nil
+}
+
+// nullIfZero renders an unknown context window as SQL NULL, the
+// catalog's convention for unknown.
+func nullIfZero(v int64) any {
+	if v <= 0 {
+		return nil
+	}
+	return v
 }
