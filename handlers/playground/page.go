@@ -163,6 +163,10 @@ select:hover,input[type=number]:hover{border-color:#33402c}
 .model-item.selected{background:var(--user); color:var(--lime)}
 .model-item:disabled{opacity:.45; cursor:not-allowed}
 .model-item .lbl{flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.model-meta{display:flex; align-items:center; gap:6px; flex:none; color:var(--muted); font-size:12px}
+.model-meta .lucide{width:15px; height:15px; color:var(--lime)}
+.model-meta .ctx{border:1px solid var(--line); border-radius:999px; padding:1px 7px; white-space:nowrap}
+.model-item.selected .model-meta{color:inherit}
 .model-empty{padding:12px 8px; color:var(--muted); font-size:13.5px}
 /* Favicon del provider (embebido, /assets/platforms/): chip claro
    para que las marcas negras se vean sobre el fondo oscuro. */
@@ -512,6 +516,7 @@ const ICON_SVG = {
   "file-text": "<svg class=\"lucide lucide-file-text\" xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z\"/><path d=\"M14 2v5a1 1 0 0 0 1 1h5\"/><path d=\"M10 9H8\"/><path d=\"M16 13H8\"/><path d=\"M16 17H8\"/></svg>",
   "x": "<svg class=\"lucide lucide-x\" xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M18 6 6 18\"/><path d=\"m6 6 12 12\"/></svg>",
   "copy": "<svg class=\"lucide lucide-copy\" xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><rect width=\"14\" height=\"14\" x=\"8\" y=\"8\" rx=\"2\" ry=\"2\"/><path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\"/></svg>",
+  "eye": "<svg class=\"lucide lucide-eye\" xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0\"/><circle cx=\"12\" cy=\"12\" r=\"3\"/></svg>",
   "check": "<svg class=\"lucide lucide-check\" xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M20 6 9 17l-5-5\"/></svg>"
 };
 function refreshIcons(){
@@ -574,7 +579,6 @@ async function loadModels() {
     let label = (m.favorite ? "★ " : "") + m.displayName;
     if (m.id !== "auto") label += " · " + (m.provider || m.platform);
     if (m.stars) label += " · " + m.stars.toFixed(1) + "★";
-    if (m.vision) label += " · visión";
     if (!m.hasKey && !m.id.startsWith("auto")) { label += " (sin key)"; o.disabled = true; }
     o.textContent = label;
     modelLabels.set(m.id, label);
@@ -594,6 +598,12 @@ async function loadModels() {
 // (antes era un input al lado del select en la barra, mal diseño
 // según el dueño). El <select> oculto queda solo como estado:
 // todo el código sigue leyendo $("model").value.
+function formatContext(n) {
+  if (!n || n <= 0) return "";
+  if (n >= 1000000) { const v = n / 1000000; return (v >= 10 ? Math.round(v) : Math.round(v * 10) / 10) + "M"; }
+  if (n >= 1000) return Math.round(n / 1000) + "k";
+  return String(n);
+}
 function renderModelList() {
   const list = $("modelList");
   list.innerHTML = "";
@@ -616,7 +626,7 @@ function renderModelList() {
       btn.type = "button";
       btn.className = "model-item" + (m.id === $("model").value ? " selected" : "");
       btn.dataset.value = m.id;
-      btn.dataset.search = ((modelLabels.get(m.id) || m.id) + " " + m.id + " " + (m.provider || "") + " " + (m.platform || "")).toLowerCase();
+      btn.dataset.search = ((modelLabels.get(m.id) || m.id) + " " + m.id + " " + (m.provider || "") + " " + (m.platform || "") + (m.vision ? " vision ojo" : "") + " " + formatContext(m.contextWindow)).toLowerCase();
       btn.setAttribute("role", "option");
       btn.setAttribute("aria-selected", m.id === $("model").value ? "true" : "false");
       if (!m.hasKey && !m.id.startsWith("auto")) btn.disabled = true;
@@ -625,6 +635,15 @@ function renderModelList() {
       lbl.className = "lbl";
       lbl.textContent = modelLabels.get(m.id) || m.id;
       btn.appendChild(lbl);
+      const ctx = formatContext(m.contextWindow);
+      if (m.vision || ctx) {
+        const meta = document.createElement("span");
+        meta.className = "model-meta";
+        meta.title = [m.vision ? "Visión" : "", ctx ? "Contexto máximo " + ctx + " tokens" : ""].filter(Boolean).join(" · ");
+        if (m.vision) meta.innerHTML = ICON_SVG["eye"] || "";
+        if (ctx) { const c = document.createElement("span"); c.className = "ctx"; c.textContent = ctx; meta.appendChild(c); }
+        btn.appendChild(meta);
+      }
       btn.addEventListener("click", () => chooseModel(m.id));
       list.appendChild(btn);
     }

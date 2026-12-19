@@ -32,17 +32,17 @@ func testDB(t *testing.T) *sql.DB {
 			model TEXT, system_prompt TEXT,
 			created_at_ms INTEGER NOT NULL, updated_at_ms INTEGER NOT NULL)`,
 		`CREATE TABLE models (id INTEGER PRIMARY KEY, platform TEXT, model_id TEXT,
-			display_name TEXT, enabled INTEGER, key_id INTEGER, supports_vision INTEGER)`,
+			display_name TEXT, enabled INTEGER, key_id INTEGER, supports_vision INTEGER, context_window INTEGER)`,
 		`CREATE TABLE playground_attachments (
 			sha256 TEXT PRIMARY KEY, mime TEXT NOT NULL, data BLOB NOT NULL,
 			size INTEGER NOT NULL, created_at_ms INTEGER NOT NULL)`,
 		`CREATE TABLE api_keys (id INTEGER PRIMARY KEY, platform TEXT, label TEXT, group_label TEXT, base_url TEXT, enabled INTEGER, encrypted_key TEXT, iv TEXT, auth_tag TEXT)`,
 		`CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)`,
 		`CREATE TABLE requests (model_db_id INTEGER, status TEXT, latency_ms INTEGER, created_at TEXT)`,
-		`INSERT INTO models VALUES (1,'tokenharbor','deepseek-v4-flash:free','DeepSeek V4 Flash',1,NULL,0)`,
-		`INSERT INTO models VALUES (2,'groq','llama-3.3-70b','Llama 3.3 70B',1,NULL,1)`,
-		`INSERT INTO models VALUES (3,'groq','off-model','Off',0,NULL,0)`,
-		`INSERT INTO models VALUES (4,'custom','deepseek/deepseek-v4.1-flash:free','DeepSeek V4.1 Flash',1,3,0)`,
+		`INSERT INTO models VALUES (1,'tokenharbor','deepseek-v4-flash:free','DeepSeek V4 Flash',1,NULL,0,1048576)`,
+		`INSERT INTO models VALUES (2,'groq','llama-3.3-70b','Llama 3.3 70B',1,NULL,1,128000)`,
+		`INSERT INTO models VALUES (3,'groq','off-model','Off',0,NULL,0,NULL)`,
+		`INSERT INTO models VALUES (4,'custom','deepseek/deepseek-v4.1-flash:free','DeepSeek V4.1 Flash',1,3,0,NULL)`,
 
 		`INSERT INTO settings VALUES ('gollm_favorite_models','[1]')`,
 	}
@@ -214,6 +214,11 @@ func TestModelsPicker(t *testing.T) {
 	}
 	if options[4].ID != "deepseek/deepseek-v4.1-flash:free" || options[4].Provider != "api.numes.ai" || !options[4].HasKey {
 		t.Fatalf("custom option %+v", options[4])
+	}
+	// Contexto máximo para el selector: conocido viaja, NULL
+	// queda 0 (desconocido, no se inventa).
+	if options[3].ContextWindow != 1048576 || options[4].ContextWindow != 0 {
+		t.Fatalf("contextWindow %+v / %+v", options[3], options[4])
 	}
 }
 

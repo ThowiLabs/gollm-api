@@ -188,6 +188,9 @@ type ModelOption struct {
 	Stars      float64 `json:"stars,omitempty"`
 	Requests7d int64   `json:"requests7d,omitempty"`
 	Vision     bool    `json:"vision,omitempty"`
+	// ContextWindow: ventana máxima conocida (0 = desconocida,
+	// no se inventa en el selector).
+	ContextWindow int64 `json:"contextWindow,omitempty"`
 }
 
 // ChatFunc runs one completion through the gateway engine.
@@ -263,7 +266,7 @@ func (s *Service) Models(ctx context.Context) ([]ModelOption, error) {
 		krows.Close()
 	}
 	rows, err := s.Q.QueryContext(ctx, `
-		SELECT m.id, m.platform, m.model_id, m.display_name, m.supports_vision, m.key_id
+		SELECT m.id, m.platform, m.model_id, m.display_name, m.supports_vision, m.key_id, m.context_window
 		FROM models m WHERE m.enabled = 1
 		ORDER BY m.platform, m.display_name`)
 	if err != nil {
@@ -281,8 +284,8 @@ func (s *Service) Models(ctx context.Context) ([]ModelOption, error) {
 		var dbID int64
 		var platform, modelID, display string
 		var vision int64
-		var keyID sql.NullInt64
-		if err := rows.Scan(&dbID, &platform, &modelID, &display, &vision, &keyID); err != nil {
+		var keyID, contextWindow sql.NullInt64
+		if err := rows.Scan(&dbID, &platform, &modelID, &display, &vision, &keyID, &contextWindow); err != nil {
 			return nil, err
 		}
 		hasKey := usablePlatforms[platform]
@@ -298,6 +301,9 @@ func (s *Service) Models(ctx context.Context) ([]ModelOption, error) {
 		}
 		opt := ModelOption{ID: modelID, DisplayName: display, Platform: platform, Provider: provider,
 			Favorite: favorites[dbID], HasKey: true, Vision: vision != 0}
+		if contextWindow.Valid && contextWindow.Int64 > 0 {
+			opt.ContextWindow = contextWindow.Int64
+		}
 		if r, ok := ratings[dbID]; ok && r.Requests > 0 {
 			opt.Stars = r.Score
 			opt.Requests7d = r.Requests

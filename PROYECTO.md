@@ -4123,3 +4123,10 @@ su veredicto visual, sin tocar routing ni datos.
 - Corrección (mismo día, amend de esta ronda): el buscador reventaba al cargar con `g.options is not iterable` porque un `<optgroup>` no tiene propiedad `.options` (eso es del `<select>`); `filtrarModelos` itera ahora los `<option>` hijos del grupo. Test de regresión `TestFiltrarModelosOptgroupSinOptions`.
 - Corrección de diseño (mismo día, amend): el buscador no va al lado del select en la barra; el selector es un dropdown propio y el buscador vive dentro del panel al abrirlo, con grupos por provider, auto/auto:<provider> primero y favicons. El <select> oculto queda solo como estado. Elegir cierra y devuelve el foco al composer; Escape/clic fuera cierra.
 - Foco del composer (mismo día, amend): tras adjuntar archivo (seleccionar, arrastrar o pegar) el foco vuelve al chat sin clic directo, y escribir sin foco en otro campo va al composer como ChatGPT, sin robar foco del buscador de modelo, Ajustes ni edición de mensaje.
+
+## 53. Playground: ojo de visión y contexto máximo en el selector
+
+- Pedido del dueño: marcar con icono de ojo los modelos con visión y mostrar el contexto máximo que soportan.
+- /playground/models expone contextWindow desde models.context_window (0/NULL = desconocido, no se inventa); vision ya viajaba.
+- Dropdown: ojo Lucide (eye, embebido en ICON_SVG e internal/icons) en lima si supports_vision y chip de contexto legible (128k, 1M) a la derecha; tooltip «Visión · Contexto máximo N tokens». La etiqueta ya no dice «· visión» en texto. El buscador también filtra por «vision»/«ojo» y por el contexto formateado.
+- Test TestDropdownModeloOjoYContexto.
