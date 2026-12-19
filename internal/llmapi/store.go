@@ -183,15 +183,207 @@ func (DBStore) RecordAttempt(ctx context.Context, a Attempt) {
 		// original's logMedia (it is the chat catalog's id).
 		modelDBID = nil
 	}
-	_, _ = db.From(ctx).ExecContext(ctx, `
+	var ttfb any
+	if a.TTFBMs != nil {
+		ttfb = *a.TTFBMs
+	}
+	res, _ := db.From(ctx).ExecContext(ctx, `
 		INSERT INTO requests
 			(platform, model_id, key_id, status, input_tokens, output_tokens,
 			 latency_ms, error, requested_model, served_model, model_db_id, request_type,
-			 media_model_db_id, client_ip, client_user_agent, client_agent)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			 media_model_db_id, client_ip, client_user_agent, client_agent, ttfb_ms)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		a.Platform, a.ModelID, a.KeyID, a.Status, a.InputTokens, a.OutputTokens,
 		a.LatencyMs, errText, requested, served, modelDBID, requestType, mediaModelDBID,
-		nullIfEmpty(a.ClientIP), nullIfEmpty(a.ClientUA), nullIfEmpty(a.ClientAgent))
+		nullIfEmpty(a.ClientIP), nullIfEmpty(a.ClientUA), nullIfEmpty(a.ClientAgent), ttfb)
+	// Per-hop trace (request_attempts), the original's
+	// drill-down: one row per dispatched chat attempt, keyed to
+	// the requests row just written. Before this round the
+	// table stayed empty and ttfb_ms was never recorded, so the
+	// speed axis of routing had no TTFB signal at all.
+	if res != nil && a.Ordinal != nil {
+		if requestID, err := res.LastInsertId(); err == nil {
+			outcome := a.Status
+			if outcome == "success" {
+				outcome = "ok"
+			}
+			var keyOrdinal any
+			if a.KeyID != nil {
+				keyOrdinal = *a.KeyID
+			}
+			_, _ = db.From(ctx).ExecContext(ctx, `
+				INSERT INTO request_attempts
+					(request_id, ordinal, platform, model_id, key_ordinal,
+					 outcome, start_offset_ms, duration_ms, error_summary, key_label)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				requestID, *a.Ordinal, a.Platform, a.ModelID, keyOrdinal,
+				outcome, a.StartOffsetMs, a.LatencyMs, errText, nullIfEmpty(a.KeyLabel))
+		}
+	}
+}
+
+// KeyStats measures each key's record on one model from the
+// requests log (7 days, 2-day half-life decay, canceled rows
+// excluded), plus remaining rate-window headroom from
+// rate_limit_usage against the model's catalog limits. It feeds
+// the per-key bandit and least-remaining selection.
+func (DBStore) KeyStats(ctx context.Context, model Model, keys []Key) (map[int64]KeyStats, error) {
+	q := db.From(ctx)
+	type acc struct{ wSucc, wFail, wOut, wLat, wTtfbSum, wTtfbCnt float64 }
+	byKey := map[int64]*acc{}
+	rows, err := q.QueryContext(ctx, `
+		SELECT key_id,
+		  CAST((julianday('now') - julianday(created_at)) AS INTEGER) AS age_days,
+		  COUNT(*) AS total,
+		  SUM(CASE WHEN status = 'success' THEN 1 ELSE 0 END) AS successes,
+		  SUM(CASE WHEN status = 'success' THEN output_tokens ELSE 0 END) AS succ_out,
+		  SUM(CASE WHEN status = 'success' THEN latency_ms ELSE 0 END) AS succ_lat,
+		  SUM(CASE WHEN status = 'success' AND ttfb_ms IS NOT NULL THEN ttfb_ms ELSE 0 END) AS ttfb_sum,
+		  SUM(CASE WHEN status = 'success' AND ttfb_ms IS NOT NULL THEN 1 ELSE 0 END) AS ttfb_cnt
+		FROM requests
+		WHERE platform = ? AND model_id = ? AND key_id IS NOT NULL
+		  AND created_at >= datetime('now', '-7 days') AND status <> 'canceled'
+		GROUP BY key_id, age_days`, model.Platform, model.ModelID)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var keyID, ageDays, total, successes, succOut, succLat, ttfbSum, ttfbCnt int64
+		if err := rows.Scan(&keyID, &ageDays, &total, &successes, &succOut, &succLat, &ttfbSum, &ttfbCnt); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		w := math.Pow(0.5, math.Max(0, float64(ageDays))/2)
+		a := byKey[keyID]
+		if a == nil {
+			a = &acc{}
+			byKey[keyID] = a
+		}
+		a.wSucc += w * float64(successes)
+		a.wFail += w * float64(total-successes)
+		a.wOut += w * float64(succOut)
+		a.wLat += w * float64(succLat)
+		a.wTtfbSum += w * float64(ttfbSum)
+		a.wTtfbCnt += w * float64(ttfbCnt)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	// Remaining headroom per key: 1 - binding window utilization.
+	headroom := map[int64]*float64{}
+	if model.RPMLimit != nil || model.RPDLimit != nil || model.TPMLimit != nil || model.TPDLimit != nil {
+		nowMs := time.Now().UnixMilli()
+		winRows, err := q.QueryContext(ctx, `
+			SELECT key_id, kind,
+			  SUM(CASE WHEN created_at_ms > ? THEN 1 ELSE 0 END) AS minute_rows,
+			  COUNT(*) AS day_rows,
+			  SUM(CASE WHEN created_at_ms > ? THEN tokens ELSE 0 END) AS minute_tokens,
+			  COALESCE(SUM(tokens), 0) AS day_tokens
+			FROM rate_limit_usage
+			WHERE platform = ? AND model_id = ? AND created_at_ms > ?
+			GROUP BY key_id, kind`,
+			nowMs-60_000, nowMs-60_000, model.Platform, model.ModelID, nowMs-24*60*60*1000)
+		if err == nil {
+			pressure := map[int64]float64{}
+			for winRows.Next() {
+				var keyID, minuteRows, dayRows, minuteTokens, dayTokens int64
+				var kind string
+				if err := winRows.Scan(&keyID, &kind, &minuteRows, &dayRows, &minuteTokens, &dayTokens); err != nil {
+					break
+				}
+				pairs := []struct {
+					used  float64
+					limit *int64
+				}{{float64(dayRows), model.RPDLimit}, {float64(dayTokens), model.TPDLimit}}
+				if kind == "tokens" {
+					pairs = []struct {
+						used  float64
+						limit *int64
+					}{{float64(minuteTokens), model.TPMLimit}, {float64(dayTokens), model.TPDLimit}}
+				} else {
+					pairs = []struct {
+						used  float64
+						limit *int64
+					}{{float64(minuteRows), model.RPMLimit}, {float64(dayRows), model.RPDLimit}}
+				}
+				for _, pair := range pairs {
+					if pair.limit != nil && *pair.limit > 0 {
+						pressure[keyID] = math.Max(pressure[keyID], pair.used/float64(*pair.limit))
+					}
+				}
+			}
+			winRows.Close()
+			for _, k := range keys {
+				remaining := math.Max(0, 1-math.Min(1, pressure[k.ID]))
+				headroom[k.ID] = &remaining
+			}
+		}
+	}
+
+	out := make(map[int64]KeyStats, len(keys))
+	for _, k := range keys {
+		var st KeyStats
+		if a := byKey[k.ID]; a != nil {
+			st.Successes, st.Failures = a.wSucc, a.wFail
+			if a.wLat > 0 {
+				st.TokPerSec = a.wOut * 1000 / a.wLat
+			}
+			if a.wTtfbCnt > 0 {
+				ttfb := a.wTtfbSum / a.wTtfbCnt
+				st.AvgTTFBMs = &ttfb
+			}
+		}
+		st.Headroom = headroom[k.ID]
+		out[k.ID] = st
+	}
+	return out, nil
+}
+
+// EndpointTTFBP95 is the decay-weighted p95 of successful TTFB
+// for one platform over 7 days (the original's ttfb-budget
+// stats, simplified to one platform bucket). samples is the raw
+// count; the caller requires at least 5 before widening.
+func (DBStore) EndpointTTFBP95(ctx context.Context, platform string) (float64, int, error) {
+	rows, err := db.From(ctx).QueryContext(ctx, `
+		SELECT ttfb_ms,
+		  CAST((julianday('now') - julianday(created_at)) AS INTEGER) AS age_days
+		FROM requests
+		WHERE platform = ? AND status = 'success' AND ttfb_ms IS NOT NULL
+		  AND created_at >= datetime('now', '-7 days')
+		ORDER BY ttfb_ms ASC`, platform)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer rows.Close()
+	type sample struct {
+		ms     float64
+		weight float64
+	}
+	var samples []sample
+	var totalWeight float64
+	for rows.Next() {
+		var ms, ageDays int64
+		if err := rows.Scan(&ms, &ageDays); err != nil {
+			return 0, 0, err
+		}
+		w := math.Pow(0.5, math.Max(0, float64(ageDays))/2)
+		samples = append(samples, sample{float64(ms), w})
+		totalWeight += w
+	}
+	if err := rows.Err(); err != nil || len(samples) == 0 {
+		return 0, len(samples), err
+	}
+	target := totalWeight * 0.95
+	var cumulative float64
+	for _, sm := range samples {
+		cumulative += sm.weight
+		if cumulative >= target {
+			return sm.ms, len(samples), nil
+		}
+	}
+	return samples[len(samples)-1].ms, len(samples), nil
 }
 
 // MediaModels returns enabled media_models rows of one modality

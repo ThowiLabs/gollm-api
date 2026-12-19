@@ -25,7 +25,22 @@ const (
 	ctxClientIP     ctxKey = "gollm_client_ip"
 	ctxClientUA     ctxKey = "gollm_client_ua"
 	ctxClientAgent  ctxKey = "gollm_client_agent"
+	ctxSessionID    ctxKey = "gollm_session_id"
 )
+
+// WithSessionID carries the client's session header
+// (x-session-id and friends) into sticky routing.
+func WithSessionID(ctx context.Context, id string) context.Context {
+	if id == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, ctxSessionID, id)
+}
+
+func sessionID(ctx context.Context) string {
+	v, _ := ctx.Value(ctxSessionID).(string)
+	return v
+}
 
 // WithClientProfile carries a client profile's enforced system
 // prompt into the chat engine.
@@ -335,7 +350,7 @@ func (s *Service) fusionChat(ctx context.Context, raw []byte, req chatRequest) R
 		wg.Add(1)
 		go func(i int, p panelist) {
 			defer wg.Done()
-			res, _, done := s.attempt(ctx, panelRaw, panelReq, p.model, p.platform, p.key)
+			res, _, done := s.attempt(ctx, panelRaw, panelReq, p.model, p.platform, p.key, attemptOpts{})
 			if !done {
 				return
 			}
@@ -439,11 +454,15 @@ func (s *syntheticStream) Close() error { return nil }
 // Reasoning alone does not count: a reasoning-only stream that
 // then dies must fail over, not reach the client. The buffered
 // prefix is replayed through the returned reader.
-func peekFirstToken(src io.ReadCloser) (io.ReadCloser, bool, error) {
+func peekFirstToken(src io.ReadCloser, onFirstByte func()) (io.ReadCloser, bool, error) {
 	reader := bufio.NewReader(src)
 	var prefix bytes.Buffer
 	for {
 		line, err := reader.ReadString('\n')
+		if len(line) > 0 && onFirstByte != nil {
+			onFirstByte()
+			onFirstByte = nil
+		}
 		prefix.WriteString(line)
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "data:") {

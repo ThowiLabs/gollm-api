@@ -43,6 +43,17 @@ func isLoopback(r *web.Request) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
+// sessionHeader reads the client's session id for sticky
+// routing, under any of the names the original accepts.
+func sessionHeader(r *web.Request) string {
+	for _, name := range []string{"x-session-id", "x-claude-code-session-id", "x-codex-session-id", "session-id", "x-ollama-session-id"} {
+		if v := r.Header.Get(name); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
 // authKind distinguishes the unified key from inference-only
 // credentials (usage/admin surfaces reject the latter).
 type authKind int
@@ -58,7 +69,7 @@ const (
 // meta and any enforced client-profile system prompt.
 func authCtx(r *web.Request, anthropic bool) (*Service, context.Context, authKind, *web.Response) {
 	svc := service()
-	ctx := WithRequestMeta(r, clientIP(r), r.Header.Get("User-Agent"))
+	ctx := WithSessionID(WithRequestMeta(r, clientIP(r), r.Header.Get("User-Agent")), sessionHeader(r))
 	if !rateLimitOK(ctx, clientIP(r)) {
 		res := web.JSON(rawJSON(ErrorBody("demasiadas peticiones; baja el ritmo", "rate_limit_error", "rate_limited")))
 		res.WithStatus(http.StatusTooManyRequests)
@@ -359,7 +370,7 @@ func Readyz(r *web.Request) *web.Response {
 func ollamaAuth(r *web.Request) (*Service, context.Context, *web.Response) {
 	svc := service()
 	mode := strings.ToLower(svc.setting(r, "ollama_emulation"))
-	ctx := WithRequestMeta(r, clientIP(r), r.Header.Get("User-Agent"))
+	ctx := WithSessionID(WithRequestMeta(r, clientIP(r), r.Header.Get("User-Agent")), sessionHeader(r))
 	switch mode {
 	case "open-loopback":
 		if isLoopback(r) {
@@ -468,7 +479,7 @@ func OllamaEmbeddings(r *web.Request) *web.Response {
 // original because URLs leak into logs).
 func geminiAuth(r *web.Request) (*Service, context.Context, *web.Response) {
 	svc := service()
-	ctx := WithRequestMeta(r, clientIP(r), r.Header.Get("User-Agent"))
+	ctx := WithSessionID(WithRequestMeta(r, clientIP(r), r.Header.Get("User-Agent")), sessionHeader(r))
 	candidates := []string{
 		r.Header.Get("x-goog-api-key"), r.BearerToken(),
 		r.URL.Query().Get("key"),
@@ -554,7 +565,7 @@ func URLTokenSurface(surface string) func(*web.Request) *web.Response {
 	return func(r *web.Request) *web.Response {
 		svc := service()
 		token := r.PathValue("token")
-		ctx := WithRequestMeta(r, clientIP(r), r.Header.Get("User-Agent"))
+		ctx := WithSessionID(WithRequestMeta(r, clientIP(r), r.Header.Get("User-Agent")), sessionHeader(r))
 		valid := false
 		if unified, err := svc.Store.UnifiedKey(r); err == nil && token != "" && token != unified {
 			if store, ok := svc.Store.(interface {

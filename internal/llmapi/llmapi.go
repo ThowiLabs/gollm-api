@@ -19,6 +19,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"app/internal/freellmdb"
@@ -188,6 +189,15 @@ type Attempt struct {
 	ClientIP       string
 	ClientUA       string
 	ClientAgent    string
+	// TTFBMs is requests.ttfb_ms: dispatch to first upstream
+	// byte/token. Nil when no byte ever arrived.
+	TTFBMs *int64
+	// Ordinal/StartOffsetMs/KeyLabel feed the request_attempts
+	// trace (the original's per-hop drill-down). Ordinal nil =
+	// not a traced chat attempt.
+	Ordinal       *int
+	StartOffsetMs int64
+	KeyLabel      string
 }
 
 // Store is what the gateway reads and writes. The production store
@@ -238,12 +248,20 @@ type Service struct {
 	ChatTimeout         time.Duration
 	StreamHeaderTimeout time.Duration
 	StreamStallTimeout  time.Duration
+	// FallbackBudget / AttemptSilent override the settings/env
+	// knobs (fallback_time_budget_ms / fallback_attempt_silent_ms);
+	// negative disables, zero means resolve. See routing_live.go.
+	FallbackBudget time.Duration
+	AttemptSilent  time.Duration
 }
 
 const (
-	defaultChatTimeout         = 300 * time.Second
-	defaultStreamHeaderTimeout = 180 * time.Second
-	defaultStreamStallTimeout  = 90 * time.Second
+	// The original's OpenAI-compat default chat timeout. Before
+	// this round a hung provider held an attempt for 300s
+	// (non-stream) or 180s to headers (stream), five times the
+	// original's patience, and failover arrived minutes late.
+	defaultChatTimeout        = 60 * time.Second
+	defaultStreamStallTimeout = 90 * time.Second
 )
 
 func (s *Service) chatTimeout() time.Duration {
@@ -253,20 +271,35 @@ func (s *Service) chatTimeout() time.Duration {
 	return defaultChatTimeout
 }
 
-func (s *Service) streamHeaderTimeout() time.Duration {
+// streamHeaderTimeout bounds time to response headers on a
+// streaming attempt: the original's first-byte grace budget,
+// max(chat timeout, stall timeout), so a long prefill is not
+// killed by the mid-stream stall watchdog. The silent-window
+// cap (routing_live.go) separately bounds zero bytes after the
+// stream opens.
+func (s *Service) streamHeaderTimeout(platform string) time.Duration {
 	if s.StreamHeaderTimeout > 0 {
 		return s.StreamHeaderTimeout
 	}
-	return defaultStreamHeaderTimeout
+	return max(s.providerTimeout(platform), s.streamStallTimeout())
 }
 
-// providerTimeout honors PROVIDER_TIMEOUT_<PLATFORM> (seconds),
-// the original's per-provider override for slow gateways.
+// providerTimeout is one attempt's chat timeout: the
+// PROVIDER_TIMEOUT_<PLATFORM> env override in milliseconds
+// (the original's unit; 0 disables), else the platform's
+// registered default, else 60s.
 func (s *Service) providerTimeout(platform string) time.Duration {
-	if v := os.Getenv("PROVIDER_TIMEOUT_" + strings.ToUpper(platform)); v != "" {
-		if secs, err := strconv.Atoi(v); err == nil && secs > 0 {
-			return time.Duration(secs) * time.Second
+	name := "PROVIDER_TIMEOUT_" + strings.ToUpper(strings.NewReplacer("-", "_", ".", "_").Replace(platform))
+	if v := strings.TrimSpace(os.Getenv(name)); v != "" {
+		if ms, err := strconv.ParseInt(v, 10, 64); err == nil && ms >= 0 {
+			return time.Duration(ms) * time.Millisecond
 		}
+	}
+	if s.ChatTimeout > 0 {
+		return s.ChatTimeout
+	}
+	if d, ok := platformChatTimeouts[platform]; ok {
+		return d
 	}
 	return s.chatTimeout()
 }
@@ -588,11 +621,19 @@ func (s *Service) chatOnce(ctx context.Context, raw []byte) Result {
 	// silently; a key that does not decrypt is not usable.
 	var prefetched map[int64][]Key
 	isAuto := req.Model == "auto" || strings.HasPrefix(req.Model, "auto:")
+	// Sticky scope: plain auto shares one conversation slot,
+	// auto:<profile> and a pinned model group each get their
+	// own, like the original's strategyKey.
+	stickyScope := ""
+	if !isAuto {
+		stickyScope = req.Model
+	}
 	if req.Model == "auto" || strings.HasPrefix(req.Model, "auto:") {
 		profileName := strings.TrimSpace(strings.TrimPrefix(req.Model, "auto:"))
 		if req.Model == "auto" {
 			profileName = ""
 		}
+		stickyScope = profileName
 		if profileName != "" {
 			// auto:<profile> walks that profile's chain; favorites
 			// do not reorder a profile. The profile's keyword rule
@@ -701,6 +742,12 @@ func (s *Service) chatOnce(ctx context.Context, raw []byte) Result {
 			}
 		}
 		candidates = s.filterCandidates(ctx, candidates, raw)
+		// Sticky session: the model that served this
+		// conversation goes first (30 min TTL), so a chat does
+		// not hop models mid-thread; failover walks the rest.
+		if stickyID, ok := stickyModel(raw, sessionID(ctx), stickyScope, s.now()); ok {
+			candidates = stickyFirst(candidates, stickyID)
+		}
 	} else {
 		// A pinned model id may live on several providers: try
 		// every row (model group), not just the first.
@@ -726,6 +773,11 @@ func (s *Service) chatOnce(ctx context.Context, raw []byte) Result {
 			candidates = []Model{*model}
 		}
 	}
+	if !isAuto && len(candidates) > 1 {
+		if stickyID, ok := stickyModel(raw, sessionID(ctx), stickyScope, s.now()); ok {
+			candidates = stickyFirst(candidates, stickyID)
+		}
+	}
 	if len(candidates) == 0 {
 		return Result{Status: 503, Body: ErrorBody("ningún modelo habilitado puede servir esta petición", "server_error", "no_model_available")}
 	}
@@ -737,74 +789,149 @@ func (s *Service) chatOnce(ctx context.Context, raw []byte) Result {
 	var quotaRetryAfter int64
 	estimatedTokens := EstimateTokens(raw)
 	tried := 0
-	for _, model := range candidates {
-		platform, ok := Platforms[model.Platform]
-		if !ok {
-			lastErr = fmt.Sprintf("platform %q has no generic adapter yet", model.Platform)
-			continue
-		}
-		keys, ok := prefetched[model.DBID]
-		if !ok {
-			fetched, err := s.Store.KeysFor(ctx, model)
-			if err != nil {
-				return Result{Status: 500, Body: ErrorBody(err.Error(), "server_error", "store_error")}
+	// Wall-clock retry budget (routing_live.go): serial failover
+	// had no time bound — candidates x keys x a 300s attempt
+	// timeout. Attempts 0 and 1 always run; from attempt 2 the
+	// budget (45s default, widened for historically slow
+	// endpoints) stops new attempts and hedge-aborts a silent
+	// in-flight one. Max 20 attempts, like the original.
+	requestStart := s.now()
+	baseBudget := s.fallbackBudget(ctx)
+	silentCap := s.attemptSilentCap(ctx)
+	budgetNote := ""
+	// Interleaved passes, like the original re-routing after
+	// every attempt: pass 0 tries each candidate's first key,
+	// pass 1 the second, and so on. Exhausting one model's
+	// keys before the next model meant a stalled model burned
+	// the silent window once per key (measured live: 3 keys x
+	// 800ms before the fast model was reached).
+	orderedKeys := map[int64][]Key{}
+loop:
+	for pass := 0; ; pass++ {
+		progressed := false
+		for _, model := range candidates {
+			platform, ok := Platforms[model.Platform]
+			if !ok {
+				lastErr = fmt.Sprintf("platform %q has no generic adapter yet", model.Platform)
+				continue
 			}
-			keys = keysForModel(s.usableKeys(fetched), model)
-			if len(fetched) > 0 && len(keys) == 0 && !isAuto {
-				return Result{Status: 503, Body: ErrorBody(
-					"la API key guardada para este modelo no descifra (¿clave de cifrado distinta?); vuelve a pegarla en API Keys",
-					"server_error", "key_undecryptable")}
-			}
-		}
-		for _, key := range keys {
-			// TokenHarbor :free models ride a rolling 7-day
-			// allowance: when the (cached) allowance says this
-			// key is exhausted, skip it and fail over instead of
-			// eating the refusal. Paid tokenharbor ids (no :free)
-			// are never blocked by the free allowance, and an
-			// allowance read that fails means "unknown", not
-			// blocked. See tokenharbor.go.
-			if model.Platform == "tokenharbor" && strings.HasSuffix(model.ModelID, ":free") {
-				status := s.TokenHarborAllowanceFor(ctx, key)
-				if status.Allowance != nil {
-					if syncer, ok := s.Store.(interface {
-						SyncTokenHarbor(ctx context.Context, current []string)
-					}); ok {
-						syncer.SyncTokenHarbor(ctx, status.Allowance.Models)
+			keys, cached := orderedKeys[model.DBID]
+			if !cached {
+				keys, ok = prefetched[model.DBID]
+				if !ok {
+					fetched, err := s.Store.KeysFor(ctx, model)
+					if err != nil {
+						return Result{Status: 500, Body: ErrorBody(err.Error(), "server_error", "store_error")}
 					}
-					if blocked, why := status.Allowance.FreeBlocked(); blocked {
-						allowanceNote = why
+					keys = keysForModel(s.usableKeys(fetched), model)
+					if len(fetched) > 0 && len(keys) == 0 && !isAuto {
+						return Result{Status: 503, Body: ErrorBody(
+							"la API key guardada para este modelo no descifra (¿clave de cifrado distinta?); vuelve a pegarla en API Keys",
+							"server_error", "key_undecryptable")}
+					}
+				}
+				// Key order for THIS model (bandit / round-robin /
+				// least-remaining + idle first), resolved when the
+				// walk reaches the model so unreached candidates do
+				// not consume rotation.
+				keys = s.orderKeys(ctx, model, keys)
+				orderedKeys[model.DBID] = keys
+			}
+			if pass >= len(keys) {
+				continue
+			}
+			progressed = true
+			key := keys[pass]
+			{
+				// TokenHarbor :free models ride a rolling 7-day
+				// allowance: when the (cached) allowance says this
+				// key is exhausted, skip it and fail over instead of
+				// eating the refusal. Paid tokenharbor ids (no :free)
+				// are never blocked by the free allowance, and an
+				// allowance read that fails means "unknown", not
+				// blocked. See tokenharbor.go.
+				if model.Platform == "tokenharbor" && strings.HasSuffix(model.ModelID, ":free") {
+					status := s.TokenHarborAllowanceFor(ctx, key)
+					if status.Allowance != nil {
+						if syncer, ok := s.Store.(interface {
+							SyncTokenHarbor(ctx context.Context, current []string)
+						}); ok {
+							syncer.SyncTokenHarbor(ctx, status.Allowance.Models)
+						}
+						if blocked, why := status.Allowance.FreeBlocked(); blocked {
+							allowanceNote = why
+							continue
+						}
+					}
+				}
+				if qs, ok := s.Store.(QuotaStore); ok {
+					verdict, err := qs.CheckQuota(ctx, model, key, estimatedTokens, s.now())
+					if err != nil {
+						return Result{Status: 500, Body: ErrorBody(err.Error(), "server_error", "store_error")}
+					}
+					if !verdict.Allowed {
+						quotaNote = verdict.Message
+						if quotaRetryAfter == 0 || verdict.RetryAfterSec < quotaRetryAfter {
+							quotaRetryAfter = verdict.RetryAfterSec
+						}
 						continue
 					}
 				}
-			}
-			if qs, ok := s.Store.(QuotaStore); ok {
-				verdict, err := qs.CheckQuota(ctx, model, key, estimatedTokens, s.now())
-				if err != nil {
-					return Result{Status: 500, Body: ErrorBody(err.Error(), "server_error", "store_error")}
+				if tried >= maxFallbackAttempts {
+					break loop
 				}
-				if !verdict.Allowed {
-					quotaNote = verdict.Message
-					if quotaRetryAfter == 0 || verdict.RetryAfterSec < quotaRetryAfter {
-						quotaRetryAfter = verdict.RetryAfterSec
+				budget := baseBudget
+				if tried > 1 {
+					budget = s.endpointBudget(ctx, baseBudget, model.Platform)
+					if budget > 0 && s.now().Sub(requestStart) >= budget {
+						budgetNote = fmt.Sprintf("; se detuvo al agotar el presupuesto de reintento de %ds", int(budget.Seconds()))
+						break loop
 					}
-					continue
+				}
+				opts := attemptOpts{ordinal: tried, requestStart: requestStart, silentCap: silentCap}
+				if tried > 1 && budget > 0 {
+					opts.hedgeDeadline = requestStart.Add(budget)
+					opts.budget = budget
+				}
+				tried++
+				release := acquireKeyLease(key.ID)
+				res, retryable, done := s.attempt(ctx, raw, req, model, platform, key, opts)
+				trail = append(trail, fmt.Sprintf("%s/%s:%d", model.Platform, model.ModelID, res.status))
+				if done {
+					setStickyModel(raw, sessionID(ctx), stickyScope, model.DBID, s.now())
+					finish := res.finish
+					stream := res.stream
+					if stream != nil {
+						// Release the key lease on stream close as
+						// well as Finish: a caller that closes
+						// without finishing must not leave the key
+						// marked busy forever.
+						stream = &leaseStream{ReadCloser: stream, release: release}
+						if finish != nil {
+							inner := finish
+							finish = func(in, out int64, err error) {
+								release()
+								inner(in, out, err)
+							}
+						}
+					} else {
+						release()
+					}
+					return Result{Status: res.status, Body: res.body, Stream: stream, Finish: finish,
+						Platform: model.Platform, ServedModel: model.ModelID, ModelDBID: model.DBID,
+						KeyLabel: key.Label, KeyID: key.ID,
+						InputTokens: res.inputTokens, OutputTokens: res.outputTokens,
+						Trail: strings.Join(trail, ",")}
+				}
+				release()
+				lastErr = res.message
+				if !retryable {
+					return Result{Status: res.status, Body: res.body}
 				}
 			}
-			tried++
-			res, retryable, done := s.attempt(ctx, raw, req, model, platform, key)
-			trail = append(trail, fmt.Sprintf("%s/%s:%d", model.Platform, model.ModelID, res.status))
-			if done {
-				return Result{Status: res.status, Body: res.body, Stream: res.stream, Finish: res.finish,
-					Platform: model.Platform, ServedModel: model.ModelID, ModelDBID: model.DBID,
-					KeyLabel: key.Label, KeyID: key.ID,
-					InputTokens: res.inputTokens, OutputTokens: res.outputTokens,
-					Trail: strings.Join(trail, ",")}
-			}
-			lastErr = res.message
-			if !retryable {
-				return Result{Status: res.status, Body: res.body}
-			}
+		}
+		if !progressed {
+			break
 		}
 	}
 	if tried == 0 {
@@ -819,6 +946,7 @@ func (s *Service) chatOnce(ctx context.Context, raw []byte) Result {
 		}
 		return Result{Status: 503, Body: ErrorBody("No hay API key habilitada para este modelo. Añade una en API Keys o elige otro modelo.", "server_error", "no_key_available")}
 	}
+	lastErr += budgetNote
 	if allowanceNote != "" {
 		lastErr += "; además se saltó TokenHarbor: " + allowanceNote
 	}
@@ -826,6 +954,17 @@ func (s *Service) chatOnce(ctx context.Context, raw []byte) Result {
 		lastErr += "; además se saltó por cuota: " + quotaNote
 	}
 	return Result{Status: 502, Body: ErrorBody("todos los proveedores fallaron: "+lastErr, "server_error", "upstream_error")}
+}
+
+type leaseStream struct {
+	io.ReadCloser
+	release func()
+}
+
+func (l *leaseStream) Close() error {
+	err := l.ReadCloser.Close()
+	l.release()
+	return err
 }
 
 type attemptResult struct {
@@ -838,12 +977,30 @@ type attemptResult struct {
 	outputTokens int64
 }
 
+// attemptOpts carries the fallback loop's per-attempt bounds
+// (routing_live.go). Zero value = unbounded (fusion panel).
+type attemptOpts struct {
+	ordinal       int
+	requestStart  time.Time
+	hedgeDeadline time.Time // abort a silent attempt at this instant
+	budget        time.Duration
+	silentCap     time.Duration
+}
+
 // attempt tries one key. done=true means the result is final
 // (success, or a stream already started). Retryable failures fall
 // through to the next key/model: 429, 401/403 (dead key), 5xx,
 // timeout and network errors. A provider 400 returns as-is.
-func (s *Service) attempt(ctx context.Context, raw []byte, req chatRequest, model Model, platform Platform, key Key) (attemptResult, bool, bool) {
+func (s *Service) attempt(ctx context.Context, raw []byte, req chatRequest, model Model, platform Platform, key Key, opts attemptOpts) (attemptResult, bool, bool) {
 	start := s.now()
+	var ttfbMs *int64
+	recordOrdinal := (*int)(nil)
+	var startOffsetMs int64
+	if !opts.requestStart.IsZero() {
+		ordinal := opts.ordinal
+		recordOrdinal = &ordinal
+		startOffsetMs = start.Sub(opts.requestStart).Milliseconds()
+	}
 	record := func(status string, in, out int64, errText string) {
 		if status == "success" {
 			if qs, ok := s.Store.(QuotaStore); ok {
@@ -858,6 +1015,8 @@ func (s *Service) attempt(ctx context.Context, raw []byte, req chatRequest, mode
 			LatencyMs: s.now().Sub(start).Milliseconds(), Error: errText,
 			RequestedModel: req.Model, ServedModel: model.ModelID,
 			ClientIP: ip, ClientUA: ua, ClientAgent: agent,
+			TTFBMs: ttfbMs, Ordinal: recordOrdinal,
+			StartOffsetMs: startOffsetMs, KeyLabel: key.Label,
 		})
 	}
 
@@ -957,6 +1116,35 @@ func (s *Service) attempt(ctx context.Context, raw []byte, req chatRequest, mode
 	// dying or failing over over a field name.
 	var resp *http.Response
 	var cancel context.CancelFunc
+	// Hedge abort + silent cap (routing_live.go): timers cancel
+	// the in-flight attempt only while it has produced no byte.
+	// Once it proves alive, firstByte disarms both — cancelling
+	// a healthy response would buy nothing.
+	var hedgeFired, silentFired atomic.Bool
+	var hedgeTimer, silentTimer *time.Timer
+	firstByte := func() {
+		if ttfbMs == nil {
+			ms := s.now().Sub(start).Milliseconds()
+			ttfbMs = &ms
+		}
+		if hedgeTimer != nil {
+			hedgeTimer.Stop()
+		}
+		if silentTimer != nil {
+			silentTimer.Stop()
+		}
+	}
+	if !opts.hedgeDeadline.IsZero() {
+		if remaining := time.Until(opts.hedgeDeadline); remaining > 0 {
+			hedgeTimer = time.AfterFunc(remaining, func() {
+				hedgeFired.Store(true)
+				if cancel != nil {
+					cancel()
+				}
+			})
+			defer hedgeTimer.Stop()
+		}
+	}
 	for try := 0; ; try++ {
 		// Per-attempt timeouts: a hung provider must fail over, not
 		// eat the whole route budget. Non-streaming bounds the
@@ -966,11 +1154,13 @@ func (s *Service) attempt(ctx context.Context, raw []byte, req chatRequest, mode
 		cancel = reqCancel
 		var headerTimer *time.Timer
 		if req.Stream {
-			headerTimer = time.AfterFunc(s.streamHeaderTimeout(), reqCancel)
-		} else {
+			headerTimer = time.AfterFunc(s.streamHeaderTimeout(model.Platform), reqCancel)
+		} else if timeout := s.providerTimeout(model.Platform); timeout > 0 {
 			var timeoutCancel context.CancelFunc
-			reqCtx, timeoutCancel = context.WithTimeout(ctx, s.providerTimeout(model.Platform))
+			reqCtx, timeoutCancel = context.WithTimeout(reqCtx, timeout)
 			defer timeoutCancel()
+			defer reqCancel()
+		} else {
 			defer reqCancel()
 		}
 		httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, url, bytes.NewReader(body))
@@ -993,11 +1183,26 @@ func (s *Service) attempt(ctx context.Context, raw []byte, req chatRequest, mode
 			if req.Stream {
 				cancel()
 			}
+			if hedgeFired.Load() {
+				// The retry budget expired with no first byte.
+				// Bench the model only when this attempt owned
+				// most of the budget in silence; one that
+				// inherited scraps proves nothing.
+				msg := fmt.Sprintf("presupuesto de reintento agotado sin primer byte de %s/%s", model.Platform, model.ModelID)
+				if opts.budget > 0 && float64(s.now().Sub(start)) >= hedgeBenchMinSilentFraction*float64(opts.budget) {
+					RecordModelFailure(model.DBID, penaltyPerFail, s.now())
+				}
+				record("error", 0, 0, msg)
+				return attemptResult{status: 502, body: ErrorBody(msg, "server_error", "upstream_error"), message: msg}, true, false
+			}
 			RecordModelFailure(model.DBID, penaltyPerFail, s.now())
 			record("error", 0, 0, err.Error())
 			return attemptResult{status: 502, body: ErrorBody("proveedor inalcanzable: "+err.Error(), "server_error", "upstream_error"), message: err.Error()}, true, false
 		}
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			if !req.Stream {
+				firstByte()
+			}
 			break
 		}
 		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
@@ -1038,6 +1243,22 @@ func (s *Service) attempt(ctx context.Context, raw []byte, req chatRequest, mode
 	}
 
 	if req.Stream {
+		// Silent-window cap: the stream opened but may send
+		// nothing. Arm unless the platform declared longer
+		// first-byte patience than standard (nvidia/cheapllm/
+		// radeon/ollama, or a raised PROVIDER_TIMEOUT) or the
+		// hedge deadline would fire first anyway.
+		if opts.silentCap > 0 && s.providerTimeout(model.Platform) <= standardFirstBytePatience &&
+			(opts.hedgeDeadline.IsZero() || time.Until(opts.hedgeDeadline) > opts.silentCap) {
+			silentTimer = time.AfterFunc(opts.silentCap, func() {
+				silentFired.Store(true)
+				if hedgeTimer != nil {
+					hedgeTimer.Stop()
+				}
+				cancel()
+			})
+			defer silentTimer.Stop()
+		}
 		var streamBody io.ReadCloser = &stallReader{src: resp.Body, timeout: s.streamStallTimeout(), cancel: cancel}
 		if model.Platform == "cloudflare" {
 			streamBody = newTextifyStream(streamBody)
@@ -1046,10 +1267,14 @@ func (s *Service) attempt(ctx context.Context, raw []byte, req chatRequest, mode
 		// stream, an in-band error, or a reasoning-only answer
 		// can still fail over instead of reaching the client as
 		// a dead stream (the original buffers the same way).
-		buffered, meaningful, peekErr := peekFirstToken(streamBody)
+		buffered, meaningful, peekErr := peekFirstToken(streamBody, firstByte)
 		if peekErr != nil || !meaningful {
 			msg := "el proveedor devolvió un stream vacío"
-			if peekErr != nil {
+			if silentFired.Load() {
+				msg = fmt.Sprintf("upstream detenido: sin bytes de %s/%s en la ventana silenciosa de %s", model.Platform, model.ModelID, opts.silentCap)
+			} else if hedgeFired.Load() {
+				msg = fmt.Sprintf("presupuesto de reintento agotado sin primer byte de %s/%s", model.Platform, model.ModelID)
+			} else if peekErr != nil {
 				msg = peekErr.Error()
 			}
 			streamBody.Close()

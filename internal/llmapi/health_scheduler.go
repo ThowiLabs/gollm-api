@@ -82,7 +82,18 @@ func RunHealthTick(ctx context.Context, pool *sql.DB) {
 	svc := &Service{Store: DBStore{}}
 	now := time.Now().UTC().Format("2006-01-02 15:04:05")
 	for _, key := range keys {
-		result := svc.ProbeKey(ctx, key)
+		// A probe must never take the server down: the custom
+		// probe path reads catalog rows through db.From, which
+		// panics on the scheduler's background context.
+		result := func() (result ProbeResult) {
+			defer func() {
+				if r := recover(); r != nil {
+					slog.Warn("health probe panicked", "key", key.ID, "platform", key.Platform, "panic", r)
+					result = ProbeResult{Status: "error", Error: "sondeo de salud interrumpido"}
+				}
+			}()
+			return svc.ProbeKey(ctx, key)
+		}()
 		var healthyAt, basis any
 		if result.Status == "healthy" {
 			healthyAt = now

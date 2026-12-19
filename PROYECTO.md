@@ -3207,3 +3207,144 @@ context_length 838860; filas TokenHarbor con context_window
 13 requests, 1 usuario). Sin navegador headless en la
 ThinkPad: no es verificación visual; el aspecto lo juzga el
 dueño. Sin gasto de cuota real (mocks y lecturas).
+
+## 40. Routing como el original: keys, sticky, presupuesto y ventana silenciosa (2026-12-19)
+
+Ronda pedida por el dueño: lento con solo 3 keys de un provider
+(TokenHarbor); revisar cómo rutea FreeLLMAPI y aplicarlo así.
+Referencia de solo lectura, semántica portada, no código:
+`services/router.ts` (selección de key), `routes/proxy.ts`
+(sticky), `lib/fallback-loop.ts` (presupuesto/hedge/ventana
+silenciosa), `lib/provider-timeout.ts` + registros de
+`providers/index.ts` (timeouts), `lib/ttfb-budget.ts`.
+
+### Medición antes (BD real, solo agregados)
+
+- 16 requests registrados: 13 éxitos, todos
+  `tokenharbor/deepseek-v4.1-flash:free`, **todos por la key 2**.
+  Las keys 2, 3 y 4 están `healthy` y habilitadas; la 3 y la 4
+  nunca sirvieron una petición. Los 3 errores son de una key
+  anterior que no descifraba.
+- Latencia de éxito: media 8.854 ms, mediana 7.871 ms, mín
+  1.212 ms, máx 24.512 ms; `auto` (11 éxitos) media 9.562 ms.
+  Salida media 1.058 tokens, entrada media 13.040; las tres
+  peticiones con entrada de 51-62k tokens tardaron
+  14,7-24,5 s: gran parte de la latencia es generación del
+  proveedor, no el gateway.
+- `ttfb_ms` vacío en 13/13 éxitos y `request_attempts` con 0
+  filas: el eje velocidad del scoring no tenía señal TTFB y no
+  había traza por salto para diagnosticar.
+- Causa raíz de la lentitud evitable, en nuestro camino:
+  1. Keys siempre en orden guardado (`healthy`, luego id) y el
+     walk se detenía en el primer éxito: sin rotación, sin
+     bandit por key, sin reparto por carga. Una sola key
+     absorbía todo el tráfico y su límite/concurrencia era el
+     techo con 3 keys disponibles.
+  2. Timeout por intento de 300 s (no-stream) y 180 s hasta
+     cabeceras (stream), cinco veces la paciencia del original
+     (60 s estándar): un proveedor colgado retenía el failover
+     minutos.
+  3. Sin presupuesto total de reintento ni ventana silenciosa:
+     el peor caso era candidatos × keys × timeout.
+  4. El walk agotaba las keys de un modelo antes de pasar al
+     siguiente candidato; el original re-rutea tras cada
+     intento.
+  5. Sin sticky session: cada turno de una conversación podía
+     cambiar de modelo.
+
+### Qué hace el original (y qué no)
+
+- **No hay hedging en paralelo.** Su «hedging» es un aborto por
+  presupuesto: failover secuencial con presupuesto de reloj
+  (45 s por defecto, `fallback_time_budget_ms` /
+  `FALLBACK_TIME_BUDGET_MS`, 0 lo apaga); los intentos 0 y 1
+  siempre corren, desde el tercero no se empieza ninguno con
+  el presupuesto agotado y uno silencioso en vuelo se aborta
+  al vencer. Máx 20 intentos. Disparar intentos duplicados en
+  paralelo quemaría cuota free dos veces por respuesta.
+- **Ventana silenciosa** de 60 s por intento en stream
+  (`fallback_attempt_silent_ms` / `FALLBACK_ATTEMPT_SILENT_MS`):
+  stream abierto sin ningún byte se aborta como detenido y se
+  pasa al siguiente candidato; plataformas con paciencia de
+  primer byte declarada mayor (nvidia/cheapllm 180 s, radeon
+  600 s, ollama 120 s) quedan exentas.
+- **Timeouts**: 60 s estándar por intento; excepciones de
+  arriba; `PROVIDER_TIMEOUT_<PLATAFORMA>` en **milisegundos**
+  (0 lo apaga; aquí se interpretaba en segundos, corregido).
+  Stall entre bytes de stream: 90 s. Primer byte en stream:
+  `max(timeout de chat, stall)`.
+- **Selección de key** (`key_selection_strategy`, expuesto en
+  su panel de Fallback y en la config declarativa; aquí la
+  declarativa ya lo guardaba y el router lo ignoraba):
+  `auto` = bandit por key (0,75 fiabilidad Thompson + 0,25
+  velocidad, stats 7 días con decay) si alguna key tiene
+  datos, rotación round-robin si no; `round-robin` estricto;
+  `least-remaining` ordena por cuota restante sobre lo
+  anterior. Cursor por plataforma+modelo+endpoint.
+- **Sticky**: hash del primer mensaje user o cabecera de
+  sesión (`x-session-id` y variantes), TTL 30 min, solo con
+  turno assistant previo; el modelo que sirvió va primero y
+  el failover recorre el resto. Ámbito separado para `auto`,
+  `auto:<perfil>` y grupo de modelo.
+- **Presupuesto adaptativo**: endpoint con TTFB histórico lento
+  (≥5 éxitos en 7 días, p95 ≥ mitad del presupuesto) gana
+  p95 + 10 s, con tope 3× el base.
+
+### Aplicado
+
+- `internal/llmapi/routing_live.go`: selección de key completa
+  (bandit/round-robin/least-remaining), sticky, presupuesto,
+  ventana silenciosa, timeouts por plataforma y ensanchado
+  por p95 TTFB. Desviación declarada: una key que ya sirve
+  otra petición ordena detrás de las libres (reparto por
+  carga con lease en memoria y expiración); el original solo
+  capa concurrencia si se configura
+  `MAX_CONCURRENT_REQUESTS_PER_KEY`.
+- Walk en **pasadas intercaladas**: pasada 0, primera key de
+  cada candidato; pasada 1, segunda; etc. Medido en vivo
+  antes de intercalar: modelo lento con 3 keys quemaba la
+  ventana silenciosa 3 veces (2.443 ms) antes del rápido;
+  después, una (832 ms con ventana de 800 ms y mock de 10 s).
+- `ttfb_ms` se registra (primer byte/token; cabeceras en
+  no-stream) y cada intento chat deja su fila en
+  `request_attempts` (ordinal, offset, duración, outcome,
+  error, label de key).
+- Ajustes expone `key_selection_strategy`,
+  `fallback_time_budget_ms` y `fallback_attempt_silent_ms`
+  con los defaults del original en la ayuda.
+- Sin romper failover, cuotas, cooldown, clamp de max_tokens
+  ni `context_length` anunciado (verificado abajo).
+- Arreglo colateral encontrado al verificar: el scheduler de
+  salud tumbaba el servidor con una key `custom` (panic de
+  `db.From` con contexto background en el probe); ahora el
+  probe se recupera por key y registra el aviso.
+
+### Verificación
+
+- `go vet ./...` limpio; `go test ./... -count=1` verde salvo
+  el `TestTheWelcomePageRenders` heredado (`internal/llmapi`:
+  110 PASS). Tests nuevos en
+  `routing_live_test.go` con mocks lentos: rotación 1→2→3,
+  bandit elige la key fiable, least-remaining la de más
+  cuota, key ocupada detrás de libres, sticky por hash y por
+  cabecera, stream silencioso con 3 keys que falla al rápido
+  en una ventana, hedge-abort por presupuesto sin ejecutar el
+  intento posterior, timeouts por plataforma y env en ms,
+  tope de 20 intentos.
+- En vivo con **copia** de la BD real + mock local (sin cuota
+  real; keys TokenHarbor deshabilitadas en la copia, ventana
+  silenciosa 800 ms, selección round-robin): stream `auto`
+  lento→rápido en 832 ms (mock dormía 10 s) con trail
+  `mock-slow:502,mock-fast:200`; modelo fijo con 3 keys rotó
+  1|2|3; sticky mantuvo el modelo tras invertir prioridades
+  en la copia y una conversación nueva siguió el orden nuevo;
+  `GET /v1/models` 200 con `context_length` en `auto`; traza
+  `request_attempts` y `ttfb_ms` poblados en la copia.
+- Binario estático `CGO_ENABLED=0`: 79.561.728 bytes.
+  Servidor real relanzado en 127.0.0.1:8099 y dejado
+  corriendo; conteos de la BD real intactos tras la ronda.
+- Pendiente declarado: context handoff y replay de reasoning
+  del original no entran; el headroom de least-remaining
+  cubre ventanas rpm/rpd/tpm/tpd locales, no el probe de
+  cuota del proveedor; el p95 TTFB se agrupa por plataforma
+  (el original separa endpoints custom).

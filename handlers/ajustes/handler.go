@@ -70,6 +70,9 @@ var settingFields = []struct {
 	key, label, help, placeholder string
 }{
 	{"routing_strategy", "Estrategia global de enrutado (auto)", "priority, balanced, smartest, fastest o reliable. Vacío = priority (orden manual con favoritos primero).", "priority"},
+	{"key_selection_strategy", "Selección de key entre varias del mismo proveedor", "auto = bandit por key (fiabilidad y velocidad medidas; sin datos, rotación), round-robin = rotación estricta, least-remaining = primero la key con más cuota restante. Vacío = auto.", "auto"},
+	{"fallback_time_budget_ms", "Presupuesto de reintento (ms)", "Tiempo total de failover: los dos primeros intentos siempre corren; desde el tercero no se empieza ninguno con el presupuesto agotado y uno silencioso se aborta al vencer. Vacío = 45000, 0 = sin presupuesto.", "45000"},
+	{"fallback_attempt_silent_ms", "Ventana silenciosa por intento (ms)", "Un stream abierto que no envía ningún byte en esta ventana se aborta como detenido y se pasa al siguiente candidato. Vacío = 60000, 0 = apagado.", "60000"},
 	{"unified_max_tokens", "Cap unificado de salida (tokens)", "Tope de max_tokens para todo cliente; los proveedores free rechazan pedidos enormes en vez de recortarlos. Vacío u off = sin cap, auto = 32768, o un entero.", "auto"},
 	{"gollm_max_tokens_config", "max_tokens por proveedor y modelo (JSON)", `Clave plataforma o plataforma/modelo, valor {"default":N,"cap":N} o un número (cap). Ej.: {"tokenharbor":{"default":32000,"cap":128000},"groq/llama-3.3-70b-versatile":{"cap":32768}}. El efectivo es el mínimo entre pedido, cap unificado, proveedor, modelo, techo aprendido y contexto libre.`, ""},
 	{"min_context_window", "Ventana mínima de contexto", "Excluye de auto los modelos con contexto menor (p. ej. 128000). Vacío = sin suelo.", "128000"},
