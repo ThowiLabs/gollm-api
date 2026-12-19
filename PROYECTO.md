@@ -3543,3 +3543,21 @@ API» preseleccionado y la ayuda de pegar la key de AI Studio.
   verificación es de markup/HTTP y simulación DOM; el dueño debe
   recargar la pestaña una vez (Ctrl+F5) para descartar la página
   vieja que tuviera abierta.
+- Causa real del foco a «Buscar proveedor» (2026-12-19, tras
+  tres correcciones que no lo resolvieron): la sección del
+  formulario llevaba `data-crear` con la preselección inicial
+  (`<section id="formCard" data-crear="">`) y el JS enganchaba el
+  handler de los botones «Crear» con el selector genérico
+  `[data-crear]`, así que también se lo enganchaba a la sección
+  entera. Cualquier clic en un input burbujeaba hasta la
+  sección, ejecutaba `abrirCrear("")` —que además reseteaba los
+  campos— y `mostrarForm(platformSearch)` devolvía el foco a
+  «Buscar proveedor». No era Halogen, ni Bitwarden, ni las
+  imágenes, ni el select: era el atributo compartido entre
+  botones y contenedor. Corrección: la preselección viaja en
+  `data-crear-inicial` (ningún handler lo escucha) y los
+  handlers de crear/editar/probar/borrar solo escuchan
+  `button[data-...]`. Test permanente en
+  `TestPageGroupedMarkup`: formCard sin `data-crear`, selectores
+  solo de botón, sin `autofocus` y `.focus(` exactamente 3
+  veces (apertura del formulario + Enter en el buscador).

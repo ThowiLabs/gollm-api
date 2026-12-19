@@ -156,11 +156,17 @@ function abrirEditar(btn) {
   if (d.base) $("baseRow").classList.remove("oculto");
   mostrarForm($("fLabel"));
 }
+// Solo botones: la sección del formulario llevaba data-crear
+// (la preselección inicial) y el selector genérico [data-crear]
+// le enganchaba este handler; cualquier clic en un input
+// burbujeaba hasta la sección, reabría «Crear» y el foco volvía
+// a «Buscar proveedor». La preselección viaja ahora en
+// data-crear-inicial, que ningún handler escucha.
 $("crearBtn").onclick = () => abrirCrear("");
-document.querySelectorAll("[data-crear]").forEach(el => {
+document.querySelectorAll("button[data-crear]").forEach(el => {
   el.addEventListener("click", ev => { ev.preventDefault(); abrirCrear(el.dataset.crear); });
 });
-document.querySelectorAll("[data-editar]").forEach(el => {
+document.querySelectorAll("button[data-editar]").forEach(el => {
   el.addEventListener("click", () => abrirEditar(el));
 });
 $("cancelBtn").onclick = () => $("formCard").classList.add("oculto");
@@ -184,7 +190,7 @@ $("keyForm").addEventListener("submit", async ev => {
     location.href = "/claves-api/" + encodeURIComponent(data.platform);
   } catch (e) { show(e.message, true); }
 });
-document.querySelectorAll("[data-probar]").forEach(el => {
+document.querySelectorAll("button[data-probar]").forEach(el => {
   el.addEventListener("click", async () => {
     el.disabled = true;
     try {
@@ -194,7 +200,7 @@ document.querySelectorAll("[data-probar]").forEach(el => {
     } catch (e) { show(e.message, true); el.disabled = false; }
   });
 });
-document.querySelectorAll("[data-borrar]").forEach(el => {
+document.querySelectorAll("button[data-borrar]").forEach(el => {
   el.addEventListener("click", async () => {
     if (!confirm("¿Borrar esta clave API? No se puede deshacer.")) return;
     try {
@@ -215,7 +221,7 @@ if (buscador) {
     if (sin && q !== "") sin.open = true;
   });
 }
-const crearInicial = $("formCard").dataset.crear;
+const crearInicial = $("formCard").dataset.crearInicial;
 if (crearInicial) abrirCrear(crearInicial);
 </script>
 </body></html>`)
@@ -429,7 +435,7 @@ func formView(crear, platform string) string {
 	// (la clave API no es una contraseña de login). El login no
 	// lleva estos atributos y sigue autocompletando.
 	const noAutofill = ` autocomplete="off" data-bwignore="true" data-lpignore="true"`
-	return `<section class="card form oculto" id="formCard" data-crear="` + html.EscapeString(crear) + `">
+	return `<section class="card form oculto" id="formCard" data-crear-inicial="` + html.EscapeString(crear) + `">
 <h2 id="formTitle">Crear clave API</h2>
 <form id="keyForm" autocomplete="off">
 <input type="hidden" id="fId">

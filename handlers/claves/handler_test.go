@@ -179,6 +179,40 @@ func TestPageGroupedMarkup(t *testing.T) {
 	} else {
 		t.Error("select de proveedor no encontrado")
 	}
+	// Regresión foco: la sección del formulario no debe llevar
+	// data-crear. Lo llevaba (preselección inicial) y el handler
+	// de los botones «Crear» se le enganchaba con el selector
+	// genérico [data-crear]: cualquier clic en un input
+	// burbujeaba hasta la sección, reabría «Crear» y el foco
+	// volvía a «Buscar proveedor». La preselección viaja en
+	// data-crear-inicial y los handlers solo escuchan botones.
+	for _, want := range []string{
+		`id="formCard" data-crear-inicial=""`,
+		`querySelectorAll("button[data-crear]")`,
+		`querySelectorAll("button[data-editar]")`,
+		`dataset.crearInicial`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("page missing %q", want)
+		}
+	}
+	for _, banned := range []string{
+		`id="formCard" data-crear=`,
+		`querySelectorAll("[data-crear]")`,
+		`querySelectorAll("[data-editar]")`,
+		`querySelectorAll("[data-probar]")`,
+		`querySelectorAll("[data-borrar]")`,
+		`autofocus`,
+	} {
+		if strings.Contains(html, banned) {
+			t.Errorf("page still contains %q", banned)
+		}
+	}
+	// focus() solo al abrir el formulario (mostrarForm) y con
+	// Enter en el buscador de proveedor: 3 llamadas exactas.
+	if n := strings.Count(html, ".focus("); n != 3 {
+		t.Errorf(".focus( count = %d, want 3 (apertura + Enter)", n)
+	}
 	drill := page("tok", groupKeys(keys), keys, "google", "google")
 	for _, want := range []string{
 		"Google AI Studio", "Crear clave API", "AI Studio",
