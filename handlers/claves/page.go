@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"app/internal/icons"
+	"app/internal/llmapi"
 	"app/internal/platformicons"
 	"app/internal/shell"
 )
@@ -268,12 +269,12 @@ func cardHTML(g group, compact bool) string {
 <div><h3><a href="/claves-api/%s">%s</a></h3><span class="muted mono">%s · %s</span></div></div>
 <p class="counts">%s</p>
 <div class="row"><a class="btn-ghost" href="/claves-api/%s">Ver claves</a>
-<button type="button" class="btn-ghost" data-crear="%s"><i data-lucide="plus"></i>Crear clave API</button></div>
+<button type="button" class="btn-ghost" data-crear="%s"><i data-lucide="plus"></i>Crear clave API</button>%s</div>
 </article>`,
 		cls, html.EscapeString(search), platformicons.URL(g.Platform),
 		url.PathEscape(g.Platform), html.EscapeString(g.Name),
 		html.EscapeString(g.Platform), html.EscapeString(g.Kind),
-		countsLine(g), url.PathEscape(g.Platform), html.EscapeString(g.Platform))
+		countsLine(g), url.PathEscape(g.Platform), html.EscapeString(g.Platform), signupLink(g.Platform))
 }
 
 func mainView(groups []group) string {
@@ -321,6 +322,14 @@ func mainView(groups []group) string {
 	return b.String()
 }
 
+func signupLink(platform string) string {
+	url := llmapi.SignupURL(platform)
+	if url == "" {
+		return ""
+	}
+	return `<a class="btn-ghost" href="` + html.EscapeString(url) + `" target="_blank" rel="noopener noreferrer"><i data-lucide="external-link"></i>Crear cuenta / Obtener clave</a>`
+}
+
 func statusBadge(k keyRow) string {
 	bucket, reason := classify(k)
 	switch bucket {
@@ -362,6 +371,7 @@ func drillView(platform string, groups []group, keys []keyRow) string {
 `, platformicons.URL(platform), html.EscapeString(platformName(platform)),
 		html.EscapeString(platform), html.EscapeString(g.Kind), countsLine(g),
 		html.EscapeString(platform)))
+	b.WriteString(signupLink(platform))
 	if platform == "google" {
 		b.WriteString(`<p class="muted">Pega tu API key de Google AI Studio: los modelos Gemini free del catálogo (Flash, Flash-Lite, Gemma y previews) ya traen los límites free rpm/rpd/tpm del original y la ventana diaria de Pacífico.</p>`)
 	}

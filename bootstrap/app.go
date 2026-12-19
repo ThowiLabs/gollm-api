@@ -137,6 +137,13 @@ func Options() laravel.Options {
 					inserted += gInserted
 				}
 				if err == nil {
+					// Providers free del original (§43): modelos
+					// semilla por plataforma nueva.
+					var pInserted int
+					pInserted, err = llmapi.EnsureProviderModels(context.Background(), seedDB)
+					inserted += pInserted
+				}
+				if err == nil {
 					// Repair profile chains that predate a seeded
 					// or synced model (Default follows the whole
 					// catalog): without this, auto:Default misses

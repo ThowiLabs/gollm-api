@@ -97,7 +97,42 @@ var Platforms = map[string]Platform{
 	"waterfall":      {Name: "Waterfall", BaseURL: "https://api.getwaterfall.org/v1"},
 	"xfyun":          {Name: "XFYun", BaseURL: "https://spark-api-open.xf-yun.com/v1"},
 	"xkiro":          {Name: "XKiro", BaseURL: "https://api.xkiro.com/v1"},
-	"custom":         {Name: "Custom (OpenAI-compatible)", BaseURL: ""},
+	// Providers free del original que faltaban (PROYECTO.md §43):
+	// base URLs de server/src/providers/*.ts de la referencia.
+	"aclide":        {Name: "ACLIDE", BaseURL: "https://aclide.com/v1"},
+	"aihorde":       {Name: "AI Horde", BaseURL: "https://oai.aihorde.net/v1"},
+	"apinex":        {Name: "Apinex", BaseURL: "https://api.apinex.bond/v1"},
+	"beatapi":       {Name: "BeatAPI", BaseURL: "https://api.beatapi.io/v1"},
+	"blaze":         {Name: "BlazeAPI", BaseURL: "https://api.blazeapi.org/paid/v1"},
+	"blockrun":      {Name: "BlockRun", BaseURL: "https://api.blockrun.ai/v1"},
+	"electronhub":   {Name: "ElectronHub", BaseURL: "https://api.electronhub.ai/v1"},
+	"freeinference": {Name: "FreeInference", BaseURL: "https://freeinference.org/v1"},
+	"freemodel":     {Name: "FreeModel", BaseURL: "https://freemodel.in/v1"},
+	"gizmo":         {Name: "Gizmo", BaseURL: "https://api.gizmoplatforms.com/api/v1"},
+	"inferbase":     {Name: "Inferbase", BaseURL: "https://api.inferbase.ai/v1"},
+	"iteracompute":  {Name: "IteraCompute", BaseURL: "https://api.iteracompute.com/v1"},
+	"jamai":         {Name: "JamAI", BaseURL: "https://api.jamaibase.com/api/v1"},
+	"kenari":        {Name: "Kenari", BaseURL: "https://kenari.id/v1"},
+	"kiosapi":       {Name: "KiosAPI", BaseURL: "https://api.kiosapi.id/v1"},
+	"llmkiwi":       {Name: "LLMKiwi", BaseURL: "https://api.llm.kiwi/v1"},
+	"llmtr":         {Name: "LLMTR", BaseURL: "https://llmtr.com/v1"},
+	"meldport":      {Name: "Meldport", BaseURL: "https://api.meldport.com/v1"},
+	"modelscope":    {Name: "ModelScope", BaseURL: "https://api-inference.modelscope.cn/v1"},
+	"moondream":     {Name: "Moondream", BaseURL: "https://api.moondream.ai/v1"},
+	"nabh":          {Name: "Nabh", BaseURL: "https://api.nabh.cloud/v1"},
+	"novai":         {Name: "Novai", BaseURL: "https://aiapi-pro.com/v1"},
+	"onomeo":        {Name: "Onomeo", BaseURL: "https://onomeo.com/v1"},
+	"plugsky":       {Name: "Plugsky", BaseURL: "https://plugsky.com/v1"},
+	"router9":       {Name: "Router9", BaseURL: "https://api.router9.com/v1"},
+	"simplellm":     {Name: "SimpleLLM", BaseURL: "https://api.simplellm.eu/v1"},
+	"speka":         {Name: "Speka", BaseURL: "https://speka.me/v1"},
+	"typhoon":       {Name: "Typhoon", BaseURL: "https://api.opentyphoon.ai/v1"},
+	"zro":           {Name: "Zro", BaseURL: "https://zro.moonmath.ai/v1"},
+	"meganova":      {Name: "Meganova", BaseURL: "https://api.meganova.ai/v1"},
+	"voidai":        {Name: "VoidAI", BaseURL: "https://api.voidai.app/v1"},
+	"munito":        {Name: "Munito", BaseURL: "https://api.munito.ai/inference/v1"},
+	"kado":          {Name: "Kado", BaseURL: "https://api.kado.so/v1"},
+	"custom":        {Name: "Custom (OpenAI-compatible)", BaseURL: ""},
 }
 
 // PlatformNames lists the registry for the panel's select, custom
@@ -112,7 +147,8 @@ func PlatformNames() []string {
 		"logfare", "longcat", "lucidity", "nara", "navy", "orcarouter", "ovh",
 		"powertokens", "qianfan", "radeon", "reka", "requesty", "routeway",
 		"sealion", "septor", "siliconflow", "tokenreply", "unorouter",
-		"volcengine", "waterfall", "xfyun", "xkiro", "custom",
+		"volcengine", "waterfall", "xfyun", "xkiro",
+		"aclide", "aihorde", "apinex", "beatapi", "blaze", "blockrun", "electronhub", "freeinference", "freemodel", "gizmo", "inferbase", "iteracompute", "jamai", "kenari", "kiosapi", "llmkiwi", "llmtr", "meldport", "modelscope", "moondream", "nabh", "novai", "onomeo", "plugsky", "router9", "simplellm", "speka", "typhoon", "zro", "meganova", "voidai", "munito", "kado", "custom",
 	}
 }
 

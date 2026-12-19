@@ -40,12 +40,16 @@ const (
 
 // routablePlatforms mirrors llmapi.Platforms (minus custom and
 // tokenharbor, which the catalog never manages).
-var routablePlatforms = map[string]bool{
-	"groq": true, "cerebras": true, "nvidia": true, "mistral": true,
-	"openrouter": true, "huggingface": true, "ollama": true, "kilo": true,
-	"llm7": true, "opencode": true, "cohere": true, "zhipu": true,
-	"pollinations": true, "google": true, "cloudflare": true,
-}
+var routablePlatforms = func() map[string]bool {
+	out := make(map[string]bool, len(llmapi.Platforms))
+	for name := range llmapi.Platforms {
+		if name == "custom" || name == "tokenharbor" {
+			continue
+		}
+		out[name] = true
+	}
+	return out
+}()
 
 type catalogModel struct {
 	Platform         string `json:"platform"`
