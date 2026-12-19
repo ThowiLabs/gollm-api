@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -176,14 +177,17 @@ type Summary struct {
 // ModelOption is one picker entry. ID is what chat sends as model:
 // "auto" or a catalog model_id.
 type ModelOption struct {
-	ID          string  `json:"id"`
-	DisplayName string  `json:"displayName"`
-	Platform    string  `json:"platform"`
-	Favorite    bool    `json:"favorite"`
-	HasKey      bool    `json:"hasKey"`
-	Stars       float64 `json:"stars,omitempty"`
-	Requests7d  int64   `json:"requests7d,omitempty"`
-	Vision      bool    `json:"vision,omitempty"`
+	ID          string `json:"id"`
+	DisplayName string `json:"displayName"`
+	Platform    string `json:"platform"`
+	// Provider: nombre visible para agrupar (custom: group_label
+	// u host, p. ej. api.numes.ai; normal: la plataforma).
+	Provider   string  `json:"provider,omitempty"`
+	Favorite   bool    `json:"favorite"`
+	HasKey     bool    `json:"hasKey"`
+	Stars      float64 `json:"stars,omitempty"`
+	Requests7d int64   `json:"requests7d,omitempty"`
+	Vision     bool    `json:"vision,omitempty"`
 }
 
 // ChatFunc runs one completion through the gateway engine.
@@ -207,10 +211,28 @@ func (s *Service) now() time.Time {
 
 var ErrNotFound = errors.New("playground: conversación no encontrada")
 
-// Models lists the picker: auto first, then enabled catalog models
-// deduplicated by model_id (the id chat resolves), preferring a
-// favorite row, then one with a usable key. Favorites and measured
-// stars ride along so the picker can mark them.
+// Models lists the picker: auto first, then ONLY enabled models
+// really routable (usable decryptable key), deduplicated by
+// model_id, grouped by visible provider name. Models of
+// providers the owner never configured do not appear.
+// visibleProvider: nombre configurado del provider custom
+// (group_label, si no el host de la URL base, si no la etiqueta).
+func visibleProvider(platform, label, groupLabel, baseURL string) string {
+	if platform != "custom" {
+		return platform
+	}
+	if name := strings.TrimSpace(groupLabel); name != "" {
+		return name
+	}
+	if u, err := url.Parse(strings.TrimSpace(baseURL)); err == nil && u.Host != "" {
+		return u.Host
+	}
+	if name := strings.TrimSpace(label); name != "" {
+		return name
+	}
+	return "custom"
+}
+
 func (s *Service) Models(ctx context.Context) ([]ModelOption, error) {
 	// Favorites and ratings first: querying while the models rows
 	// are open deadlocks a single-connection pool.
@@ -222,16 +244,19 @@ func (s *Service) Models(ctx context.Context) ([]ModelOption, error) {
 	// A key only counts when it decrypts: a stored key that no
 	// longer decrypts must not make its models look selectable.
 	usablePlatforms, usableKeyIDs := map[string]bool{}, map[int64]bool{}
+	providerByKey := map[int64]string{}
 	if krows, err := s.Q.QueryContext(ctx, `
-		SELECT id, platform, encrypted_key, iv, auth_tag
+		SELECT id, platform, COALESCE(label,''), COALESCE(group_label,''),
+		       COALESCE(base_url,''), encrypted_key, iv, auth_tag
 		FROM api_keys WHERE enabled = 1`); err == nil {
 		for krows.Next() {
 			var id int64
-			var platform, enc, iv, tag string
-			if krows.Scan(&id, &platform, &enc, &iv, &tag) == nil {
+			var platform, label, groupLabel, baseURL, enc, iv, tag string
+			if krows.Scan(&id, &platform, &label, &groupLabel, &baseURL, &enc, &iv, &tag) == nil {
 				if plain, err := freellmdb.DecryptSecret(enc, iv, tag); err == nil && plain != "" {
 					usablePlatforms[platform] = true
 					usableKeyIDs[id] = true
+					providerByKey[id] = visibleProvider(platform, label, groupLabel, baseURL)
 				}
 			}
 		}
@@ -261,11 +286,18 @@ func (s *Service) Models(ctx context.Context) ([]ModelOption, error) {
 			return nil, err
 		}
 		hasKey := usablePlatforms[platform]
+		provider := platform
 		if keyID.Valid {
 			hasKey = usableKeyIDs[keyID.Int64]
+			if name := providerByKey[keyID.Int64]; name != "" {
+				provider = name
+			}
 		}
-		opt := ModelOption{ID: modelID, DisplayName: display, Platform: platform,
-			Favorite: favorites[dbID], HasKey: hasKey, Vision: vision != 0}
+		if !hasKey {
+			continue // sin key usable no es realmente disponible
+		}
+		opt := ModelOption{ID: modelID, DisplayName: display, Platform: platform, Provider: provider,
+			Favorite: favorites[dbID], HasKey: true, Vision: vision != 0}
 		if r, ok := ratings[dbID]; ok && r.Requests > 0 {
 			opt.Stars = r.Score
 			opt.Requests7d = r.Requests
@@ -312,8 +344,8 @@ func (s *Service) Models(ctx context.Context) ([]ModelOption, error) {
 		if opts[i].Favorite != opts[j].Favorite {
 			return opts[i].Favorite
 		}
-		if opts[i].Platform != opts[j].Platform {
-			return opts[i].Platform < opts[j].Platform
+		if opts[i].Provider != opts[j].Provider {
+			return opts[i].Provider < opts[j].Provider
 		}
 		return opts[i].DisplayName < opts[j].DisplayName
 	})

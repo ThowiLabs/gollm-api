@@ -196,7 +196,7 @@ $("keyForm").addEventListener("submit", async ev => {
     const data = await apiJSON(id ? "/claves-api/keys/" + id : "/claves-api/keys",
       {method: id ? "PUT" : "POST", body: JSON.stringify(body)});
     show(id ? "Clave actualizada." : "Clave creada para " + data.platform + ".");
-    location.href = "/claves-api/" + encodeURIComponent(data.platform);
+    location.href = "/claves-api/" + encodeURIComponent(data.platform) + (data.provider ? "?provider=" + encodeURIComponent(data.provider) : "");
   } catch (e) { show(e.message, true); }
 });
 document.querySelectorAll("button[data-probar]").forEach(el => {
@@ -324,6 +324,24 @@ func plural(n int) string {
 	return "n"
 }
 
+// editButton abre el formulario de edición de esa clave; en
+// custom es «Editar provider» con el nombre visible actual
+// precargado (group_label u host, p. ej. api.numes.ai).
+func editButton(k keyRow, label string) string {
+	enabled := "0"
+	if k.Enabled {
+		enabled = "1"
+	}
+	group := k.GroupLabel
+	if k.Platform == "custom" {
+		group = customProviderName(k)
+	}
+	return fmt.Sprintf(`<button type="button" class="btn-ghost" data-editar="1" data-id="%d" data-platform="%s" data-label="%s" data-group="%s" data-base="%s" data-enabled="%s" data-capreq="%d" data-captok="%d"><i data-lucide="pencil"></i>%s</button>`,
+		k.ID, html.EscapeString(k.Platform), html.EscapeString(k.Label),
+		html.EscapeString(group), html.EscapeString(k.BaseURL), enabled,
+		k.MonthlyRequestCap, k.MonthlyTokenCap, html.EscapeString(label))
+}
+
 func cardHTML(g group, compact bool) string {
 	cls := "card"
 	if compact {
@@ -334,17 +352,21 @@ func cardHTML(g group, compact bool) string {
 	if g.Provider != "" {
 		link = "/claves-api/custom?provider=" + url.QueryEscape(g.Provider)
 	}
+	edit := ""
+	if g.Provider != "" && g.EditKey != nil {
+		edit = editButton(*g.EditKey, "Editar provider")
+	}
 	return fmt.Sprintf(`<article class="%s" data-buscar="%s">
 <div class="card-head"><img class="fav" src="%s" alt="" width="28" height="28">
 <div><h3><a href="%s">%s</a></h3><span class="muted mono">%s · %s</span></div></div>
 <p class="counts">%s</p>
 <div class="row"><a class="btn-ghost" href="%s">Ver claves</a>
-<button type="button" class="btn-ghost" data-crear="%s"><i data-lucide="plus"></i>Crear clave API</button>%s</div>
+<button type="button" class="btn-ghost" data-crear="%s"><i data-lucide="plus"></i>Crear clave API</button>%s%s</div>
 </article>`,
 		cls, html.EscapeString(search), platformicons.URL(g.Platform),
 		link, html.EscapeString(g.Name),
 		html.EscapeString(g.Platform), html.EscapeString(g.Kind),
-		countsLine(g), link, html.EscapeString(g.Platform), signupLink(g.Platform))
+		countsLine(g), link, html.EscapeString(g.Platform), edit, signupLink(g.Platform))
 }
 
 func mainView(groups []group) string {
@@ -454,6 +476,9 @@ func drillView(platform string, groups []group, keys []keyRow, provider string) 
 `, platformicons.URL(platform), html.EscapeString(drillName),
 		html.EscapeString(platform), html.EscapeString(g.Kind), countsLine(g),
 		html.EscapeString(platform)))
+	if platform == "custom" && len(mine) > 0 {
+		b.WriteString(editButton(mine[0], "Editar provider"))
+	}
 	b.WriteString(signupLink(platform))
 	if len(mine) > 0 {
 		// «Revisar modelos» del provider: usa la primera key sana
@@ -480,10 +505,6 @@ func drillView(platform string, groups []group, keys []keyRow, provider string) 
 		if label == "" {
 			label = "(sin etiqueta)"
 		}
-		enabled := "0"
-		if k.Enabled {
-			enabled = "1"
-		}
 		errLine := ""
 		if k.LastHealthError != "" {
 			errLine = `<br><span class="muted err">` + html.EscapeString(k.LastHealthError) + `</span>`
@@ -495,14 +516,13 @@ func drillView(platform string, groups []group, keys []keyRow, provider string) 
 		b.WriteString(fmt.Sprintf(`<tr><td>%s%s</td><td class="mono">%s</td><td>%s%s</td><td>%s</td><td>%s</td><td>%s</td>
 <td><div class="row acciones">
 <button type="button" class="btn-ghost" data-probar="%d"><i data-lucide="refresh-cw"></i>Probar</button>
-<button type="button" class="btn-ghost" data-editar="1" data-id="%d" data-platform="%s" data-label="%s" data-group="%s" data-base="%s" data-enabled="%s" data-capreq="%d" data-captok="%d"><i data-lucide="pencil"></i>Editar</button>
+%s
 <button type="button" class="btn-ghost danger" data-borrar="%d"><i data-lucide="trash-2"></i>Borrar</button>%s
 </div></td></tr>`,
 			html.EscapeString(label), baseLine, html.EscapeString(k.Masked),
 			statusBadge(k), errLine, capText(k.MonthlyRequestCap), capText(k.MonthlyTokenCap),
 			html.EscapeString(k.LastCheckedAt),
-			k.ID, k.ID, html.EscapeString(k.Platform), html.EscapeString(k.Label),
-			html.EscapeString(k.GroupLabel), html.EscapeString(k.BaseURL), enabled, k.MonthlyRequestCap, k.MonthlyTokenCap, k.ID, customActions(k)))
+			k.ID, editButton(k, "Editar"), k.ID, customActions(k)))
 	}
 	b.WriteString(`</table></div>`)
 	return b.String()

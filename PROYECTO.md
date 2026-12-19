@@ -3685,3 +3685,7 @@ retiro de Halogen en el commit de esta sección):
   propone importar de un clic. Solo listado de modelos: no gasta
   cuota de chat. Importar en plataforma normal crea la fila de
   catálogo compartida (sin key_id); en custom, la del provider.
+
+- Corrección editar provider custom: botón «Editar provider» visible en la tarjeta del provider y en la cabecera de su drill-down (antes solo Editar por clave dentro de la tabla), con el nombre visible actual precargado (group_label u host, p. ej. api.numes.ai), URL base y etiqueta editables; al guardar vuelve al drill-down del provider renombrado y, si cambia la URL base, los modelos importados mueven su endpoint_scope con él sin cambiar key_id. Test TestEditarProviderCustomVisible.
+
+- Picker del playground: solo modelos realmente enrutables (key habilitada que descifra); fuera modelos de providers no configurados. Agrupa por nombre visible del provider: custom con group_label u host (api.numes.ai), auto primero. Test TestModelsPicker actualizado.

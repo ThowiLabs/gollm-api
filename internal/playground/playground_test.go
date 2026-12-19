@@ -36,12 +36,13 @@ func testDB(t *testing.T) *sql.DB {
 		`CREATE TABLE playground_attachments (
 			sha256 TEXT PRIMARY KEY, mime TEXT NOT NULL, data BLOB NOT NULL,
 			size INTEGER NOT NULL, created_at_ms INTEGER NOT NULL)`,
-		`CREATE TABLE api_keys (id INTEGER PRIMARY KEY, platform TEXT, enabled INTEGER, encrypted_key TEXT, iv TEXT, auth_tag TEXT)`,
+		`CREATE TABLE api_keys (id INTEGER PRIMARY KEY, platform TEXT, label TEXT, group_label TEXT, base_url TEXT, enabled INTEGER, encrypted_key TEXT, iv TEXT, auth_tag TEXT)`,
 		`CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)`,
 		`CREATE TABLE requests (model_db_id INTEGER, status TEXT, latency_ms INTEGER, created_at TEXT)`,
 		`INSERT INTO models VALUES (1,'tokenharbor','deepseek-v4-flash:free','DeepSeek V4 Flash',1,NULL,0)`,
 		`INSERT INTO models VALUES (2,'groq','llama-3.3-70b','Llama 3.3 70B',1,NULL,1)`,
 		`INSERT INTO models VALUES (3,'groq','off-model','Off',0,NULL,0)`,
+		`INSERT INTO models VALUES (4,'custom','deepseek/deepseek-v4.1-flash:free','DeepSeek V4.1 Flash',1,3,0)`,
 
 		`INSERT INTO settings VALUES ('gollm_favorite_models','[1]')`,
 	}
@@ -54,11 +55,18 @@ func testDB(t *testing.T) *sql.DB {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO api_keys VALUES (1,'tokenharbor',1,?,?,?)`, enc, iv, tag); err != nil {
+	if _, err := db.Exec(`INSERT INTO api_keys VALUES (1,'tokenharbor','uno',NULL,NULL,1,?,?,?)`, enc, iv, tag); err != nil {
 		t.Fatal(err)
 	}
 	// A second key that does not decrypt must not count as usable.
-	if _, err := db.Exec(`INSERT INTO api_keys VALUES (2,'groq',1,'zz','zz','zz')`); err != nil {
+	if _, err := db.Exec(`INSERT INTO api_keys VALUES (2,'groq','mala',NULL,NULL,1,'zz','zz','zz')`); err != nil {
+		t.Fatal(err)
+	}
+	enc2, iv2, tag2, err := freellmdb.EncryptSecret("numes-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO api_keys VALUES (3,'custom','cuenta',NULL,'https://api.numes.ai/api/v1',1,?,?,?)`, enc2, iv2, tag2); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
@@ -196,15 +204,16 @@ func TestModelsPicker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Solo auto + modelos realmente enrutables: groq sin key
+	// usable no sale; el custom sale con su nombre visible.
 	if len(options) != 3 || options[0].ID != "auto" {
 		t.Fatalf("options %+v", options)
 	}
-	// Favorite first after auto, with key; groq model has no key.
 	if options[1].ID != "deepseek-v4-flash:free" || !options[1].Favorite || !options[1].HasKey {
 		t.Fatalf("favorite option %+v", options[1])
 	}
-	if options[2].ID != "llama-3.3-70b" || options[2].HasKey {
-		t.Fatalf("groq option %+v", options[2])
+	if options[2].ID != "deepseek/deepseek-v4.1-flash:free" || options[2].Provider != "api.numes.ai" || !options[2].HasKey {
+		t.Fatalf("custom option %+v", options[2])
 	}
 }
 

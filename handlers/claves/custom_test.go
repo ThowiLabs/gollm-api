@@ -133,3 +133,28 @@ func TestRevisarModelosEnTodoProvider(t *testing.T) {
 		t.Fatal("el drill de groq no lleva botón Revisar modelos")
 	}
 }
+
+func TestEditarProviderCustomVisible(t *testing.T) {
+	keys := []keyRow{{ID: 7, Platform: "custom", Label: "numes", BaseURL: "https://api.numes.ai/v1", Enabled: true, Decrypts: true, Status: "healthy"}}
+	groups := groupKeys(keys)
+	var g group
+	for _, c := range groups {
+		if c.Provider == "api.numes.ai" {
+			g = c
+		}
+	}
+	if g.EditKey == nil || g.EditKey.ID != 7 {
+		t.Fatalf("EditKey = %+v, quiero la clave 7", g.EditKey)
+	}
+	card := cardHTML(g, false)
+	if !strings.Contains(card, "Editar provider") || !strings.Contains(card, `data-group="api.numes.ai"`) {
+		t.Fatalf("tarjeta sin Editar provider precargado: %s", card)
+	}
+	drill := drillView("custom", groups, keys, "api.numes.ai")
+	if strings.Count(drill, "Editar provider") != 1 || !strings.Contains(drill, `data-base="https://api.numes.ai/v1"`) {
+		t.Fatalf("drill sin Editar provider en cabecera")
+	}
+	if got := providerNameOf(keyInput{Platform: "custom", GroupLabel: "Numes", BaseURL: "https://api.numes.ai/v1"}); got != "Numes" {
+		t.Fatalf("providerNameOf = %q, quiero Numes", got)
+	}
+}

@@ -522,7 +522,7 @@ async function loadModels() {
   sel.innerHTML = "";
   const groups = new Map();
   for (const m of data.models) {
-    const key = m.id === "auto" ? "" : (m.favorite ? "★ Favoritos" : m.platform);
+    const key = m.id === "auto" ? "" : (m.favorite ? "★ Favoritos" : (m.provider || m.platform));
     if (!groups.has(key)) {
       const g = key ? document.createElement("optgroup") : sel;
       if (key) { g.label = key; sel.appendChild(g); }
@@ -531,7 +531,7 @@ async function loadModels() {
     const o = document.createElement("option");
     o.value = m.id;
     let label = (m.favorite ? "★ " : "") + m.displayName;
-    if (m.platform && m.id !== "auto") label += " · " + m.platform;
+    if (m.id !== "auto") label += " · " + (m.provider || m.platform);
     if (m.stars) label += " · " + m.stars.toFixed(1) + "★";
     if (m.vision) label += " · visión";
     if (!m.hasKey && !m.id.startsWith("auto")) { label += " (sin key)"; o.disabled = true; }

@@ -144,6 +144,9 @@ type group struct {
 	SinProbar int    `json:"sinProbar"`
 	Mal       int    `json:"mal"`
 	Motivos   string `json:"motivos,omitempty"`
+	// EditKey: primera clave del provider custom, para el botón
+	// «Editar provider» de la tarjeta (nombre visible/URL/etiqueta).
+	EditKey *keyRow `json:"-"`
 }
 
 // groupKeys aggregates keys per platform. Platforms with keys come
@@ -185,6 +188,10 @@ func groupKeys(keys []keyRow) []group {
 				byPlatform[key] = g
 				order = append(order, key)
 			}
+		}
+		if g.Provider != "" && g.EditKey == nil {
+			k := k
+			g.EditKey = &k
 		}
 		g.Total++
 		bucket, reason := classify(k)
@@ -432,7 +439,15 @@ func Create(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	id, _ := res.LastInsertId()
-	return web.JSON(map[string]any{"ok": true, "id": id, "platform": in.Platform})
+	return web.JSON(map[string]any{"ok": true, "id": id, "platform": in.Platform, "provider": providerNameOf(in)})
+}
+
+// providerNameOf: nombre visible resultante de un custom.
+func providerNameOf(in keyInput) string {
+	if in.Platform != "custom" {
+		return ""
+	}
+	return customProviderName(keyRow{GroupLabel: in.GroupLabel, BaseURL: in.BaseURL})
 }
 
 // Update edits label/platform/base_url/enabled/caps; an empty
@@ -488,7 +503,15 @@ func Update(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	return web.JSON(map[string]any{"ok": true, "id": id, "platform": in.Platform})
+	if in.Platform == "custom" {
+		// Los modelos importados de este provider llevan
+		// endpoint_scope = URL base; si cambió, se mueven con él
+		// para no romper el routing (key_id no cambia).
+		_, _ = db.From(r).ExecContext(r,
+			`UPDATE models SET endpoint_scope = ? WHERE platform = 'custom' AND key_id = ?`,
+			strings.TrimSpace(in.BaseURL), id)
+	}
+	return web.JSON(map[string]any{"ok": true, "id": id, "platform": in.Platform, "provider": providerNameOf(in)})
 }
 
 // Delete removes one key.
