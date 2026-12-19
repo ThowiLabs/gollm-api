@@ -11,8 +11,18 @@ import (
 	"html"
 	"strings"
 
+	"go.laravel.com/web"
+
 	"app/internal/icons"
 )
+
+// Page envuelve un documento HTML propio con no-store: páginas
+// de sesión con JS inline, nunca se cachean.
+func Page(doc string) *web.Response {
+	res := web.HTML(doc)
+	res.WithHeader("Cache-Control", "no-store")
+	return res
+}
 
 // Item is one sidebar entry. Key identifies the active page.
 type Item struct {

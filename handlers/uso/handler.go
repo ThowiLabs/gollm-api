@@ -47,7 +47,7 @@ func Show(r *web.Request) *web.Response {
 	if r.HasSession() {
 		token = r.Session().Token()
 	}
-	return web.HTML(page(rep, token))
+	return shell.Page(page(rep, token))
 }
 
 func pct(v float64) string {

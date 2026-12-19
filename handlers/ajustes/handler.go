@@ -63,7 +63,7 @@ func Show(r *web.Request) *web.Response {
 	if currentUser(r) == nil {
 		return web.Redirect("/login")
 	}
-	return web.HTML(page(r, "", ""))
+	return shell.Page(page(r, "", ""))
 }
 
 var settingFields = []struct {
@@ -97,7 +97,7 @@ func Save(r *web.Request) *web.Response {
 	for _, field := range settingFields {
 		setSetting(r, field.key, strings.TrimSpace(r.FormValue(field.key)))
 	}
-	return web.HTML(page(r, "", "Ajustes guardados."))
+	return shell.Page(page(r, "", "Ajustes guardados."))
 }
 
 func randomToken(prefix string, bytes int) string {
@@ -118,7 +118,7 @@ func CreateClientProfile(r *web.Request) *web.Response {
 	name := strings.TrimSpace(r.FormValue("name"))
 	prompt := r.FormValue("system_prompt")
 	if name == "" {
-		res := web.HTML(page(r, "El perfil de cliente necesita un nombre.", ""))
+		res := shell.Page(page(r, "El perfil de cliente necesita un nombre.", ""))
 		res.WithStatus(http.StatusBadRequest)
 		return res
 	}
@@ -134,7 +134,7 @@ func CreateClientProfile(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	notice := fmt.Sprintf("Perfil %s creado. Su key (se muestra una sola vez aquí): %s", name, key)
-	return web.HTML(page(r, "", notice))
+	return shell.Page(page(r, "", notice))
 }
 
 func ToggleClientProfile(r *web.Request) *web.Response {
@@ -144,7 +144,7 @@ func ToggleClientProfile(r *web.Request) *web.Response {
 	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	_, _ = db.From(r).ExecContext(r,
 		"UPDATE client_profiles SET enabled = 1 - enabled WHERE id = ?", id)
-	return web.HTML(page(r, "", "Perfil actualizado."))
+	return shell.Page(page(r, "", "Perfil actualizado."))
 }
 
 func RotateClientProfile(r *web.Request) *web.Response {
@@ -163,7 +163,7 @@ func RotateClientProfile(r *web.Request) *web.Response {
 		hashToken(key), encrypted, iv, tag, id); err != nil {
 		return web.Fail(err)
 	}
-	return web.HTML(page(r, "", "Key rotada (la anterior ya no sirve). Nueva key: "+key))
+	return shell.Page(page(r, "", "Key rotada (la anterior ya no sirve). Nueva key: "+key))
 }
 
 func CreateURLToken(r *web.Request) *web.Response {
@@ -182,7 +182,7 @@ func CreateURLToken(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	notice := fmt.Sprintf("Token creado (una sola vez): /v1/t/%s/chat/completions", token)
-	return web.HTML(page(r, "", notice))
+	return shell.Page(page(r, "", notice))
 }
 
 func RevokeURLToken(r *web.Request) *web.Response {
@@ -192,7 +192,7 @@ func RevokeURLToken(r *web.Request) *web.Response {
 	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	_, _ = db.From(r).ExecContext(r,
 		"UPDATE url_tokens SET revoked_at = datetime('now') WHERE id = ?", id)
-	return web.HTML(page(r, "", "Token revocado."))
+	return shell.Page(page(r, "", "Token revocado."))
 }
 
 const styleBlock = `<style>

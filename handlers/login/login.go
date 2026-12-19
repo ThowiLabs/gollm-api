@@ -20,6 +20,7 @@ import (
 
 	"app/internal/gollmauth"
 	"app/internal/icons"
+	"app/internal/shell"
 	"app/models"
 )
 
@@ -40,7 +41,7 @@ func Show(r *web.Request) *web.Response {
 			return auth.RedirectIntended("/panel")
 		}
 	}
-	return web.HTML(icons.Inline(page(r, "", "")))
+	return shell.Page(icons.Inline(page(r, "", "")))
 }
 
 // Store verifies username + password and starts a session. The
@@ -54,7 +55,7 @@ func Store(r *web.Request) *web.Response {
 	ip := r.IP()
 
 	if locked := limiter.LockedFor(email, ip); locked > 0 {
-		res := web.HTML(icons.Inline(page(r, email,
+		res := shell.Page(icons.Inline(page(r, email,
 			"Demasiados intentos fallidos. Inténtalo de nuevo en unos minutos.")))
 		res.WithStatus(http.StatusTooManyRequests)
 		res.WithHeader("Retry-After", strconv.Itoa(int(locked.Round(time.Second).Seconds())))
@@ -67,7 +68,7 @@ func Store(r *web.Request) *web.Response {
 	}
 	if user == nil {
 		limiter.RecordFailure(email, ip)
-		res := web.HTML(icons.Inline(page(r, email, "Las credenciales no coinciden con nuestros registros.")))
+		res := shell.Page(icons.Inline(page(r, email, "Las credenciales no coinciden con nuestros registros.")))
 		res.WithStatus(http.StatusUnauthorized)
 		return res
 	}

@@ -47,7 +47,7 @@ func Show(r *web.Request) *web.Response {
 	if user == nil {
 		return web.Redirect("/login")
 	}
-	return web.HTML(page(r, user, "", ""))
+	return shell.Page(page(r, user, "", ""))
 }
 
 // ChangePassword handles POST /cuenta/password.
@@ -60,7 +60,7 @@ func ChangePassword(r *web.Request) *web.Response {
 	next := r.FormValue("new_password")
 	confirm := r.FormValue("confirm_password")
 	fail := func(status int, msg string) *web.Response {
-		res := web.HTML(page(r, user, msg, ""))
+		res := shell.Page(page(r, user, msg, ""))
 		res.WithStatus(status)
 		return res
 	}
@@ -88,7 +88,7 @@ func ChangePassword(r *web.Request) *web.Response {
 	if len(next) < 8 {
 		msg += " Aviso: es corta (menos de 8 caracteres); en un VPS usa una larga."
 	}
-	return web.HTML(page(r, user, "", msg))
+	return shell.Page(page(r, user, "", msg))
 }
 
 const styleBlock = `<style>
