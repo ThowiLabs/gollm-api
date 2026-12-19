@@ -154,16 +154,22 @@ func TestPlaygroundRenameAndRenderSignedIn(t *testing.T) {
 
 func TestMsgActionsVisiblesEnReposo(t *testing.T) {
 	html := pageHTML
+	// Causa raíz de «invisibles» (2026-12-19): opacity .62 en reposo,
+	// icono 14px en color muted y borde casi negro. Deben verse sin
+	// hover: opacidad plena, texto claro, borde visible, 34px/17px.
 	for _, want := range []string{
-		".msg-actions{display:flex; gap:2px; margin-top:5px; padding:0 4px; opacity:.62;",
-		".row:hover .msg-actions, .msg-actions:focus-within{opacity:1}",
-		"background:var(--panel2); border:1px solid var(--line); color:var(--muted);",
+		".msg-actions{display:flex; gap:6px; margin-top:7px; padding:0 2px; opacity:1}",
+		"width:34px; height:34px; background:var(--panel2); border:1px solid var(--user-line); color:var(--text);",
+		".msg-actions .lucide{width:17px;height:17px}",
+		".msg-actions button:hover{color:var(--lime-ink); background:var(--lime);",
 	} {
 		if !strings.Contains(html, want) {
 			t.Fatalf("falta CSS de acciones visibles: %s", want)
 		}
 	}
-	if strings.Contains(html, ".msg-actions{display:flex; gap:2px; margin-top:5px; padding:0 4px; opacity:0;") {
-		t.Fatal("acciones invisibles en reposo")
+	for _, banned := range []string{"opacity:.62", ".msg-actions .lucide{width:14px"} {
+		if strings.Contains(html, banned) {
+			t.Fatalf("acciones tenues en reposo: %s", banned)
+		}
 	}
 }

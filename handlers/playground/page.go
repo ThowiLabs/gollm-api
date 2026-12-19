@@ -192,14 +192,14 @@ label{font-size:13px; color:var(--muted); display:flex; gap:7px; align-items:cen
 .bubble summary{cursor:pointer; color:var(--faint); font-size:12.5px; font-weight:600}
 .msg-col{display:flex; flex-direction:column; max-width:min(44rem,88%); min-width:0}
 .msg-col .bubble{max-width:100%}
-.msg-actions{display:flex; gap:2px; margin-top:5px; padding:0 4px; opacity:.62; transition:opacity .15s}
-.row:hover .msg-actions, .msg-actions:focus-within{opacity:1}
+.msg-actions{display:flex; gap:6px; margin-top:7px; padding:0 2px; opacity:1}
 .row.user .msg-actions{justify-content:flex-end}
 .msg-actions button{display:inline-flex; align-items:center; justify-content:center;
-  width:28px; height:28px; background:var(--panel2); border:1px solid var(--line); color:var(--muted);
-  border-radius:8px; padding:0; cursor:pointer}
-.msg-actions button:hover{color:var(--text); background:var(--panel2); border-color:var(--muted)}
-.msg-actions svg{width:16px; height:16px}
+  width:34px; height:34px; background:var(--panel2); border:1px solid var(--user-line); color:var(--text);
+  border-radius:9px; padding:0; cursor:pointer; box-shadow:0 2px 8px rgba(0,0,0,.35)}
+.msg-actions button:hover{color:var(--lime-ink); background:var(--lime); border-color:var(--lime)}
+.msg-actions button:focus-visible{outline:2px solid var(--lime); outline-offset:2px}
+.msg-actions svg{width:17px; height:17px}
 .editbox{width:min(34rem,80vw)}
 .editbox textarea{width:100%; box-sizing:border-box; background:transparent; color:var(--text);
   border:0; outline:none; padding:0; font:inherit; line-height:1.55;
@@ -261,7 +261,7 @@ label{font-size:13px; color:var(--muted); display:flex; gap:7px; align-items:cen
 .chip button:hover{color:var(--err-text);background:var(--err-bg)}
 .chip button .lucide{width:15px;height:15px}
 .codewrap .copy .lucide{width:13px;height:13px;vertical-align:-2px;margin-right:4px}
-.msg-actions .lucide{width:14px;height:14px}
+.msg-actions .lucide{width:17px;height:17px}
 #attachWarn{display:none;max-width:56rem;margin:0 auto 10px;padding:9px 13px;border-radius:11px;
   background:#2a2410;border:1px solid #5c4d16;color:#f5d67b;font-size:13.5px}
 #attachWarn.open{display:block}
