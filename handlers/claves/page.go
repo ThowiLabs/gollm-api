@@ -15,7 +15,7 @@ import (
 // page renders the grouped keys UI, server-side: cards per
 // platform (favicon, totals, healthy/broken counts), the
 // drill-down list for one platform, and the create/edit form.
-// Material Studio literal (shell); Lucide icons inline, platform
+// Material dark-lime like Datos/Uso; Lucide icons inline, platform
 // favicons from /assets/platforms, no CDN, no inline styles.
 func page(csrfToken string, groups []group, keys []keyRow, platform, crear, provider string) string {
 	var b strings.Builder
@@ -28,11 +28,12 @@ func page(csrfToken string, groups []group, keys []keyRow, platform, crear, prov
 	}
 	b.WriteString(`<!DOCTYPE html>
 <html lang="es"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">` + shell.ThemeInit + `
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>` + html.EscapeString(title) + ` · Claves API · GoLLM-API</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">` + styleBlock + shell.Style + `</head>
-<body class="gshell">` + shell.Sidebar("api-keys", csrfToken) + `<div class="main g-main">` + shell.Topbar("Claves API") + `<main class="content">
-<section class="hero"><div class="hero-copy"><div class="feature-icon"><i data-lucide="key-round"></i></div><div class="eyebrow">Proveedores</div><h1>Claves API</h1></div><div class="hero-actions"><button type="button" class="btn filled" id="crearBtn"><i data-lucide="plus"></i>Crear clave API</button></div></section>
+<body class="gshell">` + shell.Sidebar("api-keys", csrfToken) + `<div class="g-main"><main>
+<header class="top">` + shell.MenuButton + `<h1><i data-lucide="key-round"></i>Claves API</h1>
+<button type="button" class="btn" id="crearBtn"><i data-lucide="plus"></i>Crear clave API</button></header>
 `)
 	if platform == "" {
 		b.WriteString(mainView(groups))
@@ -587,18 +588,57 @@ func formView(crear, platform string) string {
 }
 
 const styleBlock = `<style>
-.grid{grid-template-columns:repeat(auto-fill,minmax(300px,1fr));margin:0 0 14px}
-.card{display:grid;gap:10px;align-content:start}
-.card-head{display:flex;gap:12px;align-items:center}
-.card-head.grande h2{margin:0;font-size:21px}
-.fav{border-radius:12px;background:var(--surface-container-lowest);object-fit:contain;flex:none;pointer-events:none}
-.counts{margin:0;font-size:13px;line-height:1.55}
-h3{margin:0}h3 a{color:var(--on-surface);text-decoration:none}h3 a:hover{color:var(--primary)}
-.sub a{display:inline-flex;align-items:center;gap:2px}
+:root{--bg:#0c0f0a;--card:#141a10;--card2:#1a2113;--border:#2a331f;--text:#e8f0dc;--muted:#9db08a;--lime:#a3e635;--danger:#f87171;--warn:#fbbf24}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:1080px;margin:0 auto;padding:24px;display:grid;gap:16px}
+.top{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.top h1{font-size:22px;margin:0;display:flex;align-items:center;gap:9px;flex:1}
+.top h1 svg{width:24px;height:24px;color:var(--lime)}
+h2{font-size:17px;margin:10px 0 0;display:flex;align-items:center;gap:8px}
+h3{font-size:15px;margin:0}h3 a{color:var(--text);text-decoration:none}h3 a:hover{color:var(--lime)}
+.sub{color:var(--muted);font-size:14px;margin:0;line-height:1.5}
+.sub a{color:var(--lime);text-decoration:none;display:inline-flex;align-items:center;gap:2px}
 .sub a svg{width:16px;height:16px}
+.muted{color:var(--muted);font-size:13px}.mono{font-family:ui-monospace,Consolas,monospace;font-size:12px;word-break:break-all}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px}
+.card{background:var(--card);border:1px solid var(--border);border-radius:16px;padding:16px;display:grid;gap:10px;align-content:start}
+.card.compact{padding:12px;background:var(--card2)}
+.card-head{display:flex;gap:12px;align-items:center}
+.card-head.grande h2{margin:0;font-size:20px}
+.fav{border-radius:8px;background:#fff;object-fit:contain;flex:none;pointer-events:none}
+.counts{margin:0;font-size:14px;line-height:1.55}
+.ok{color:var(--lime)}.warn{color:var(--warn)}.bad{color:var(--danger)}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.btn{background:var(--lime);color:#141a10;border:0;border-radius:999px;padding:9px 16px;font-weight:600;cursor:pointer;font-size:14px;display:inline-flex;gap:7px;align-items:center}
+.btn svg,.btn-ghost svg{width:16px;height:16px}
+.btn-ghost{background:transparent;color:var(--text);border:1px solid var(--border);border-radius:999px;padding:7px 13px;cursor:pointer;font-size:13px;display:inline-flex;gap:6px;align-items:center;text-decoration:none}
+.btn-ghost:hover{border-color:var(--lime);color:var(--lime)}
+.btn-ghost.danger{color:var(--danger)}.btn-ghost.danger:hover{border-color:var(--danger);color:var(--danger)}
+.btn-ghost:disabled{opacity:.5;cursor:wait}
+.buscador svg{width:18px;height:18px;color:var(--muted)}
+input,select{background:#0c0f0a;color:var(--text);border:1px solid var(--border);border-radius:10px;padding:9px 11px;font-size:14px;width:100%}
+.buscador input{max-width:420px}
+details{border:1px solid var(--border);border-radius:16px;padding:14px 16px;background:var(--card)}
+summary{cursor:pointer;font-weight:600;font-size:15px}
+details .grid{margin-top:14px}
+.tabla{overflow-x:auto;background:var(--card);border:1px solid var(--border);border-radius:16px;padding:6px 14px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;padding:9px 8px;border-bottom:1px solid var(--border);vertical-align:top}
+th{color:var(--muted);font-weight:600}
+.badge{border:1px solid var(--border);border-radius:999px;padding:2px 9px;font-size:12px;white-space:nowrap}
+.badge.ok{color:var(--lime);border-color:var(--lime)}
+.badge.warn{color:var(--warn);border-color:var(--warn)}
+.badge.bad{color:var(--danger);border-color:var(--danger)}
+.err{word-break:break-word}
 .acciones{flex-wrap:nowrap}
 .form{max-width:640px}
 .form form{display:grid;gap:12px}
-.form label,.field{display:grid;gap:6px;font-size:12px;color:var(--on-surface-variant);font-weight:650}
-.checkrow label{color:var(--on-surface);font-size:13px}
+.form label{display:grid;gap:6px;font-size:13px;color:var(--muted)}
+.checkrow{display:flex;align-items:center;gap:8px}
+.checkrow input{width:auto}
+.checkrow label{color:var(--text);font-size:14px}
+.field{display:grid;gap:6px;font-size:13px;color:var(--muted)}
+.out{white-space:pre-wrap;font-size:14px;color:var(--lime)}
+.out.error{color:var(--danger)}
+.oculto{display:none!important}
 </style>`

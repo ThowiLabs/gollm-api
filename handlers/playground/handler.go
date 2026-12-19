@@ -24,7 +24,6 @@ import (
 
 	"app/internal/llmapi"
 	"app/internal/playground"
-	"app/internal/shell"
 	"app/models"
 )
 
@@ -74,7 +73,7 @@ func Show(r *web.Request) *web.Response {
 	if r.HasSession() {
 		token = r.Session().Token()
 	}
-	return shell.Page(page(token))
+	return web.HTML(page(token))
 }
 
 // Models serves the model picker options.

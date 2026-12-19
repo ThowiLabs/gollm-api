@@ -47,7 +47,7 @@ func Show(r *web.Request) *web.Response {
 	if r.HasSession() {
 		token = r.Session().Token()
 	}
-	return shell.Page(page(rep, token))
+	return web.HTML(page(rep, token))
 }
 
 func pct(v float64) string {
@@ -145,10 +145,10 @@ func page(rep *analytics.Report, csrfToken string) string {
 	}
 	head := `<!DOCTYPE html>
 <html lang="es"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">` + shell.ThemeInit + `
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Uso · GoLLM-API</title>
-<link rel="icon" type="image/svg+xml" href="/favicon.svg">` + styleBlock + shell.Style + `</head><body class="gshell">` + shell.Sidebar("uso", csrfToken) + `<div class="main g-main">` + shell.Topbar("Uso") + `<main class="content">
-<section class="hero"><div class="hero-copy"><div class="feature-icon"><i data-lucide="activity"></i></div><div class="eyebrow">Sistema</div><h1>Uso</h1></div></section>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">` + styleBlock + shell.Style + `</head><body class="gshell">` + shell.Sidebar("uso", csrfToken) + `<div class="g-main"><main>
+<h1>` + shell.MenuButton + `<i data-lucide="activity"></i> Uso</h1>
 `
 	body := fmt.Sprintf(`<p class="sub">Peticiones registradas en <code>requests</code> (días UTC), últimos %d días.</p>
 <div class="tabs"><a class="tab%s" href="/uso?days=7">7 días</a><a class="tab%s" href="/uso?days=30">30 días</a></div>
