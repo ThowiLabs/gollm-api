@@ -29,6 +29,11 @@ type fakeStore struct {
 	attempts      []Attempt
 	cooldowns     int
 	cooldownUntil []int64
+	settings      map[string]string
+}
+
+func (f *fakeStore) Setting(_ context.Context, key string) (string, error) {
+	return f.settings[key], nil
 }
 
 func (f *fakeStore) UnifiedKey(context.Context) (string, error) { return f.unified, nil }

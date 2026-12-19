@@ -336,6 +336,36 @@ func (s *Service) Models(ctx context.Context) ([]ModelOption, error) {
 		}
 		prows.Close()
 	}
+	// auto:<provider> por provider con modelos enrutables y no
+	// desactivado, en el selector igual que en /v1/models.
+	disabled := map[string]bool{}
+	if drows, err := s.Q.QueryContext(ctx, "SELECT value FROM settings WHERE key = ?", llmapi.DisabledProvidersSetting); err == nil {
+		for drows.Next() {
+			var v string
+			if drows.Scan(&v) == nil {
+				disabled = llmapi.ParseDisabledProviders(v)
+			}
+		}
+		drows.Close()
+	}
+	providerSeen := map[string]bool{}
+	for _, id := range order {
+		opt := best[id].opt
+		pid := opt.Platform
+		autoID := "auto:" + opt.Platform
+		if opt.Platform == "custom" {
+			pid = "custom:" + opt.Provider
+			autoID = "auto:" + opt.Provider
+		}
+		if providerSeen[pid] || disabled[pid] {
+			continue
+		}
+		providerSeen[pid] = true
+		out = append(out, ModelOption{
+			ID: autoID, DisplayName: "Auto · " + opt.Provider + " (solo este provider)",
+			Platform: opt.Platform, Provider: opt.Provider, HasKey: true,
+		})
+	}
 	opts := make([]ModelOption, 0, len(order))
 	for _, id := range order {
 		opts = append(opts, best[id].opt)

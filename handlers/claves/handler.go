@@ -152,13 +152,16 @@ type group struct {
 	// EditKey: primera clave del provider custom, para el botón
 	// «Editar provider» de la tarjeta (nombre visible/URL/etiqueta).
 	EditKey *keyRow `json:"-"`
+	// ProviderID/Disabled: interruptor del provider (§52).
+	ProviderID string `json:"providerId,omitempty"`
+	Disabled   bool   `json:"disabled,omitempty"`
 }
 
 // groupKeys aggregates keys per platform. Platforms with keys come
 // first (most keys first, then name); empty platforms follow in
 // registry order so they do not bury the configured ones — Google
 // AI Studio included, with its create button, before any key.
-func groupKeys(keys []keyRow) []group {
+func groupKeys(keys []keyRow, disabled ...map[string]bool) []group {
 	byPlatform := map[string]*group{}
 	reasons := map[string]map[string]int{}
 	var order []string
@@ -216,6 +219,17 @@ func groupKeys(keys []keyRow) []group {
 			}
 			reasons[rkey][reason]++
 		}
+	}
+	var dis map[string]bool
+	if len(disabled) > 0 {
+		dis = disabled[0]
+	}
+	for _, g := range byPlatform {
+		g.ProviderID = g.Platform
+		if g.Provider != "" {
+			g.ProviderID = "custom:" + g.Provider
+		}
+		g.Disabled = dis[g.ProviderID]
 	}
 	out := make([]group, 0, len(order))
 	for _, platform := range order {
@@ -338,7 +352,12 @@ func Show(r *web.Request) *web.Response {
 	// llevaba Cache-Control ni ETag; una pestaña o caché vieja
 	// hacía parecer que las correcciones del selector no se
 	// aplicaban. Esta página es de sesión: nunca se cachea.
-	res := web.HTML(page(token, groupKeys(keys), keys, platform, crear, provider))
+	disabled := map[string]bool{}
+	var rawDisabled string
+	if err := db.From(r).QueryRowContext(r, "SELECT value FROM settings WHERE key = ?", llmapi.DisabledProvidersSetting).Scan(&rawDisabled); err == nil {
+		disabled = llmapi.ParseDisabledProviders(rawDisabled)
+	}
+	res := web.HTML(page(token, groupKeys(keys, disabled), keys, platform, crear, provider))
 	res.WithHeader("Cache-Control", "no-store")
 	return res
 }
@@ -608,4 +627,41 @@ func Probe(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	return web.JSON(map[string]any{"ok": true, "id": id, "status": verdict.Status, "error": verdict.Error})
+}
+
+// ToggleProvider activa/desactiva un provider entero para auto
+// (§52): guarda la lista en settings, sin tocar keys ni modelos.
+func ToggleProvider(r *web.Request) *web.Response {
+	if errRes := requireUser(r); errRes != nil {
+		return errRes
+	}
+	var in struct {
+		Provider string `json:"provider"`
+		Disabled bool   `json:"disabled"`
+	}
+	raw, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if json.Unmarshal(raw, &in) != nil || strings.TrimSpace(in.Provider) == "" {
+		return jsonError(http.StatusBadRequest, "Falta el provider.")
+	}
+	provider := strings.TrimSpace(in.Provider)
+	var current string
+	_ = db.From(r).QueryRowContext(r, "SELECT value FROM settings WHERE key = ?", llmapi.DisabledProvidersSetting).Scan(&current)
+	disabled := llmapi.ParseDisabledProviders(current)
+	if in.Disabled {
+		disabled[provider] = true
+	} else {
+		delete(disabled, provider)
+	}
+	list := make([]string, 0, len(disabled))
+	for id := range disabled {
+		list = append(list, id)
+	}
+	sort.Strings(list)
+	enc, _ := json.Marshal(list)
+	if _, err := db.From(r).ExecContext(r,
+		"INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+		llmapi.DisabledProvidersSetting, string(enc)); err != nil {
+		return web.Fail(err)
+	}
+	return web.JSON(map[string]any{"provider": provider, "disabled": in.Disabled})
 }

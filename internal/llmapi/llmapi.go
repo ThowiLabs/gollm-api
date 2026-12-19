@@ -205,6 +205,9 @@ type Key struct {
 	// ModelScope is api_keys.model_scope_json: when non-empty,
 	// the key only serves the listed model ids.
 	ModelScope string
+	// GroupLabel es api_keys.group_label: nombre visible del
+	// provider custom distinto.
+	GroupLabel string
 }
 
 // Attempt is one upstream try, recorded in the original requests
@@ -518,6 +521,24 @@ func (s *Service) ModelsBody(ctx context.Context) ([]byte, error) {
 			}
 		}
 	}
+	// auto:<provider>: un modelo virtual por provider con
+	// modelos disponibles y no desactivado, en la lista de
+	// modelos (no un endpoint aparte). Enruta solo dentro de
+	// ese provider. Si un perfil se llama igual que un
+	// provider, gana el provider (documentado §52).
+	disabled := s.disabledProviders(ctx)
+	providerSeen := map[string]bool{}
+	for _, m := range models {
+		if !available[m.DBID] || providerSeen[m.Platform] || disabled[m.Platform] {
+			continue
+		}
+		providerSeen[m.Platform] = true
+		name := m.Platform
+		if p, ok := Platforms[m.Platform]; ok {
+			name = p.Name
+		}
+		data = append(data, virtual("auto:"+m.Platform, "Auto · "+name+" (solo este provider)", autoCtx))
+	}
 	seen := map[string]bool{}
 	for _, d := range data {
 		seen[d["id"].(string)] = true
@@ -678,6 +699,9 @@ func (s *Service) chatOnce(ctx context.Context, raw []byte) Result {
 	if !isAuto {
 		stickyScope = req.Model
 	}
+	providerAuto := "" // auto:<provider> oficial
+	customAuto := ""   // auto:<nombre visible custom>
+	disabled := s.disabledProviders(ctx)
 	if req.Model == "auto" || strings.HasPrefix(req.Model, "auto:") {
 		profileName := strings.TrimSpace(strings.TrimPrefix(req.Model, "auto:"))
 		if req.Model == "auto" {
@@ -685,6 +709,32 @@ func (s *Service) chatOnce(ctx context.Context, raw []byte) Result {
 		}
 		stickyScope = profileName
 		if profileName != "" {
+			if _, isPlatform := Platforms[profileName]; isPlatform {
+				providerAuto = profileName
+			}
+		}
+		if providerAuto != "" {
+			if disabled[providerAuto] {
+				return Result{Status: 503, Body: ErrorBody("el provider "+providerAuto+" está desactivado en Claves API; actívalo para usar auto:"+providerAuto, "server_error", "provider_disabled")}
+			}
+			auto, err := s.Store.AutoModels(ctx)
+			if err != nil {
+				return Result{Status: 500, Body: ErrorBody(err.Error(), "server_error", "store_error")}
+			}
+			favoriteIDs, err := s.Store.FavoriteIDs(ctx)
+			if err != nil {
+				return Result{Status: 500, Body: ErrorBody(err.Error(), "server_error", "store_error")}
+			}
+			mine := auto[:0:0]
+			for _, m := range auto {
+				if m.Platform == providerAuto {
+					mine = append(mine, m)
+				}
+			}
+			now := s.now()
+			candidates = OrderAutoChain(mine, favoriteIDs,
+				func(id int64) float64 { return ModelPenalty(id, now) })
+		} else if profileName != "" {
 			// auto:<profile> walks that profile's chain; favorites
 			// do not reorder a profile. The profile's keyword rule
 			// filters candidates and its routing_strategy orders
@@ -693,40 +743,62 @@ func (s *Service) chatOnce(ctx context.Context, raw []byte) Result {
 			// bandit scoring over measured stats.
 			ps, ok := s.Store.(ProfileStore)
 			if !ok {
-				return Result{Status: 501, Body: ErrorBody("profiles are not available in this store", "server_error", "profiles_unavailable")}
-			}
-			if pcs, ok := s.Store.(ProfileChainStore); ok {
-				chain, found, err := pcs.ProfileChain(ctx, profileName)
-				if err != nil {
-					return Result{Status: 500, Body: ErrorBody(err.Error(), "server_error", "store_error")}
+				customAuto = profileName
+				if auto, aerr := s.Store.AutoModels(ctx); aerr == nil {
+					for _, m := range auto {
+						if m.Platform == "custom" {
+							candidates = append(candidates, m)
+						}
+					}
 				}
-				if !found {
-					return Result{Status: 404, Body: ErrorBody(fmt.Sprintf("el perfil %q no existe; créalo en el panel (Perfiles)", profileName), "invalid_request_error", "profile_not_found")}
-				}
-				candidates = FilterByKeywords(chain.Models, chain.IncludeKeywords, chain.ExcludeKeywords)
-				if len(chain.Models) > 0 && len(candidates) == 0 {
-					return Result{Status: 503, Body: ErrorBody(
-						"ningún modelo del perfil "+profileName+" pasa su regla de keywords (include/exclude); revísala en Perfiles",
-						"server_error", "profile_keywords_empty")}
-				}
-				var stats map[int64]ModelStats
-				if _, scored := routingPresets[strings.ToLower(strings.TrimSpace(chain.Strategy))]; scored {
-					// A stats failure degrades to unmeasured priors,
-					// never to a failed request.
-					stats, _ = pcs.RoutingStats(ctx, candidates)
-				}
-				now := s.now()
-				candidates = OrderProfileChain(candidates, chain.Strategy, stats,
-					func(id int64) float64 { return ModelPenalty(id, now) }, s.SampleBeta)
 			} else {
-				chain, found, err := ps.ProfileModels(ctx, profileName)
-				if err != nil {
-					return Result{Status: 500, Body: ErrorBody(err.Error(), "server_error", "store_error")}
+				if pcs, ok := s.Store.(ProfileChainStore); ok {
+					chain, found, err := pcs.ProfileChain(ctx, profileName)
+					if err != nil {
+						return Result{Status: 500, Body: ErrorBody(err.Error(), "server_error", "store_error")}
+					}
+					if !found {
+						customAuto = profileName
+						if auto, aerr := s.Store.AutoModels(ctx); aerr == nil {
+							for _, m := range auto {
+								if m.Platform == "custom" {
+									candidates = append(candidates, m)
+								}
+							}
+						}
+					}
+					candidates = FilterByKeywords(chain.Models, chain.IncludeKeywords, chain.ExcludeKeywords)
+					if len(chain.Models) > 0 && len(candidates) == 0 {
+						return Result{Status: 503, Body: ErrorBody(
+							"ningún modelo del perfil "+profileName+" pasa su regla de keywords (include/exclude); revísala en Perfiles",
+							"server_error", "profile_keywords_empty")}
+					}
+					var stats map[int64]ModelStats
+					if _, scored := routingPresets[strings.ToLower(strings.TrimSpace(chain.Strategy))]; scored {
+						// A stats failure degrades to unmeasured priors,
+						// never to a failed request.
+						stats, _ = pcs.RoutingStats(ctx, candidates)
+					}
+					now := s.now()
+					candidates = OrderProfileChain(candidates, chain.Strategy, stats,
+						func(id int64) float64 { return ModelPenalty(id, now) }, s.SampleBeta)
+				} else {
+					chain, found, err := ps.ProfileModels(ctx, profileName)
+					if err != nil {
+						return Result{Status: 500, Body: ErrorBody(err.Error(), "server_error", "store_error")}
+					}
+					if !found {
+						customAuto = profileName
+						if auto, aerr := s.Store.AutoModels(ctx); aerr == nil {
+							for _, m := range auto {
+								if m.Platform == "custom" {
+									candidates = append(candidates, m)
+								}
+							}
+						}
+					}
+					candidates = chain
 				}
-				if !found {
-					return Result{Status: 404, Body: ErrorBody(fmt.Sprintf("el perfil %q no existe; créalo en el panel (Perfiles)", profileName), "invalid_request_error", "profile_not_found")}
-				}
-				candidates = chain
 			}
 		} else {
 			auto, err := s.Store.AutoModels(ctx)
@@ -766,13 +838,36 @@ func (s *Service) chatOnce(ctx context.Context, raw []byte) Result {
 			if err != nil {
 				return Result{Status: 500, Body: ErrorBody(err.Error(), "server_error", "store_error")}
 			}
-			if usable := keysForModel(s.usableKeys(keys), m); len(usable) > 0 {
+			usable := keysForModel(s.usableKeys(keys), m)
+			kept := usable[:0:0]
+			for _, k := range usable {
+				if disabled[providerIDForKey(k)] {
+					continue
+				}
+				if customAuto != "" && VisibleProviderName(k.Platform, k.Label, k.GroupLabel, func() string {
+					if k.BaseURL != nil {
+						return *k.BaseURL
+					}
+					return ""
+				}()) != customAuto {
+					continue
+				}
+				kept = append(kept, k)
+			}
+			if len(kept) > 0 {
+				usable = kept
 				prefetched[m.DBID] = usable
 				routable = append(routable, m)
 			}
 		}
 		candidates = routable
 		if len(candidates) == 0 {
+			if customAuto != "" && disabled["custom:"+customAuto] {
+				return Result{Status: 503, Body: ErrorBody("el provider "+customAuto+" está desactivado en Claves API", "server_error", "provider_disabled")}
+			}
+			if customAuto != "" {
+				return Result{Status: 404, Body: ErrorBody("el perfil o provider \""+customAuto+"\" no existe; créalo en Perfiles o revisa el nombre del provider", "invalid_request_error", "profile_not_found")}
+			}
 			scope := "auto"
 			if profileName != "" {
 				scope = "el perfil " + profileName

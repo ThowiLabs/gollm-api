@@ -110,7 +110,7 @@ func (DBStore) FavoriteIDs(ctx context.Context) ([]int64, error) {
 // keys, oldest first, skipping keys in cooldown for this model.
 func (DBStore) KeysFor(ctx context.Context, model Model) ([]Key, error) {
 	nowMs := time.Now().UnixMilli()
-	cols := "k.id, k.platform, k.label, k.encrypted_key, k.iv, k.auth_tag, k.base_url, k.monthly_request_cap, k.monthly_token_cap, k.status, k.model_scope_json"
+	cols := "k.id, k.platform, k.label, COALESCE(k.group_label,''), k.encrypted_key, k.iv, k.auth_tag, k.base_url, k.monthly_request_cap, k.monthly_token_cap, k.status, k.model_scope_json"
 	cooldown := `
 		  AND NOT EXISTS (
 			SELECT 1 FROM rate_limit_cooldowns c
@@ -141,7 +141,7 @@ func (DBStore) KeysFor(ctx context.Context, model Model) ([]Key, error) {
 	for rows.Next() {
 		var k Key
 		var baseURL, scope sql.NullString
-		if err := rows.Scan(&k.ID, &k.Platform, &k.Label, &k.EncryptedKey, &k.IV, &k.AuthTag, &baseURL, &k.MonthlyRequestCap, &k.MonthlyTokenCap, &k.Status, &scope); err != nil {
+		if err := rows.Scan(&k.ID, &k.Platform, &k.Label, &k.GroupLabel, &k.EncryptedKey, &k.IV, &k.AuthTag, &baseURL, &k.MonthlyRequestCap, &k.MonthlyTokenCap, &k.Status, &scope); err != nil {
 			return nil, err
 		}
 		if baseURL.Valid {

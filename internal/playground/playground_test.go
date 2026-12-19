@@ -206,14 +206,14 @@ func TestModelsPicker(t *testing.T) {
 	}
 	// Solo auto + modelos realmente enrutables: groq sin key
 	// usable no sale; el custom sale con su nombre visible.
-	if len(options) != 3 || options[0].ID != "auto" {
+	if len(options) != 5 || options[0].ID != "auto" || options[1].ID != "auto:api.numes.ai" || options[2].ID != "auto:tokenharbor" {
 		t.Fatalf("options %+v", options)
 	}
-	if options[1].ID != "deepseek-v4-flash:free" || !options[1].Favorite || !options[1].HasKey {
-		t.Fatalf("favorite option %+v", options[1])
+	if options[3].ID != "deepseek-v4-flash:free" || !options[3].Favorite || !options[3].HasKey {
+		t.Fatalf("favorite option %+v", options[3])
 	}
-	if options[2].ID != "deepseek/deepseek-v4.1-flash:free" || options[2].Provider != "api.numes.ai" || !options[2].HasKey {
-		t.Fatalf("custom option %+v", options[2])
+	if options[4].ID != "deepseek/deepseek-v4.1-flash:free" || options[4].Provider != "api.numes.ai" || !options[4].HasKey {
+		t.Fatalf("custom option %+v", options[4])
 	}
 }
 

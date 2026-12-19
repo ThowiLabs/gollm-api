@@ -140,6 +140,7 @@ func Web(route *routing.Router, cfg *config.Config) {
 	cl.Get("", claves.Show).Name("claves-api")
 	cl.Get("/{platform}", claves.Show)
 	cl.Post("/keys", claves.Create)
+	cl.Post("/provider/toggle", claves.ToggleProvider)
 	cl.Put("/keys/{id}", claves.Update)
 	cl.Delete("/keys/{id}", claves.Delete)
 	cl.Post("/keys/{id}/probar", claves.Probe)

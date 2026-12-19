@@ -81,9 +81,10 @@ func (s *Service) availableModels(ctx context.Context, models []Model) []Model {
 	if err != nil || len(platforms) == 0 {
 		return models
 	}
+	disabled := s.disabledProviders(ctx)
 	out := make([]Model, 0, len(models))
 	for _, m := range models {
-		if platforms[m.Platform] {
+		if platforms[m.Platform] && !disabled[m.Platform] {
 			out = append(out, m)
 		}
 	}

@@ -4114,3 +4114,12 @@ su veredicto visual, sin tocar routing ni datos.
 - Corrección: iconos star, arrow-up, arrow-down (y file-text/file-type de playground) añadidos al mapa Lucide embebido; favorito activo con estrella rellena amarilla y fondo.
 - Auditoría permanente TestTodosLosIconosUsadosExisten: escanea handlers y shell, extrae todo nombre data-lucide y de heading, y exige SVG con cuerpo. Ningún otro nombre usado faltaba.
 
+
+## §52 Desactivar provider, auto por provider y buscador del selector
+
+- Interruptor por provider en Claves API (tarjeta y drill-down): lista guardada en settings `gollm_disabled_providers` (plataforma o `custom:<nombre visible>`), sin tablas nuevas. Desactivado no entra en `auto` general ni perfiles; su `auto:<provider>` responde 503 `provider_disabled`; el modelo exacto sigue si se pide por nombre.
+- `auto:<provider>` es un modelo virtual en la lista de modelos (`GET /v1/models`) y en el selector del playground, no un endpoint aparte: enruta solo dentro de ese provider, mejor primero (orden auto + favoritos), failover entre sus keys/modelos, respeta desactivado/saturación/cuota. Custom usa su nombre visible (`auto:api.numes.ai`). Si un perfil se llama igual que un provider oficial, gana el provider.
+- Buscador en el selector de modelo del playground: escribir filtra modelos y providers en vivo, la opción elegida queda visible.
+- Corrección (mismo día, amend de esta ronda): el buscador reventaba al cargar con `g.options is not iterable` porque un `<optgroup>` no tiene propiedad `.options` (eso es del `<select>`); `filtrarModelos` itera ahora los `<option>` hijos del grupo. Test de regresión `TestFiltrarModelosOptgroupSinOptions`.
+- Corrección de diseño (mismo día, amend): el buscador no va al lado del select en la barra; el selector es un dropdown propio y el buscador vive dentro del panel al abrirlo, con grupos por provider, auto/auto:<provider> primero y favicons. El <select> oculto queda solo como estado. Elegir cierra y devuelve el foco al composer; Escape/clic fuera cierra.
+- Foco del composer (mismo día, amend): tras adjuntar archivo (seleccionar, arrastrar o pegar) el foco vuelve al chat sin clic directo, y escribir sin foco en otro campo va al composer como ChatGPT, sin robar foco del buscador de modelo, Ajustes ni edición de mensaje.

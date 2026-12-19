@@ -142,7 +142,28 @@ select,input[type=number]{
   border-radius:10px; padding:8px 10px; font:inherit; font-size:14px;
 }
 select:hover,input[type=number]:hover{border-color:#33402c}
-#model{max-width:30rem; flex:1; min-width:12rem}
+.model-picker{position:relative; flex:1; min-width:12rem; max-width:30rem}
+#modelBtn{width:100%; display:flex; align-items:center; gap:8px; text-align:left;
+  background:var(--panel2); color:var(--text); border:1px solid var(--line);
+  border-radius:10px; padding:8px 10px; font:inherit; font-size:14px}
+#modelBtn:hover{border-color:#33402c}
+#modelBtnLabel{flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+#modelBtn .lucide{width:16px; height:16px; flex:none; color:var(--muted)}
+#modelPanel{position:absolute; top:calc(100% + 6px); left:0; z-index:60;
+  width:min(26rem,90vw); background:var(--panel); border:1px solid var(--line);
+  border-radius:14px; box-shadow:0 24px 70px rgba(0,0,0,.55); padding:10px}
+#modelSearch{width:100%; box-sizing:border-box; background:var(--panel2); color:var(--text);
+  border:1px solid var(--line); border-radius:10px; padding:9px 11px; font:inherit; font-size:14px}
+#modelList{margin-top:8px; max-height:22rem; overflow-y:auto; scrollbar-width:thin}
+.model-group{padding:8px 8px 4px; font-size:11.5px; font-weight:700; letter-spacing:.06em;
+  text-transform:uppercase; color:var(--faint)}
+.model-item{width:100%; display:flex; align-items:center; gap:8px; text-align:left;
+  background:transparent; border:0; border-radius:9px; padding:8px; color:var(--text); font-size:13.5px}
+.model-item:hover:not(:disabled){background:var(--panel2)}
+.model-item.selected{background:var(--user); color:var(--lime)}
+.model-item:disabled{opacity:.45; cursor:not-allowed}
+.model-item .lbl{flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.model-empty{padding:12px 8px; color:var(--muted); font-size:13.5px}
 /* Favicon del provider (embebido, /assets/platforms/): chip claro
    para que las marcas negras se vean sobre el fondo oscuro. */
 .picon{width:18px; height:18px; border-radius:4px; background:#f4f4f0;
@@ -424,8 +445,18 @@ label{font-size:13px; color:var(--muted); display:flex; gap:7px; align-items:cen
   <div class="toolbar">
     <button class="ghost" id="sideBtn" type="button" title="Ocultar menú" aria-label="Ocultar o mostrar el menú" aria-expanded="true" aria-controls="side"><svg class="lucide lucide-panel-left" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></svg></button>
     <span class="title">Playground</span>
-    <img id="modelIcon" class="picon" alt="" width="22" height="22" hidden>
-    <select id="model" title="Modelo"></select>
+    <div class="model-picker" id="modelPicker">
+      <button type="button" id="modelBtn" aria-haspopup="listbox" aria-expanded="false" aria-controls="modelPanel" title="Modelo">
+        <img id="modelIcon" class="picon" alt="" width="22" height="22" hidden>
+        <span id="modelBtnLabel">Auto</span>
+        <svg class="lucide lucide-chevron-down" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+      </button>
+      <div id="modelPanel" hidden>
+        <input type="search" id="modelSearch" placeholder="Buscar modelo o provider…" aria-label="Buscar modelo o provider" autocomplete="off" data-bwignore="true" data-lpignore="true">
+        <div id="modelList" role="listbox" aria-label="Modelos"></div>
+      </div>
+      <select id="model" title="Modelo" hidden aria-hidden="true" tabindex="-1"></select>
+    </div>
     <button class="ghost" id="settingsBtn" type="button" title="Ajustes de la conversación"><svg class="lucide lucide-sliders-horizontal" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 5H3"/><path d="M12 19H3"/><path d="M14 3v4"/><path d="M16 17v4"/><path d="M21 12h-9"/><path d="M21 19h-5"/><path d="M21 5h-7"/><path d="M8 10v4"/><path d="M8 12H3"/></svg> Ajustes<span class="dot" aria-hidden="true"></span></button>
   </div>
   <div id="settingsOverlay" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
@@ -503,9 +534,8 @@ function refreshSettingsDot(){
 } // {kind:"image",name,size,dataUrl} | {kind:"file",name,size,text} | {kind:"pdf",name,size,data}
 const modelVision = new Map();
 const modelPlatform = new Map(); // id del modelo -> plataforma (favicon del picker)
-// El select nativo no admite imágenes en las opciones: el favicon
-// del modelo elegido va junto al picker, y en la meta de cada
-// respuesta junto al provider que sirvió.
+const modelLabels = new Map(); // id del modelo -> etiqueta del botón
+let allModels = [];
 function platformIcon(platform, cls) {
   const img = document.createElement("img");
   img.className = "picon" + (cls ? " " + cls : "");
@@ -519,6 +549,7 @@ function updateModelIcon() {
   const icon = $("modelIcon");
   if (platform) { icon.src = "/assets/platforms/" + encodeURIComponent(platform); icon.hidden = false; }
   else icon.hidden = true; // auto: aún no hay provider
+  $("modelBtnLabel").textContent = modelLabels.get($("model").value) || $("model").value || "Auto";
 }
 const MAX_IMAGE_BYTES = 1200000, MAX_TEXT_BYTES = 100000, MAX_PDF_BYTES = 10485760;
 
@@ -533,16 +564,11 @@ async function api(path, opts) {
 async function loadModels() {
   const res = await api("/playground/models");
   const data = await res.json();
+  allModels = data.models || [];
   const sel = $("model");
   sel.innerHTML = "";
-  const groups = new Map();
-  for (const m of data.models) {
-    const key = m.id === "auto" ? "" : (m.favorite ? "★ Favoritos" : (m.provider || m.platform));
-    if (!groups.has(key)) {
-      const g = key ? document.createElement("optgroup") : sel;
-      if (key) { g.label = key; sel.appendChild(g); }
-      groups.set(key, g);
-    }
+  modelLabels.clear();
+  for (const m of allModels) {
     const o = document.createElement("option");
     o.value = m.id;
     let label = (m.favorite ? "★ " : "") + m.displayName;
@@ -551,15 +577,120 @@ async function loadModels() {
     if (m.vision) label += " · visión";
     if (!m.hasKey && !m.id.startsWith("auto")) { label += " (sin key)"; o.disabled = true; }
     o.textContent = label;
+    modelLabels.set(m.id, label);
     modelVision.set(m.id, !!m.vision);
     if (m.platform && !m.id.startsWith("auto")) modelPlatform.set(m.id, m.platform);
-    groups.get(key).appendChild(o);
+    sel.appendChild(o);
   }
   const saved = localStorage.getItem("playground.model");
   if (saved && [...sel.options].some(o => o.value === saved && !o.disabled)) sel.value = saved;
   else sel.value = "auto";
+  renderModelList();
   updateModelIcon();
+  filtrarModelos();
 }
+// dropdown-modelo:inicio
+// Selector propio: el buscador vive DENTRO del panel que se abre
+// (antes era un input al lado del select en la barra, mal diseño
+// según el dueño). El <select> oculto queda solo como estado:
+// todo el código sigue leyendo $("model").value.
+function renderModelList() {
+  const list = $("modelList");
+  list.innerHTML = "";
+  const autos = allModels.filter(m => m.id.startsWith("auto"));
+  const resto = allModels.filter(m => !m.id.startsWith("auto"));
+  const groups = new Map();
+  if (autos.length) groups.set("Auto", autos);
+  for (const m of resto) {
+    const key = m.favorite ? "★ Favoritos" : (m.provider || m.platform);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(m);
+  }
+  for (const [key, items] of groups) {
+    const head = document.createElement("div");
+    head.className = "model-group";
+    head.textContent = key;
+    list.appendChild(head);
+    for (const m of items) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "model-item" + (m.id === $("model").value ? " selected" : "");
+      btn.dataset.value = m.id;
+      btn.dataset.search = ((modelLabels.get(m.id) || m.id) + " " + m.id + " " + (m.provider || "") + " " + (m.platform || "")).toLowerCase();
+      btn.setAttribute("role", "option");
+      btn.setAttribute("aria-selected", m.id === $("model").value ? "true" : "false");
+      if (!m.hasKey && !m.id.startsWith("auto")) btn.disabled = true;
+      if (m.platform && !m.id.startsWith("auto")) btn.appendChild(platformIcon(m.platform));
+      const lbl = document.createElement("span");
+      lbl.className = "lbl";
+      lbl.textContent = modelLabels.get(m.id) || m.id;
+      btn.appendChild(lbl);
+      btn.addEventListener("click", () => chooseModel(m.id));
+      list.appendChild(btn);
+    }
+  }
+  const empty = document.createElement("div");
+  empty.className = "model-empty";
+  empty.id = "modelEmpty";
+  empty.textContent = "Sin modelos que coincidan.";
+  empty.hidden = true;
+  list.appendChild(empty);
+}
+function filtrarModelos() {
+  const q = ($("modelSearch").value || "").trim().toLowerCase();
+  let visibles = 0;
+  for (const item of $("modelList").querySelectorAll(".model-item")) {
+    item.hidden = q !== "" && !item.dataset.search.includes(q);
+    if (!item.hidden) visibles++;
+  }
+  for (const head of $("modelList").querySelectorAll(".model-group")) {
+    let n = head.nextElementSibling, alguno = false;
+    while (n && !n.classList.contains("model-group")) {
+      if (n.classList.contains("model-item") && !n.hidden) alguno = true;
+      n = n.nextElementSibling;
+    }
+    head.hidden = !alguno;
+  }
+  const empty = $("modelEmpty");
+  if (empty) empty.hidden = visibles > 0;
+}
+function openModelPanel() {
+  $("modelPanel").hidden = false;
+  $("modelBtn").setAttribute("aria-expanded", "true");
+  $("modelSearch").value = "";
+  filtrarModelos();
+  $("modelSearch").focus();
+}
+function closeModelPanel() {
+  $("modelPanel").hidden = true;
+  $("modelBtn").setAttribute("aria-expanded", "false");
+}
+function chooseModel(id) {
+  $("model").value = id;
+  $("model").dispatchEvent(new Event("change"));
+  renderModelList();
+  updateModelIcon();
+  closeModelPanel();
+  $("input").focus();
+}
+$("modelBtn").addEventListener("click", () => {
+  if ($("modelPanel").hidden) openModelPanel(); else closeModelPanel();
+});
+$("modelSearch").addEventListener("input", filtrarModelos);
+$("modelSearch").addEventListener("keydown", ev => {
+  if (ev.key === "Enter") {
+    ev.preventDefault();
+    const first = [...$("modelList").querySelectorAll(".model-item")].find(i => !i.hidden && !i.disabled);
+    if (first) chooseModel(first.dataset.value);
+  }
+});
+document.addEventListener("click", ev => {
+  if (!$("modelPanel").hidden && !$("modelPicker").contains(ev.target)) closeModelPanel();
+});
+document.addEventListener("keydown", ev => {
+  if (ev.key === "Escape" && !$("modelPanel").hidden) { closeModelPanel(); $("modelBtn").focus(); }
+});
+// dropdown-modelo:fin
 
 function scrollChat() {
   const chat = $("chat");
@@ -816,6 +947,28 @@ $("input").addEventListener("input", growInput);
 $("input").addEventListener("keydown", ev => {
   if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); $("composer").requestSubmit(); }
 });
+// foco-composer:inicio
+// Escribir sin foco en otro campo va al chat, como ChatGPT. No
+// roba foco del buscador de modelo, Ajustes ni edición de
+// mensaje: esos son input/textarea y quedan excluidos, igual que
+// cualquier campo editable o diálogo abierto.
+document.addEventListener("keydown", ev => {
+  if (ev.key.length !== 1 || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  const t = ev.target;
+  if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
+  if (ev.key === " " && t && t.closest && t.closest("button,a")) return;
+  if ($("settingsOverlay").classList.contains("open")) return;
+  if (!$("modelPanel").hidden) return;
+  ev.preventDefault();
+  const input = $("input");
+  input.focus();
+  const ini = input.selectionStart == null ? input.value.length : input.selectionStart;
+  const fin = input.selectionEnd == null ? ini : input.selectionEnd;
+  input.value = input.value.slice(0, ini) + ev.key + input.value.slice(fin);
+  input.selectionStart = input.selectionEnd = ini + 1;
+  input.dispatchEvent(new Event("input"));
+});
+// foco-composer:fin
 
 
 function fmtSize(n){ return n < 1024 ? n + " B" : n < 1048576 ? Math.round(n/1024) + " KB" : (n/1048576).toFixed(1) + " MB"; }
@@ -943,10 +1096,14 @@ async function addFiles(fileList) {
     }
   }
   renderChips();
+  // Tras adjuntar (seleccionar/arrastrar/pegar) el foco vuelve al
+  // composer: escribir no debe exigir un clic directo en el chat.
+  $("input").focus();
 }
 
 $("attachBtn").onclick = () => $("fileInput").click();
 $("fileInput").onchange = ev => { addFiles(ev.target.files); ev.target.value = ""; };
+$("fileInput").addEventListener("cancel", () => $("input").focus());
 document.addEventListener("paste", ev => {
   const files = [...(ev.clipboardData ? ev.clipboardData.files : [])];
   if (files.length) { ev.preventDefault(); addFiles(files); }

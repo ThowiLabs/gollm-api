@@ -339,6 +339,17 @@ document.querySelectorAll("button[data-modelos]").forEach(el => {
     el.disabled = false;
   });
 });
+document.querySelectorAll("button[data-toggle-provider]").forEach(el => {
+  el.addEventListener("click", async () => {
+    el.disabled = true;
+    try {
+      const data = await apiJSON("/claves-api/provider/toggle", {method: "POST",
+        body: JSON.stringify({provider: el.dataset.toggleProvider, disabled: el.dataset.disabled === "1"})});
+      show(data.disabled ? "Provider desactivado: ya no entra en auto." : "Provider activado en auto.");
+      setTimeout(() => location.reload(), 700);
+    } catch (e) { show(e.message, true); el.disabled = false; }
+  });
+});
 const buscador = $("buscar");
 if (buscador) {
   buscador.addEventListener("input", () => {
@@ -360,6 +371,13 @@ if (crearInicial && crearInicial !== "custom") {
 </body></html>`)
 	s := strings.Replace(b.String(), "__CSRF__", html.EscapeString(csrfToken), 1)
 	return icons.Inline(s)
+}
+
+func disabledBadge(g group) string {
+	if !g.Disabled {
+		return ""
+	}
+	return ` <span class="badge bad">desactivado en auto</span>`
 }
 
 func countsLine(g group) string {
@@ -408,6 +426,21 @@ func editButton(k keyRow, label string) string {
 		k.MonthlyRequestCap, k.MonthlyTokenCap, html.EscapeString(label))
 }
 
+// toggleButton: interruptor del provider para auto (§52).
+func toggleButton(g group) string {
+	if g.Total == 0 {
+		return ""
+	}
+	label := "Desactivar en auto"
+	dis := "1"
+	if g.Disabled {
+		label = "Activar en auto"
+		dis = "0"
+	}
+	return fmt.Sprintf(`<button type="button" class="btn-ghost" data-toggle-provider="%s" data-disabled="%s"><i data-lucide="power"></i>%s</button>`,
+		html.EscapeString(g.ProviderID), dis, label)
+}
+
 func cardHTML(g group, compact bool) string {
 	cls := "card"
 	if compact {
@@ -437,7 +470,7 @@ func cardHTML(g group, compact bool) string {
 		cls, html.EscapeString(search), platformicons.URL(g.Platform),
 		link, html.EscapeString(g.Name),
 		html.EscapeString(g.Platform), html.EscapeString(g.Kind),
-		countsLine(g), link, agregarAttrs, edit, signupLink(g.Platform))
+		countsLine(g)+disabledBadge(g), link, agregarAttrs, edit+toggleButton(g), signupLink(g.Platform))
 }
 
 func mainView(groups []group) string {
@@ -557,8 +590,8 @@ func drillView(platform string, groups []group, keys []keyRow, provider string) 
 <p class="counts">%s</p>
 <div class="row">%s</div>
 `, platformicons.URL(platform), html.EscapeString(drillName),
-		html.EscapeString(platform), html.EscapeString(g.Kind), countsLine(g),
-		agregarBtn))
+		html.EscapeString(platform), html.EscapeString(g.Kind), countsLine(g)+disabledBadge(g),
+		agregarBtn+toggleButton(g)))
 	if platform == "custom" && len(mine) > 0 {
 		b.WriteString(editButton(mine[0], "Editar provider"))
 	}
