@@ -21,6 +21,7 @@ import (
 	"app/internal/gollmauth"
 	"app/internal/llmapi"
 	"app/internal/portability"
+	"app/internal/shell"
 	"app/jobs"
 	"app/listeners"
 	"app/models"
@@ -42,6 +43,12 @@ func Options() laravel.Options {
 			// middleware right after it keeps that guard honest against
 			// the original sessions table (revocation and expiry are
 			// real, and a valid 30-day cookie bridges back in).
+			// Primero: una visita Inertia del panel a una página
+			// propia (Uso, Datos, Cuenta, Playground, login) se
+			// convierte en navegación completa (409 +
+			// X-Inertia-Location); si no, el cliente inyecta el HTML
+			// sin su CSS y la página se ve sin estilo.
+			m.Web.Append(shell.FullPageMiddleware{})
 			m.Web.Append(auth.Session[models.User]{})
 			m.Web.Append(gollmauth.Middleware{})
 			// The gollm_session cookie carries the raw original

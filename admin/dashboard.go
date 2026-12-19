@@ -56,9 +56,13 @@ func (Overview) Content(ctx context.Context, _ *widgets.Context[models.User, str
 			Icon(schema.IconCoins).
 			Description("entrada + salida").
 			URL("/uso"),
+		// La card de la clave queda limpia: enmascarada y nada
+		// más. Los endpoints viven en su propio bloque de código
+		// con copiar (widget Endpoints), y revelar/regenerar son
+		// las acciones de cabecera.
 		widgets.NewStat("Clave unificada", freellmdb.MaskKey(unified)).
 			Icon(schema.IconKey).Color(schema.ColorPrimary).
-			Description("POST /v1/chat/completions · /v1/responses · /v1/messages · /v1/embeddings"),
+			Description("la que usan tus clientes"),
 	), nil
 }
 
@@ -137,32 +141,61 @@ func (BestModels) Content(ctx context.Context, _ *widgets.Context[models.User, s
 	return widgets.NewStatsOverview(stats...), nil
 }
 
+// tokenHarborCard es una card del elemento gollm-tokenharbor
+// (admin/elements): etiqueta, valor corto, % para la barra real
+// (nil cuando no hay cupo que dibujar), color por nivel de uso y
+// el detalle en texto limpio.
+type tokenHarborCard struct {
+	Label  string `json:"label"`
+	Value  string `json:"value"`
+	Pct    *int   `json:"pct"`
+	Color  string `json:"color"`
+	Detail string `json:"detail"`
+}
+
+// tokenHarborCards es el data del widget TokenHarbor; su contrato
+// es elements/dist/tokenharbor-cards.schema.json.
+type tokenHarborCards struct {
+	Cards []tokenHarborCard `json:"cards"`
+}
+
+func (tokenHarborCards) Component() string { return "TokenHarborCards" }
+
+// Colores por nivel de uso, los mismos de marca del tema (§36).
+const (
+	usageOK     = "#65a30d"
+	usageWarn   = "#d97706"
+	usageDanger = "#dc2626"
+	usageGray   = "#6b7563"
+)
+
 // TokenHarborAllowance is the "TokenHarbor" widget: per enabled
 // tokenharbor key, the free allowance used in the current rolling
-// 7-day window (bar + %), whether it is exhausted, when it resets
-// (countdown), the :free models currently live, and the Pass when
-// the account holds one. Figures come from TokenHarbor's read-only
-// free-tier endpoint with the stored key (cached 60s in llmapi);
-// the clear key never reaches the browser, only its mask. Reading
-// it also syncs the live lineup into the catalog (new :free models
-// seeded, retired ones flagged "no vigente" in Modelos).
+// 7-day window (real progress bar + %), whether it is exhausted,
+// when it resets (countdown), the :free models currently live,
+// and the Pass when the account holds one. Figures come from
+// TokenHarbor's read-only free-tier endpoint with the stored key
+// (cached 60s in llmapi); the clear key never reaches the
+// browser, only its mask. Reading it also syncs the live lineup
+// into the catalog (new :free models seeded, retired ones
+// flagged "no vigente" in Modelos).
+//
+// Es un widget Custom (elemento gollm-tokenharbor) porque el Stat
+// de Halogen no tiene barra de progreso: la anterior era texto
+// con caracteres de bloque y se veía mal.
 type TokenHarborAllowance struct{}
 
-func (TokenHarborAllowance) Content(ctx context.Context, _ *widgets.Context[models.User, struct{}]) (*widgets.StatsOverview, error) {
+func (TokenHarborAllowance) Heading(_ context.Context, _ *widgets.Context[models.User, struct{}]) string {
+	return "TokenHarbor"
+}
+
+func (TokenHarborAllowance) Content(ctx context.Context, _ *widgets.Context[models.User, struct{}]) (*widgets.Custom[tokenHarborCards], error) {
 	keys, err := llmapi.DBStore{}.TokenHarborKeys(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if len(keys) == 0 {
-		return widgets.NewStatsOverview(
-			widgets.NewStat("TokenHarbor", "—").
-				Icon(schema.IconGauge).
-				Description("sin claves de TokenHarbor: añade una en Claves API y aquí verás tu cupo gratuito de 7 días").
-				URL("/admin/api-keys"),
-		), nil
-	}
+	cards := make([]tokenHarborCard, 0, len(keys))
 	svc := llmapi.DBService()
-	stats := make([]*widgets.Stat, 0, len(keys))
 	for _, key := range keys {
 		label := key.Label
 		if label == "" {
@@ -173,32 +206,35 @@ func (TokenHarborAllowance) Content(ctx context.Context, _ *widgets.Context[mode
 		}
 		status := svc.TokenHarborAllowanceFor(ctx, key)
 		if status.Allowance == nil {
-			stats = append(stats, widgets.NewStat("TokenHarbor · "+label, "sin datos").
-				Icon(schema.IconGauge).Color(schema.ColorDanger).
-				Description("no se pudo leer la allowance: "+status.Err).
-				URL("/admin/api-keys"))
+			cards = append(cards, tokenHarborCard{
+				Label:  label,
+				Value:  "sin datos",
+				Color:  usageDanger,
+				Detail: "no se pudo leer la allowance: " + status.Err,
+			})
 			continue
 		}
 		a := status.Allowance
 		llmapi.DBStore{}.SyncTokenHarbor(ctx, a.Models)
 
-		// Valor corto y color por nivel de uso; la descripción lleva
-		// solo barra, reinicio y conteos (la lista completa de
-		// modelos vigentes vive en Modelos, no en la card).
+		// Valor corto, barra y color por nivel de uso; el detalle
+		// lleva reinicio y conteos (la lista completa de modelos
+		// vigentes vive en Modelos, no en la card).
 		blocked, why := a.FreeBlocked()
 		value := fmt.Sprintf("%d%%", a.UsedPct)
-		color := schema.ColorSuccess
+		color := usageOK
 		switch {
 		case blocked || a.UsedPct >= 90:
-			color = schema.ColorDanger
+			color = usageDanger
 		case a.UsedPct >= 70:
-			color = schema.ColorWarning
+			color = usageWarn
 		}
+		pct := a.UsedPct
 		if !a.Activated && !blocked {
 			value = "sin activar"
-			color = schema.ColorGray
+			color = usageGray
 		}
-		parts := []string{llmapi.AllowanceBar(a.UsedPct) + " cupo free 7 días"}
+		parts := []string{"cupo free 7 días"}
 		if reset, ok := a.ResetTime(); ok {
 			parts = append(parts, "se reinicia "+llmapi.FormatCountdown(time.Now(), reset))
 		} else if !a.Activated {
@@ -217,13 +253,38 @@ func (TokenHarborAllowance) Content(ctx context.Context, _ *widgets.Context[mode
 		if blocked {
 			parts = append(parts, why)
 		}
-		stats = append(stats, widgets.NewStat("TokenHarbor · "+label, value).
-			Icon(schema.IconGauge).Color(color).
-			Description(strings.Join(parts, " · ")).
-			DescriptionColor(color).
-			URL("/admin/models"))
+		cards = append(cards, tokenHarborCard{
+			Label:  label,
+			Value:  value,
+			Pct:    &pct,
+			Color:  color,
+			Detail: strings.Join(parts, " · "),
+		})
 	}
-	return widgets.NewStatsOverview(stats...), nil
+	return widgets.NewCustom(tokenHarborCards{Cards: cards}), nil
+}
+
+// endpointsData es el data del widget Endpoints: vacío a
+// propósito, porque las base URL se construyen en el navegador
+// desde location.origin (el host real, nunca hardcodeado), igual
+// que en Cuenta. Contrato: elements/dist/endpoints-block.schema.json.
+type endpointsData struct{}
+
+func (endpointsData) Component() string { return "EndpointsBlock" }
+
+// Endpoints es el bloque de código con las base URL para conectar
+// clientes (OpenAI-compatible con /v1, Anthropic sin /v1), cada
+// una con su botón copiar, dibujado por el elemento
+// gollm-endpoints. Antes los endpoints ensuciaban la descripción
+// de la card de la clave unificada.
+type Endpoints struct{}
+
+func (Endpoints) Heading(_ context.Context, _ *widgets.Context[models.User, struct{}]) string {
+	return "Endpoints para conectarte"
+}
+
+func (Endpoints) Content(_ context.Context, _ *widgets.Context[models.User, struct{}]) (*widgets.Custom[endpointsData], error) {
+	return widgets.NewCustom(endpointsData{}), nil
 }
 
 // HomeDashboard is the panel home: stats plus the unified-key
@@ -238,8 +299,9 @@ func HomeDashboard() *halogen.Dashboard[models.User, struct{}] {
 		Widgets(
 			widgets.New[models.User, struct{}, *widgets.StatsOverview](Overview{}).ColumnSpanFull(),
 			widgets.New[models.User, struct{}, *widgets.StatsOverview](BestModels{}),
-			widgets.New[models.User, struct{}, *widgets.StatsOverview](TokenHarborAllowance{}).
+			widgets.New[models.User, struct{}, *widgets.Custom[tokenHarborCards]](TokenHarborAllowance{}).
 				Poll(time.Minute),
+			widgets.New[models.User, struct{}, *widgets.Custom[endpointsData]](Endpoints{}).ColumnSpanFull(),
 		).
 		HeaderActions(
 			action.NewPageAction[models.User, struct{}](RevealUnifiedKey{}),

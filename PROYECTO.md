@@ -2976,3 +2976,58 @@ auditoría de texto (§35) sin tocar nada más.
   `/vendor/gollm-material/theme.css` 200 con los tokens). Sin
   navegador headless: no es verificación visual; el aspecto lo
   juzga el dueño en 127.0.0.1:8099.
+
+## 37. Correcciones del diseño tras verlo el dueño (2026-12-19)
+
+Tres correcciones sobre el commit del diseño (§36), en un commit
+separado y revertible:
+
+- **Barra TokenHarbor de verdad**: fuera la barra de texto con
+  caracteres de bloque (`AllowanceBar`, eliminada; ya no queda
+  ningún carácter de bloque en el repo). El Stat de Halogen no
+  tiene barra de progreso, así que la card es ahora un widget
+  Custom: elemento `gollm-tokenharbor` en JS plano embebido en
+  el binario (`admin/elements/`, módulo de assets
+  `CustomElements` servido en `/vendor/gollm/elements.js`, sin
+  CDN y sin build; el import map del panel resuelve
+  `@halogenhq/core/registry`). Barra real con ancho = % usado,
+  `role=progressbar`, color por nivel (verde/ámbar/rojo/gris),
+  valor corto y detalle en texto limpio. Contrato de datos en
+  `tokenharbor-cards.schema.json` junto al elemento.
+- **Página sin estilo al clic en una card — causa raíz**: el
+  Stat de Halogen enlaza siempre con el Link de Inertia, también
+  fuera de `/admin` (el item del sidebar fuera del panel sí es
+  enlace plano, por eso el sidebar funcionaba y la card no). La
+  visita XHR a `/uso` recibía la página HTML completa con 200,
+  que no es una respuesta Inertia, y el cliente la mostraba en
+  su hoja de respuesta inválida con el HTML del body pero sin
+  el `<style>` del head: fondo blanco, enlaces azules, sidebar
+  en línea. Corrección en el servidor para todas las páginas
+  propias (Uso, Datos, Cuenta, Playground y login) y cualquier
+  clic del panel (cards, sidebar, acciones):
+  `shell.FullPageMiddleware`, primero en el stack web, responde
+  a una visita Inertia con 409 + `X-Inertia-Location` (protocolo
+  de Inertia para salir a página externa), y el cliente hace
+  navegación completa con su CSS. Con test permanente
+  (`internal/shell/fullpage_test.go`).
+- **Endpoints fuera de la card de clave**: la card de clave
+  unificada queda limpia (enmascarada; revelar/regenerar en las
+  acciones de cabecera). Los endpoints viven en un widget
+  propio «Endpoints para conectarte», bloque de código con
+  botón copiar en cada base URL (OpenAI-compatible origen+/v1,
+  Anthropic origen sin /v1), construidas en el navegador desde
+  `location.origin`, nunca hardcodeadas, igual que en Cuenta.
+  Elemento `gollm-endpoints` en el mismo módulo embebido.
+- **Verificación**: reproducido antes en copia de la BD real
+  (visita Inertia autenticada a `/uso` → 200 HTML; bloques y
+  endpoints en los props del dashboard). Después, en la misma
+  copia: login, dashboard completo e Inertia sin caracteres de
+  bloque ni endpoints en la card, `elements.js` servido con
+  barra y copiar, visita Inertia a Uso/Datos/Cuenta/Playground/
+  login → 409 con `X-Inertia-Location`, navegación completa →
+  200 con CSS inline. `go vet ./...` limpio; `go test ./...`
+  verde salvo el `TestTheWelcomePageRenders` heredado; JS del
+  elemento con `node --check`. Sin navegador headless en la
+  ThinkPad: verificación de markup/props, no visual; el aspecto
+  lo juzga el dueño en 127.0.0.1:8099. Sin gasto de cuota (la
+  allowance de TokenHarbor es lectura).

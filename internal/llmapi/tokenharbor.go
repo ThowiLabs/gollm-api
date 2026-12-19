@@ -226,17 +226,3 @@ func FormatCountdown(now, reset time.Time) string {
 	}
 	return rel + " (" + reset.Format("2006-01-02 15:04 MST") + ")"
 }
-
-// AllowanceBar renders a 0-100 percentage as a text bar for the
-// dashboard stat description (Halogen stats have no bar component
-// in this widget type).
-func AllowanceBar(pct int) string {
-	if pct < 0 {
-		pct = 0
-	}
-	if pct > 100 {
-		pct = 100
-	}
-	filled := pct * 20 / 100
-	return strings.Repeat("█", filled) + strings.Repeat("░", 20-filled)
-}

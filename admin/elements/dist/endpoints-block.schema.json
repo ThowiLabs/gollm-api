@@ -1,0 +1,8 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "EndpointsBlockData",
+    "description": "Lo que el widget Endpoints del dashboard pasa al elemento gollm-endpoints como data: nada, las base URL se construyen en el navegador desde location.origin.",
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+}

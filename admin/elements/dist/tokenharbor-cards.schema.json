@@ -1,0 +1,25 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "TokenHarborCardsData",
+    "description": "Lo que el widget TokenHarbor del dashboard pasa al elemento gollm-tokenharbor como data: una card por clave con su barra de cupo.",
+    "type": "object",
+    "properties": {
+        "cards": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "label": { "type": "string" },
+                    "value": { "type": "string" },
+                    "pct": { "type": ["integer", "null"], "minimum": 0, "maximum": 100 },
+                    "color": { "type": "string" },
+                    "detail": { "type": "string" }
+                },
+                "required": ["label", "value", "color", "detail"],
+                "additionalProperties": false
+            }
+        }
+    },
+    "required": ["cards"],
+    "additionalProperties": false
+}

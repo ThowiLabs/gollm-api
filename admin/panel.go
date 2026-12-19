@@ -58,6 +58,10 @@ func Panel() *halogen.Panel[models.User] {
 		// páginas propias, con el switcher disponible.
 		ThemePreset(materialTheme()).
 		DefaultThemeMode(schema.ThemeModeDark).
+		// Elementos propios del dashboard (barra TokenHarbor y
+		// bloque de endpoints con copiar): custom elements en JS
+		// plano embebidos, sin CDN (admin/elements.go).
+		AssetModules(dashboardElements()).
 		FormattingLocale("es-MX").Timezone("America/Mexico_City").
 		WithoutLogin().
 		Dashboards(HomeDashboard()).
