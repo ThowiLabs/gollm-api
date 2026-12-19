@@ -1,0 +1,97 @@
+package llmapi
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+)
+
+// Key health probe (block 2), status vocabulary from the
+// original's services/health.ts: a provider answer that accepts
+// the key is 'healthy', a confirmed rejection (401/403) is
+// 'invalid', anything inconclusive (network, 429, 5xx) is 'error'
+// with the diagnostic in last_health_error. The probe is the
+// cheapest authenticated call per platform: GET {base}/models for
+// OpenAI-compatible platforms (custom included, base_url from the
+// key), the free allowance read for tokenharbor (free, and it
+// proves the thk_ key). Cloudflare's account-scoped base works
+// the same with the token half of account_id:token.
+
+// ProbeResult is one health check outcome, ready to persist.
+type ProbeResult struct {
+	Status string // healthy|invalid|error
+	Error  string // empty when healthy
+}
+
+// ProbeKey checks one stored key. It never returns the clear key.
+func (s *Service) ProbeKey(ctx context.Context, key Key) ProbeResult {
+	plain, err := s.decrypt(key)
+	if err != nil || plain == "" {
+		return ProbeResult{Status: "error", Error: "la key guardada no descifra (¿clave de cifrado distinta?)"}
+	}
+	if key.Platform == "tokenharbor" {
+		status := s.TokenHarborAllowanceFor(ctx, key)
+		if status.Allowance != nil {
+			return ProbeResult{Status: "healthy"}
+		}
+		if strings.Contains(status.Err, "401") || strings.Contains(status.Err, "403") {
+			return ProbeResult{Status: "invalid", Error: status.Err}
+		}
+		return ProbeResult{Status: "error", Error: status.Err}
+	}
+	platform, ok := Platforms[key.Platform]
+	if !ok {
+		return ProbeResult{Status: "error", Error: fmt.Sprintf("plataforma %q sin adaptador", key.Platform)}
+	}
+	base := platform.BaseURL
+	if key.BaseURL != nil && *key.BaseURL != "" {
+		base = *key.BaseURL
+	}
+	if base == "" {
+		return ProbeResult{Status: "error", Error: "la key custom no tiene base_url"}
+	}
+	bearer := plain
+	switch key.Platform {
+	case "google":
+		if err := googleKeyError(plain); err != nil {
+			return ProbeResult{Status: "invalid", Error: err.Error()}
+		}
+	case "cloudflare":
+		account, token, err := parseCloudflareKey(plain)
+		if err != nil {
+			return ProbeResult{Status: "invalid", Error: err.Error()}
+		}
+		bearer = token
+		base = strings.Replace(base, "{account}", account, 1)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	url := strings.TrimRight(base, "/") + "/models"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return ProbeResult{Status: "error", Error: err.Error()}
+	}
+	if bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+bearer)
+	}
+	for name, value := range platform.Headers {
+		req.Header.Set(name, value)
+	}
+	resp, err := s.client().Do(req)
+	if err != nil {
+		return ProbeResult{Status: "error", Error: "sin respuesta del proveedor: " + err.Error()}
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	switch {
+	case resp.StatusCode >= 200 && resp.StatusCode < 300:
+		return ProbeResult{Status: "healthy"}
+	case resp.StatusCode == 401 || resp.StatusCode == 403:
+		return ProbeResult{Status: "invalid", Error: upstreamMessage(body, resp.StatusCode)}
+	default:
+		return ProbeResult{Status: "error", Error: fmt.Sprintf("HTTP %d: %s", resp.StatusCode, upstreamMessage(body, resp.StatusCode))}
+	}
+}

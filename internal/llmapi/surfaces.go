@@ -1,0 +1,346 @@
+package llmapi
+
+import (
+	"bufio"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"strings"
+)
+
+// Shared translation helpers for the additional /v1 surfaces
+// (embeddings, responses, messages; block 3). Responses and
+// messages are translated to an internal chat-completions request
+// and run through Service.Chat, so routing, favorites, vision
+// preference, cooldowns, TokenHarbor allowance, quotas, failover
+// and the requests log are exactly the chat engine's. The chat
+// answer (or its SSE stream) is translated back into each
+// surface's wire format.
+
+func newID(prefix string) string {
+	var b [12]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return prefix + "000000000000000000000000"
+	}
+	return prefix + hex.EncodeToString(b[:])
+}
+
+// chatToolCall is one tool call in chat-completions shape.
+type chatToolCall struct {
+	ID       string
+	Name     string
+	Args     string // JSON text
+	Index    int
+	HasIndex bool
+}
+
+// chatAnswer is the parsed essence of a chat completion.
+type chatAnswer struct {
+	Text         string
+	Reasoning    string
+	ToolCalls    []chatToolCall
+	FinishReason string
+	InputTokens  int64
+	OutputTokens int64
+	CachedTokens int64
+	ReasonTokens int64
+	Model        string
+}
+
+func contentText(raw json.RawMessage) string {
+	if len(raw) == 0 || string(raw) == "null" {
+		return ""
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	var parts []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	if json.Unmarshal(raw, &parts) == nil {
+		var texts []string
+		for _, p := range parts {
+			if p.Text != "" {
+				texts = append(texts, p.Text)
+			}
+		}
+		return strings.Join(texts, "")
+	}
+	return ""
+}
+
+// argsText normalizes a tool-call arguments value (string per the
+// OpenAI spec, object from some providers) to JSON text.
+func argsText(raw json.RawMessage) string {
+	if len(raw) == 0 || string(raw) == "null" {
+		return "{}"
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		if strings.TrimSpace(s) == "" {
+			return "{}"
+		}
+		return s
+	}
+	return string(raw)
+}
+
+type rawToolCall struct {
+	ID       string `json:"id"`
+	Index    *int   `json:"index"`
+	Function struct {
+		Name      string          `json:"name"`
+		Arguments json.RawMessage `json:"arguments"`
+	} `json:"function"`
+}
+
+func parseChatAnswer(body []byte) (*chatAnswer, error) {
+	var parsed struct {
+		Model   string `json:"model"`
+		Choices []struct {
+			Message struct {
+				Content          json.RawMessage `json:"content"`
+				ReasoningContent string          `json:"reasoning_content"`
+				Reasoning        string          `json:"reasoning"`
+				ToolCalls        []rawToolCall   `json:"tool_calls"`
+			} `json:"message"`
+			FinishReason string `json:"finish_reason"`
+		} `json:"choices"`
+		Usage struct {
+			PromptTokens     int64 `json:"prompt_tokens"`
+			CompletionTokens int64 `json:"completion_tokens"`
+			PromptDetails    struct {
+				CachedTokens int64 `json:"cached_tokens"`
+			} `json:"prompt_tokens_details"`
+			CompletionDetails struct {
+				ReasoningTokens int64 `json:"reasoning_tokens"`
+			} `json:"completion_tokens_details"`
+		} `json:"usage"`
+	}
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return nil, err
+	}
+	ans := &chatAnswer{
+		Model:        parsed.Model,
+		InputTokens:  parsed.Usage.PromptTokens,
+		OutputTokens: parsed.Usage.CompletionTokens,
+		CachedTokens: parsed.Usage.PromptDetails.CachedTokens,
+		ReasonTokens: parsed.Usage.CompletionDetails.ReasoningTokens,
+	}
+	if len(parsed.Choices) > 0 {
+		c := parsed.Choices[0]
+		ans.Text = contentText(c.Message.Content)
+		ans.Reasoning = c.Message.ReasoningContent
+		if ans.Reasoning == "" {
+			ans.Reasoning = c.Message.Reasoning
+		}
+		ans.FinishReason = c.FinishReason
+		for i, tc := range c.Message.ToolCalls {
+			call := chatToolCall{ID: tc.ID, Name: tc.Function.Name, Args: argsText(tc.Function.Arguments), Index: i, HasIndex: true}
+			if tc.Index != nil {
+				call.Index = *tc.Index
+			}
+			if call.ID == "" {
+				call.ID = newID("call_")
+			}
+			ans.ToolCalls = append(ans.ToolCalls, call)
+		}
+	}
+	return ans, nil
+}
+
+// estimateTextTokens is the ~4 chars/token estimate used when a
+// provider reports no usage.
+func estimateTextTokens(texts ...string) int64 {
+	var chars int64
+	for _, t := range texts {
+		chars += int64(len(t))
+	}
+	n := (chars + 3) / 4
+	if n < 1 && chars > 0 {
+		n = 1
+	}
+	return n
+}
+
+// chatChunk is one parsed SSE chunk of a streaming chat answer.
+type chatChunk struct {
+	Text         string
+	Reasoning    string
+	ToolDeltas   []chatToolCall // Args carries the fragment
+	FinishReason string
+	InputTokens  int64
+	OutputTokens int64
+	HasUsage     bool
+}
+
+func parseChatChunk(payload string) (*chatChunk, bool) {
+	if payload == "" || payload == "[DONE]" {
+		return nil, payload == "[DONE]"
+	}
+	var parsed struct {
+		Choices []struct {
+			Delta struct {
+				Content          json.RawMessage `json:"content"`
+				ReasoningContent string          `json:"reasoning_content"`
+				Reasoning        string          `json:"reasoning"`
+				ToolCalls        []rawToolCall   `json:"tool_calls"`
+			} `json:"delta"`
+			FinishReason *string `json:"finish_reason"`
+		} `json:"choices"`
+		Usage *struct {
+			PromptTokens     int64 `json:"prompt_tokens"`
+			CompletionTokens int64 `json:"completion_tokens"`
+		} `json:"usage"`
+	}
+	if json.Unmarshal([]byte(payload), &parsed) != nil {
+		return nil, false
+	}
+	chunk := &chatChunk{}
+	if parsed.Usage != nil {
+		chunk.HasUsage = true
+		chunk.InputTokens = parsed.Usage.PromptTokens
+		chunk.OutputTokens = parsed.Usage.CompletionTokens
+	}
+	if len(parsed.Choices) > 0 {
+		c := parsed.Choices[0]
+		chunk.Text = contentText(c.Delta.Content)
+		chunk.Reasoning = c.Delta.ReasoningContent
+		if chunk.Reasoning == "" {
+			chunk.Reasoning = c.Delta.Reasoning
+		}
+		if c.FinishReason != nil {
+			chunk.FinishReason = *c.FinishReason
+		}
+		for i, tc := range c.Delta.ToolCalls {
+			frag := chatToolCall{ID: tc.ID, Name: tc.Function.Name, Index: i, HasIndex: tc.Index != nil}
+			if tc.Index != nil {
+				frag.Index = *tc.Index
+			}
+			// In a delta, arguments is a fragment, not a whole
+			// document: keep it verbatim (no "{}" default).
+			var s string
+			if json.Unmarshal(tc.Function.Arguments, &s) == nil {
+				frag.Args = s
+			} else if len(tc.Function.Arguments) > 0 {
+				frag.Args = string(tc.Function.Arguments)
+			}
+			chunk.ToolDeltas = append(chunk.ToolDeltas, frag)
+		}
+	}
+	return chunk, false
+}
+
+// sseTransform is the plumbing shared by the streaming surface
+// translators: it reads upstream chat SSE lines, lets the surface
+// turn each chunk into its own events, and serves the generated
+// bytes as a stream. Usage harvested from the upstream is exposed
+// so the handler can record the attempt with real tokens even
+// though the translated stream no longer carries chat usage.
+type sseTransform struct {
+	src     io.ReadCloser
+	reader  *bufio.Reader
+	pending []byte
+	done    bool
+	readErr error
+
+	// onChunk returns events for one upstream chunk; onDone is
+	// called once at upstream EOF (or read error) for the closing
+	// events. Both may be nil.
+	onChunk func(chunk *chatChunk) []byte
+	onDone  func(readErr error) []byte
+
+	InputTokens  int64
+	OutputTokens int64
+	FinishReason string
+}
+
+func newSSETransform(src io.ReadCloser, initial []byte, onChunk func(*chatChunk) []byte, onDone func(error) []byte) *sseTransform {
+	return &sseTransform{
+		src: src, reader: bufio.NewReader(src), pending: initial,
+		onChunk: onChunk, onDone: onDone,
+	}
+}
+
+func (t *sseTransform) Read(p []byte) (int, error) {
+	for len(t.pending) == 0 {
+		if t.done {
+			if t.readErr != nil {
+				return 0, t.readErr
+			}
+			return 0, io.EOF
+		}
+		line, err := t.reader.ReadString('\n')
+		if trimmed := strings.TrimSpace(line); strings.HasPrefix(trimmed, "data:") {
+			payload := strings.TrimSpace(strings.TrimPrefix(trimmed, "data:"))
+			if chunk, _ := parseChatChunk(payload); chunk != nil {
+				if chunk.HasUsage {
+					t.InputTokens, t.OutputTokens = chunk.InputTokens, chunk.OutputTokens
+				}
+				if chunk.FinishReason != "" {
+					t.FinishReason = chunk.FinishReason
+				}
+				if t.onChunk != nil {
+					t.pending = append(t.pending, t.onChunk(chunk)...)
+				}
+			}
+		}
+		if err != nil {
+			t.done = true
+			if err != io.EOF {
+				t.readErr = err
+			}
+			if t.onDone != nil {
+				t.pending = append(t.pending, t.onDone(t.readErr)...)
+			}
+		}
+	}
+	n := copy(p, t.pending)
+	t.pending = t.pending[n:]
+	return n, nil
+}
+
+func (t *sseTransform) Close() error { return t.src.Close() }
+
+// wrapStreamResult replaces a chat streaming Result's stream with
+// the translated one and makes Finish record the tokens harvested
+// from the upstream chat stream (CopyStream over the translated
+// bytes would find no chat usage block).
+func wrapStreamResult(result Result, transform *sseTransform) Result {
+	origFinish := result.Finish
+	result.Stream = transform
+	result.Finish = func(in, out int64, err error) {
+		if origFinish == nil {
+			return
+		}
+		if transform.InputTokens > 0 || transform.OutputTokens > 0 {
+			in, out = transform.InputTokens, transform.OutputTokens
+		}
+		origFinish(in, out, err)
+	}
+	return result
+}
+
+func sseEvent(event string, payload any) []byte {
+	body, _ := json.Marshal(payload)
+	return []byte(fmt.Sprintf("event: %s\ndata: %s\n\n", event, body))
+}
+
+// openAIErrorParts extracts message/code from an OpenAI error body
+// produced by the chat engine.
+func openAIErrorParts(body []byte) (message, code string) {
+	var parsed struct {
+		Error struct {
+			Message string `json:"message"`
+			Code    string `json:"code"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(body, &parsed) == nil && parsed.Error.Message != "" {
+		return parsed.Error.Message, parsed.Error.Code
+	}
+	return strings.TrimSpace(string(body)), ""
+}

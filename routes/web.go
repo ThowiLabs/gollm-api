@@ -1,0 +1,106 @@
+package routes
+
+import (
+	"net/http"
+	"time"
+
+	"go.laravel.com/auth"
+
+	"go.laravel.com/config"
+	"go.laravel.com/middleware"
+	"go.laravel.com/routing"
+	"go.laravel.com/web"
+
+	"app/handlers/cuenta"
+	"app/handlers/datos"
+	"app/handlers/login"
+	"app/handlers/playground"
+	"app/handlers/spike"
+	"app/handlers/uso"
+	"app/handlers/welcome"
+	"app/internal/llmapi"
+)
+
+func Web(route *routing.Router, cfg *config.Config) {
+	route.Get("/", welcome.Show)
+
+	// The application's own login. The route name "login" is what
+	// the Halogen panel (WithoutLogin) and auth.Authenticate send
+	// guests to; the handler verifies scrypt credentials against the
+	// original users table and mints an original sessions row.
+	route.Get("/login", login.Show).Name("login")
+	route.Post("/login", login.Store)
+	route.Post("/logout", login.Logout).Name("logout")
+
+	// The playground: the application's own chat page (see
+	// handlers/playground for why it is not a Halogen custom page),
+	// behind the same session as the panel, linked from its
+	// sidebar. It lives at the top level, NOT under /admin:
+	// Halogen's renderer treats sidebar URLs under the panel path
+	// as Inertia visits and renders this plain HTML page broken
+	// inside a sheet; outside the panel path the sidebar item is a
+	// plain link and navigates full-page. Chat streams through the
+	// llmapi engine in-process; the unified key never reaches the
+	// browser.
+	route.Get("/admin/playground", func(*web.Request) *web.Response {
+		return web.Redirect("/playground")
+	})
+	pg := route.Prefix("/playground").Middleware(auth.Authenticate{}).Timeout(10 * time.Minute)
+	pg.Get("", playground.Show).Name("playground")
+	pg.Get("/models", playground.Models)
+	pg.Get("/conversations", playground.Conversations)
+	pg.Get("/conversations/{id}", playground.Conversation)
+	pg.Delete("/conversations/{id}", playground.DeleteConversation)
+	pg.Post("/chat", playground.Chat)
+	pg.Get("/attachments/{sha}", playground.Attachment)
+
+	// Datos: export/import, backups, declarative config and the
+	// signed catalog, in the original formats (handlers/datos).
+	// Top-level like the playground so the sidebar link navigates
+	// full-page instead of opening as an Inertia sheet.
+	dt := route.Prefix("/datos").Middleware(auth.Authenticate{}).Timeout(10 * time.Minute)
+	dt.Get("", datos.Show).Name("datos")
+	dt.Post("/export", datos.ExportKeys)
+	dt.Post("/import/preview", datos.ImportPreview)
+	dt.Post("/import", datos.ImportDirect)
+	dt.Post("/import-selected", datos.ImportSelected)
+	dt.Get("/backups/tables", datos.BackupTables)
+	dt.Get("/backups", datos.BackupList)
+	dt.Post("/backups", datos.BackupCreate)
+	dt.Post("/backups/restore-upload", datos.BackupRestoreUpload)
+	dt.Post("/backups/{id}/download", datos.BackupDownload)
+	dt.Post("/backups/{id}/restore", datos.BackupRestore)
+	dt.Delete("/backups/{id}", datos.BackupDelete)
+	dt.Get("/backups/schedule", datos.BackupScheduleGet)
+	dt.Put("/backups/schedule", datos.BackupSchedulePut)
+	dt.Get("/catalog", datos.CatalogState)
+	dt.Post("/catalog/sync", datos.CatalogSync)
+	dt.Post("/declarative", datos.DeclarativeImport)
+
+	// Uso: read-only analytics over requests. Cuenta: own
+	// password change. Both top-level own pages like Datos.
+	route.Get("/uso", uso.Show).Name("uso").Middleware(auth.Authenticate{})
+	route.Get("/cuenta", cuenta.Show).Name("cuenta").Middleware(auth.Authenticate{})
+	route.Post("/cuenta/password", cuenta.ChangePassword).Middleware(auth.Authenticate{})
+	route.Post("/cuenta/key/reveal", cuenta.RevealKey).Middleware(auth.Authenticate{})
+	route.Post("/cuenta/key/regenerate", cuenta.RegenerateKey).Middleware(auth.Authenticate{})
+
+	// The OpenAI-compatible gateway. It lives in the web group
+	// because the API group mounts under /api and clients expect
+	// /v1 at the root; CSRF is removed (bearer-key auth, no session)
+	// and the timeout covers slow providers and long streams.
+	v1 := route.Prefix("/v1").Without(middleware.ValidateCSRFToken{}).Timeout(10 * time.Minute)
+	v1.Get("/models", llmapi.Models)
+	v1.Post("/chat/completions", llmapi.ChatCompletions)
+	v1.Post("/embeddings", llmapi.Embeddings)
+	v1.Post("/responses", llmapi.Responses)
+	v1.Post("/messages", llmapi.Messages)
+	v1.Post("/messages/count_tokens", llmapi.CountTokens)
+
+	// Phase 0 spike: proves SSE streams survive past 60 seconds.
+	route.Timeout(5*time.Minute).Get("/spike/stream", spike.Stream)
+
+	route.Fallback(func(*web.Request) *web.Response {
+		return web.Abort(http.StatusNotFound)
+	})
+}

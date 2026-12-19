@@ -1,0 +1,89 @@
+// Package admin is the application's admin panel.
+package admin
+
+import (
+	"context"
+
+	"go.laravel.com/auth"
+
+	"halogenhq.dev/halogen"
+	"halogenhq.dev/halogen/navigation"
+	"halogenhq.dev/halogen/react"
+	"halogenhq.dev/halogen/schema"
+
+	"app/internal/gollmauth"
+	"app/models"
+)
+
+// panels declares what this package's panel shows its users.
+var panels = halogen.For[models.User]()
+
+type (
+	// Resource is a resource of the records M in this package's panel.
+	Resource[M any] = halogen.Resource[M, models.User]
+	// Policy is what the panel's users may do with the records M.
+	Policy[M any] = halogen.Policy[M, models.User]
+)
+
+// Panel returns the admin panel at /admin, which react draws.
+// List it in Packages in bootstrap/app.go.
+//
+// The panel has no login of its own: WithoutLogin sends guests to
+// the application's route named "login" (/login), where credentials
+// are verified with scrypt against the original users table and a
+// row is minted in the original sessions table. No registration, no
+// password reset and no profile page are enabled, because those
+// framework flows write bcrypt hashes that would break Level B
+// compatibility.
+func Panel() *halogen.Panel[models.User] {
+	return halogen.NewPanel("admin", viewPanel).
+		Renderer(react.New()).
+		BrandName("GoLLM-API").
+		WithoutLogin().
+		Dashboards(HomeDashboard()).
+		Resources(APIKeys(), Models(), Profiles(), Fallback(), ProfileModels()).
+		// The playground is the application's own page (streaming
+		// chat needs more than a Halogen custom page's JSON
+		// handlers); this item links it into the sidebar. The URL
+		// is top-level on purpose: under /admin the renderer would
+		// treat it as an Inertia visit and show the plain HTML
+		// page broken in a sheet instead of navigating to it.
+		NavigationItems(
+			navigation.NewItem("Playground").
+				URL("/playground").
+				Icon(schema.IconMessagesSquare).
+				Sort(1),
+			navigation.NewItem("Uso").
+				URL("/uso").
+				Icon(schema.IconActivity).
+				Sort(6),
+			navigation.NewItem("Datos").
+				URL("/datos").
+				Icon(schema.IconDatabase).
+				Sort(7),
+			navigation.NewItem("Cuenta").
+				URL("/cuenta").
+				Icon(schema.IconUser).
+				Sort(8),
+		).
+		// Panel routes run in the panel's own stack, not the web
+		// stack, so the sessions-table check must be added here too:
+		// an expired or revoked row forces logout even though the
+		// framework session cookie still looks valid.
+		Middleware(gollmauth.Middleware{}).
+		UserNameFunc(func(u *models.User) string { return u.Email })
+}
+
+// viewPanel admits any authenticated user. gollm-api is a
+// single-operator tool for now: accounts are created only from the
+// server with gollm:create-user, so being able to sign in is the
+// authorization. Tighten this (roles) before adding operators who
+// should not administer everything.
+func viewPanel() auth.Ability[models.User] {
+	return func(_ context.Context, user *models.User) error {
+		if user == nil {
+			return auth.Deny("Sign in to use the admin panel.")
+		}
+		return nil
+	}
+}

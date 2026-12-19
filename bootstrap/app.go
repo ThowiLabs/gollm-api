@@ -1,0 +1,139 @@
+package bootstrap
+
+import (
+	"context"
+	"log/slog"
+	"time"
+
+	laravel "go.laravel.com"
+	"go.laravel.com/auth"
+	"go.laravel.com/config"
+	"go.laravel.com/db"
+	"go.laravel.com/db/sqlite"
+	"go.laravel.com/middleware"
+
+	"halogenhq.dev/halogen/console"
+
+	"app/admin"
+	"app/commands"
+	"app/internal/freellmdb"
+	"app/internal/gollmauth"
+	"app/internal/llmapi"
+	"app/jobs"
+	"app/listeners"
+	"app/models"
+	"app/resources"
+	"app/routes"
+	"app/services"
+)
+
+func Options() laravel.Options {
+	return laravel.Options{
+		Routes: laravel.Routes{
+			Web:      routes.Web,
+			API:      routes.API,
+			Channels: routes.Channels,
+			Health:   "/up",
+		},
+		Middleware: func(m *laravel.Middleware, cfg *config.Config) {
+			// auth.Session resolves the framework guard; the gollmauth
+			// middleware right after it keeps that guard honest against
+			// the original sessions table (revocation and expiry are
+			// real, and a valid 30-day cookie bridges back in).
+			m.Web.Append(auth.Session[models.User]{})
+			m.Web.Append(gollmauth.Middleware{})
+			// The gollm_session cookie carries the raw original
+			// session token (only its SHA-256 is stored), exactly
+			// like the original's bearer token; exempt it from the
+			// framework's cookie encryption so the value stays the
+			// token itself.
+			m.Replace(middleware.EncryptCookies{Except: []string{gollmauth.CookieName}})
+		},
+		Views: resources.Views,
+
+		// Login reads the original users table with scrypt hashes;
+		// the framework's bcrypt ModelUsers cannot.
+		Users: []laravel.UserProvider{
+			laravel.Users[models.User](gollmauth.Provider{}),
+		},
+
+		Drivers: []db.Driver{sqlite.Driver},
+		// The skeleton's Laravel migrations/seeders/schema are NOT
+		// registered: their users/sessions/cache/jobs tables collide
+		// with the original's schema in the shared Level B database.
+		// Schema comes from internal/freellmdb (the original's 64
+		// migrations), applied on boot and by freellm:migrate /
+		// gollm:setup. The skeleton files stay on disk unused.
+
+		Packages: []laravel.Package{console.New[models.User](), admin.Panel()},
+
+		Commands:  commands.All,
+		Schedule:  commands.Schedule,
+		Listeners: listeners.All,
+		Jobs:      jobs.All,
+
+		Services: laravel.BuildServices(services.New),
+
+		Configure: func(cfg *config.Config, env *config.Env) {
+			// Framework tables, if a database driver ever asks for
+			// them, live under gollm_* names so they never collide
+			// with the original's sessions/cache tables. The default
+			// cookie session + memory cache need no tables at all.
+			if cfg.Session.Table == "" || cfg.Session.Table == "sessions" {
+				cfg.Session.Table = "gollm_sessions"
+			}
+			if cfg.Cache.Table == "" || cfg.Cache.Table == "cache" {
+				cfg.Cache.Table = "gollm_cache"
+			}
+			if cfg.Cache.LockTable == "" || cfg.Cache.LockTable == "cache_locks" {
+				cfg.Cache.LockTable = "gollm_cache_locks"
+			}
+			// The framework session cookie should live as long as the
+			// original 30-day session it bridges, unless configured.
+			if env.String("SESSION_LIFETIME", "") == "" {
+				cfg.Session.Lifetime = 30 * 24 * time.Hour
+			}
+		},
+
+		Register: func(app *laravel.Registrar) error {
+			// Copy-the-binary-and-it-starts: apply pending Level B
+			// migrations on boot, like the original's initDb. Cheap
+			// when up to date (one status read). A database that is
+			// not Level B (the Phase 0 spike file) only warns, so
+			// commands still run and can point elsewhere; serving
+			// against it will fail login queries until DATABASE_URL
+			// names a Level B file.
+			cfg := app.Config()
+			path := freellmdb.ResolvePath("", cfg.Database.URL)
+			applied, err := commands.ApplyLevelBMigrations(context.Background(), path)
+			if err != nil {
+				slog.Warn("level B migrations not applied on boot",
+					"db", path, "error", err)
+				return nil
+			}
+			if len(applied) > 0 {
+				slog.Info("level B migrations applied on boot",
+					"db", path, "count", len(applied))
+			}
+			// TokenHarbor is not in the original's catalog: seed its
+			// free models idempotently so a fresh database has them
+			// too. Cheap when already seeded.
+			if seedDB, err := freellmdb.Open(path); err == nil {
+				inserted, err := llmapi.EnsureTokenHarborModels(context.Background(), seedDB)
+				seedDB.Close()
+				if err != nil {
+					slog.Warn("tokenharbor models not seeded", "db", path, "error", err)
+				} else if inserted > 0 {
+					slog.Info("tokenharbor models seeded", "db", path, "count", inserted)
+				}
+			}
+			// Provider keys encrypt/decrypt with the original's
+			// key (ENCRYPTION_KEY or .encryption-key beside the
+			// DB); load it once so the panel and /v1 can use it.
+			if err := freellmdb.LoadEncryptionKey(path); err != nil {
+				slog.Warn("encryption key not loaded", "db", path, "error", err)
+			}
+			return nil
+		},
+	}
+}

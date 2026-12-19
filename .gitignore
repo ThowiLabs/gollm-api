@@ -1,0 +1,37 @@
+# Secrets and local config
+.env
+.env.*
+!.env.example
+.encryption-key
+
+# Runtime state: databases, binary, logs, verification artifacts
+/storage/*
+!/storage/.gitkeep
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.exe
+*.log
+
+# Dependencies and build output
+/node_modules
+/public/build
+/public/hot
+/bootstrap/ssr
+/app
+/app.exe
+
+# Editors and OS
+.DS_Store
+Thumbs.db
+/.codex
+/.cursor/
+/.idea
+/.nova
+/.vite
+/.vscode
+/.zed
+/storage/framework/air
+/storage/framework/air-queue

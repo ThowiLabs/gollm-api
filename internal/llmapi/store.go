@@ -1,0 +1,434 @@
+package llmapi
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"time"
+
+	"go.laravel.com/db"
+)
+
+// DBStore is the production Store: plain SQL over the original
+// tables on the request context's connection.
+type DBStore struct{}
+
+const modelColumns = "id, platform, model_id, display_name, key_id, supports_vision, rpm_limit, rpd_limit, tpm_limit, tpd_limit"
+
+func scanModels(rows *sql.Rows) ([]Model, error) {
+	defer rows.Close()
+	var out []Model
+	for rows.Next() {
+		var m Model
+		var keyID sql.NullInt64
+		var vision sql.NullInt64
+		var rpm, rpd, tpm, tpd sql.NullInt64
+		if err := rows.Scan(&m.DBID, &m.Platform, &m.ModelID, &m.DisplayName, &keyID, &vision, &rpm, &rpd, &tpm, &tpd); err != nil {
+			return nil, err
+		}
+		if keyID.Valid {
+			m.KeyID = &keyID.Int64
+		}
+		m.Vision = vision.Valid && vision.Int64 != 0
+		for _, pair := range []struct {
+			src sql.NullInt64
+			dst **int64
+		}{{rpm, &m.RPMLimit}, {rpd, &m.RPDLimit}, {tpm, &m.TPMLimit}, {tpd, &m.TPDLimit}} {
+			if pair.src.Valid {
+				v := pair.src.Int64
+				*pair.dst = &v
+			}
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+func (DBStore) UnifiedKey(ctx context.Context) (string, error) {
+	var value string
+	err := db.From(ctx).QueryRowContext(ctx,
+		"SELECT value FROM settings WHERE key = 'unified_api_key'").Scan(&value)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return value, err
+}
+
+func (DBStore) EnabledModels(ctx context.Context) ([]Model, error) {
+	rows, err := db.From(ctx).QueryContext(ctx,
+		"SELECT "+modelColumns+" FROM models WHERE enabled = 1 ORDER BY platform, display_name")
+	if err != nil {
+		return nil, err
+	}
+	return scanModels(rows)
+}
+
+func (DBStore) ModelByModelID(ctx context.Context, modelID string) (*Model, error) {
+	rows, err := db.From(ctx).QueryContext(ctx,
+		"SELECT "+modelColumns+" FROM models WHERE enabled = 1 AND model_id = ? ORDER BY id LIMIT 1", modelID)
+	if err != nil {
+		return nil, err
+	}
+	models, err := scanModels(rows)
+	if err != nil || len(models) == 0 {
+		return nil, err
+	}
+	return &models[0], nil
+}
+
+// AutoModels walks fallback_config in priority order, like the
+// original's auto routing chain.
+func (DBStore) AutoModels(ctx context.Context) ([]Model, error) {
+	rows, err := db.From(ctx).QueryContext(ctx, `
+		SELECT m.id, m.platform, m.model_id, m.display_name, m.key_id, m.supports_vision, m.rpm_limit, m.rpd_limit, m.tpm_limit, m.tpd_limit
+		FROM fallback_config f
+		JOIN models m ON m.id = f.model_db_id
+		WHERE f.enabled = 1 AND m.enabled = 1
+		ORDER BY f.priority ASC`)
+	if err != nil {
+		return nil, err
+	}
+	return scanModels(rows)
+}
+
+// FavoriteIDs reads the owner's ★ models from settings.
+func (DBStore) FavoriteIDs(ctx context.Context) ([]int64, error) {
+	return FavoriteIDs(ctx, db.From(ctx))
+}
+
+// KeysFor returns the model's pinned key, or its platform's enabled
+// keys, oldest first, skipping keys in cooldown for this model.
+func (DBStore) KeysFor(ctx context.Context, model Model) ([]Key, error) {
+	nowMs := time.Now().UnixMilli()
+	query := `
+		SELECT k.id, k.platform, k.label, k.encrypted_key, k.iv, k.auth_tag, k.base_url, k.monthly_request_cap, k.monthly_token_cap
+		FROM api_keys k
+		WHERE k.enabled = 1 AND k.platform = ?
+		  AND NOT EXISTS (
+			SELECT 1 FROM rate_limit_cooldowns c
+			WHERE c.platform = k.platform AND c.model_id = ? AND c.key_id = k.id
+			  AND c.expires_at_ms > ?)
+		ORDER BY k.id ASC`
+	args := []any{model.Platform, model.ModelID, nowMs}
+	if model.KeyID != nil {
+		query = `
+		SELECT k.id, k.platform, k.label, k.encrypted_key, k.iv, k.auth_tag, k.base_url, k.monthly_request_cap, k.monthly_token_cap
+		FROM api_keys k
+		WHERE k.enabled = 1 AND k.id = ?
+		  AND NOT EXISTS (
+			SELECT 1 FROM rate_limit_cooldowns c
+			WHERE c.platform = k.platform AND c.model_id = ? AND c.key_id = k.id
+			  AND c.expires_at_ms > ?)
+		ORDER BY k.id ASC`
+		args = []any{*model.KeyID, model.ModelID, nowMs}
+	}
+	rows, err := db.From(ctx).QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Key
+	for rows.Next() {
+		var k Key
+		var baseURL sql.NullString
+		if err := rows.Scan(&k.ID, &k.Platform, &k.Label, &k.EncryptedKey, &k.IV, &k.AuthTag, &baseURL, &k.MonthlyRequestCap, &k.MonthlyTokenCap); err != nil {
+			return nil, err
+		}
+		if baseURL.Valid {
+			k.BaseURL = &baseURL.String
+		}
+		out = append(out, k)
+	}
+	return out, rows.Err()
+}
+
+func (DBStore) RecordAttempt(ctx context.Context, a Attempt) {
+	var errText any
+	if a.Error != "" {
+		errText = a.Error
+	}
+	// Embeddings attempts keep model_db_id/requested/served NULL,
+	// as in the original (model_db_id is the chat catalog's id).
+	var requested, served, modelDBID any
+	if a.RequestedModel != "" {
+		requested = a.RequestedModel
+	}
+	if a.ServedModel != "" {
+		served = a.ServedModel
+	}
+	if a.ModelDBID != 0 {
+		modelDBID = a.ModelDBID
+	}
+	requestType := a.RequestType
+	if requestType == "" {
+		requestType = "chat"
+	}
+	_, _ = db.From(ctx).ExecContext(ctx, `
+		INSERT INTO requests
+			(platform, model_id, key_id, status, input_tokens, output_tokens,
+			 latency_ms, error, requested_model, served_model, model_db_id, request_type)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		a.Platform, a.ModelID, a.KeyID, a.Status, a.InputTokens, a.OutputTokens,
+		a.LatencyMs, errText, requested, served, modelDBID, requestType)
+}
+
+// EmbeddingCatalog returns every embedding_models row, enabled or
+// not, ordered by family and priority (family resolution in
+// embeddings.go).
+func (DBStore) EmbeddingCatalog(ctx context.Context) ([]EmbeddingModel, error) {
+	rows, err := db.From(ctx).QueryContext(ctx, `
+		SELECT id, family, platform, model_id, display_name, dimensions,
+		       priority, enabled, key_id, input_type,
+		       rpm_limit, rpd_limit, tpm_limit, tpd_limit
+		FROM embedding_models
+		ORDER BY family ASC, priority ASC, id ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []EmbeddingModel
+	for rows.Next() {
+		var m EmbeddingModel
+		var enabled int64
+		var keyID, rpm, rpd, tpm, tpd sql.NullInt64
+		var inputType sql.NullString
+		if err := rows.Scan(&m.DBID, &m.Family, &m.Platform, &m.ModelID, &m.DisplayName,
+			&m.Dimensions, &m.Priority, &enabled, &keyID, &inputType,
+			&rpm, &rpd, &tpm, &tpd); err != nil {
+			return nil, err
+		}
+		m.Enabled = enabled != 0
+		if keyID.Valid {
+			m.KeyID = &keyID.Int64
+		}
+		if inputType.Valid {
+			m.InputType = inputType.String
+		}
+		for _, pair := range []struct {
+			src sql.NullInt64
+			dst **int64
+		}{{rpm, &m.RPMLimit}, {rpd, &m.RPDLimit}, {tpm, &m.TPMLimit}, {tpd, &m.TPDLimit}} {
+			if pair.src.Valid {
+				v := pair.src.Int64
+				*pair.dst = &v
+			}
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// DefaultEmbeddingFamily reads settings.embeddings_default_family
+// (the family model:"auto" embeddings route to).
+func (DBStore) DefaultEmbeddingFamily(ctx context.Context) (string, error) {
+	var value string
+	err := db.From(ctx).QueryRowContext(ctx,
+		"SELECT value FROM settings WHERE key = 'embeddings_default_family'").Scan(&value)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return value, err
+}
+
+// Cooldown parks a key for this model after a 429, in the
+// original's rate_limit_cooldowns table.
+func (DBStore) Cooldown(ctx context.Context, platform, modelID string, keyID int64, untilMs int64) {
+	_, _ = db.From(ctx).ExecContext(ctx, `
+		INSERT INTO rate_limit_cooldowns (platform, model_id, key_id, expires_at_ms, source, set_at_ms)
+		VALUES (?, ?, ?, ?, 'heuristic', ?)
+		ON CONFLICT(platform, model_id, key_id)
+		DO UPDATE SET expires_at_ms = excluded.expires_at_ms, set_at_ms = excluded.set_at_ms`,
+		platform, modelID, keyID, untilMs, time.Now().UnixMilli())
+}
+
+// TokenHarborKeys returns the enabled tokenharbor keys, oldest
+// first, for the dashboard allowance widget.
+func (DBStore) TokenHarborKeys(ctx context.Context) ([]Key, error) {
+	rows, err := db.From(ctx).QueryContext(ctx, `
+		SELECT id, platform, label, encrypted_key, iv, auth_tag, base_url
+		FROM api_keys
+		WHERE enabled = 1 AND platform = 'tokenharbor'
+		ORDER BY id ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Key
+	for rows.Next() {
+		var k Key
+		var baseURL sql.NullString
+		if err := rows.Scan(&k.ID, &k.Platform, &k.Label, &k.EncryptedKey, &k.IV, &k.AuthTag, &baseURL); err != nil {
+			return nil, err
+		}
+		if baseURL.Valid {
+			k.BaseURL = &baseURL.String
+		}
+		out = append(out, k)
+	}
+	return out, rows.Err()
+}
+
+// SyncTokenHarbor records the live :free lineup an allowance read
+// reported and seeds any new current model. Best effort: a sync
+// failure must never break routing, so the error is dropped (the
+// dashboard widget surfaces allowance state on its own).
+func (DBStore) SyncTokenHarbor(ctx context.Context, current []string) {
+	_, _ = SyncTokenHarborFreeModels(ctx, db.From(ctx), current)
+}
+
+// ProfileModels returns a profile's enabled chain in priority
+// order (profile_models joined to enabled catalog rows).
+func (DBStore) ProfileModels(ctx context.Context, name string) ([]Model, bool, error) {
+	var profileID int64
+	err := db.From(ctx).QueryRowContext(ctx,
+		"SELECT id FROM profiles WHERE LOWER(name) = LOWER(?)", name).Scan(&profileID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	rows, err := db.From(ctx).QueryContext(ctx, `
+		SELECT m.id, m.platform, m.model_id, m.display_name, m.key_id, m.supports_vision,
+		       m.rpm_limit, m.rpd_limit, m.tpm_limit, m.tpd_limit
+		FROM profile_models pm
+		JOIN models m ON m.id = pm.model_db_id
+		WHERE pm.profile_id = ? AND pm.enabled = 1 AND m.enabled = 1
+		ORDER BY pm.priority ASC`, profileID)
+	if err != nil {
+		return nil, true, err
+	}
+	models, err := scanModels(rows)
+	return models, true, err
+}
+
+// ProfileNames lists profile names for /v1/models auto:<name>.
+func (DBStore) ProfileNames(ctx context.Context) ([]string, error) {
+	rows, err := db.From(ctx).QueryContext(ctx,
+		"SELECT name FROM profiles ORDER BY sort_order ASC, id ASC")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		out = append(out, name)
+	}
+	return out, rows.Err()
+}
+
+// CheckQuota applies quota.go semantics over rate_limit_usage and
+// key_monthly_usage. Retry-After estimates: rpm/tpm until the
+// oldest row in the minute leaves it; rpd/tpd until the daily
+// window rolls; monthly until next UTC month.
+func (DBStore) CheckQuota(ctx context.Context, model Model, key Key, estimatedTokens int64, now time.Time) (QuotaVerdict, error) {
+	q := db.From(ctx)
+	nowMs := now.UnixMilli()
+	minuteAgo := now.Add(-time.Minute).UnixMilli()
+	dayStart := DailyWindowStart(model.Platform, now).UnixMilli()
+
+	count := func(kind string, sinceMs int64) (int64, int64, error) {
+		var used int64
+		var oldest sql.NullInt64
+		expr := "COUNT(*)"
+		if kind == "tokens" {
+			expr = "COALESCE(SUM(tokens),0)"
+		}
+		err := q.QueryRowContext(ctx, `
+			SELECT `+expr+`, MIN(created_at_ms) FROM rate_limit_usage
+			WHERE platform = ? AND model_id = ? AND key_id = ? AND kind = ?
+			  AND created_at_ms > ?`,
+			model.Platform, model.ModelID, key.ID, kind, sinceMs).Scan(&used, &oldest)
+		return used, oldest.Int64, err
+	}
+	blocked := func(reason string, retryAfter int64) QuotaVerdict {
+		if retryAfter < 1 {
+			retryAfter = 1
+		}
+		return QuotaVerdict{Allowed: false, Reason: reason,
+			Message: quotaMessage(model, reason, retryAfter), RetryAfterSec: retryAfter}
+	}
+	minuteRetry := func(oldestMs int64) int64 {
+		return (oldestMs + 60000 - nowMs + 999) / 1000
+	}
+	dayRetry := func() int64 {
+		if model.Platform == "google" {
+			// Next Pacific midnight ≈ window start + 24h (23/25h on DST days).
+			return int64(time.UnixMilli(dayStart).Add(24 * time.Hour).Sub(now).Seconds())
+		}
+		return 3600 // sliding day: estimate, oldest row unknown here
+	}
+
+	if model.RPMLimit != nil {
+		used, oldest, err := count("request", minuteAgo)
+		if err != nil {
+			return QuotaVerdict{}, err
+		}
+		if used >= *model.RPMLimit {
+			return blocked("rpm_limit", minuteRetry(oldest)), nil
+		}
+	}
+	if model.RPDLimit != nil {
+		used, _, err := count("request", dayStart)
+		if err != nil {
+			return QuotaVerdict{}, err
+		}
+		if used >= *model.RPDLimit {
+			return blocked("rpd_limit", dayRetry()), nil
+		}
+	}
+	if model.TPMLimit != nil {
+		used, oldest, err := count("tokens", minuteAgo)
+		if err != nil {
+			return QuotaVerdict{}, err
+		}
+		if used+estimatedTokens > *model.TPMLimit {
+			return blocked("tpm_limit", minuteRetry(oldest)), nil
+		}
+	}
+	if model.TPDLimit != nil {
+		used, _, err := count("tokens", dayStart)
+		if err != nil {
+			return QuotaVerdict{}, err
+		}
+		if used+estimatedTokens > *model.TPDLimit {
+			return blocked("tpd_limit", dayRetry()), nil
+		}
+	}
+	if key.MonthlyRequestCap > 0 || key.MonthlyTokenCap > 0 {
+		month := now.UTC().Format("2006-01")
+		var reqs, toks int64
+		err := q.QueryRowContext(ctx,
+			"SELECT requests, tokens FROM key_monthly_usage WHERE key_id = ? AND month = ?",
+			key.ID, month).Scan(&reqs, &toks)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return QuotaVerdict{}, err
+		}
+		if key.MonthlyRequestCap > 0 && reqs >= key.MonthlyRequestCap {
+			return blocked("monthly_request_cap", SecondsUntilNextMonth(now)), nil
+		}
+		if key.MonthlyTokenCap > 0 && (toks >= key.MonthlyTokenCap || toks+estimatedTokens > key.MonthlyTokenCap) {
+			return blocked("monthly_token_cap", SecondsUntilNextMonth(now)), nil
+		}
+	}
+	return QuotaVerdict{Allowed: true}, nil
+}
+
+// RecordUsage writes the original's two ledger rows for one
+// successful attempt and prunes rows older than a day (the
+// original prunes on a throttle; the table is small here).
+func (DBStore) RecordUsage(ctx context.Context, model Model, key Key, tokens int64, now time.Time) {
+	q := db.From(ctx)
+	nowMs := now.UnixMilli()
+	_, _ = q.ExecContext(ctx, `
+		INSERT INTO rate_limit_usage (platform, model_id, key_id, kind, tokens, created_at_ms)
+		VALUES (?, ?, ?, 'request', 0, ?), (?, ?, ?, 'tokens', ?, ?)`,
+		model.Platform, model.ModelID, key.ID, nowMs,
+		model.Platform, model.ModelID, key.ID, tokens, nowMs)
+	_, _ = q.ExecContext(ctx,
+		"DELETE FROM rate_limit_usage WHERE created_at_ms <= ?", nowMs-24*60*60*1000)
+}

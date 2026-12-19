@@ -1,0 +1,1744 @@
+# gollm-api — Documento del proyecto
+
+> Versión de FreeLLMAPI escrita 100% en Go sobre **Laravel Go oficial**
+> (`go.laravel.com`), con **Halogen** (https://halogenhq.dev/) para el dashboard.
+> Todo el trabajo vive en la ThinkPad, en `C:\Users\Admin\Desktop\gollm-api`,
+> y se opera por su MCP. Nada del proyecto vive fuera de esta máquina.
+
+Fecha de definición: 2026-12-18. Estado: esqueleto descargado, sin código propio aún.
+
+## 1. Qué es
+
+Un gateway self-hosted, compatible con la API de OpenAI, que agrega los
+free tiers de muchos proveedores LLM detrás de un solo endpoint `/v1`:
+
+- El cliente apunta cualquier SDK OpenAI a `http://localhost:<puerto>/v1`
+  con un único token propio (`gollm-...`) y deja de saber qué proveedor responde.
+- Un router elige el mejor modelo disponible por petición y hace **failover
+  automático** cuando un proveedor devuelve 429, 5xx o timeout, con cooldown
+  por key y rotación de keys.
+- Tracking de cuota por `(proveedor, modelo, key)`: RPM, RPD, TPM, TPD,
+  para no pasarse de los límites gratuitos de cada proveedor.
+- Las API keys de los proveedores se guardan **cifradas (AES-256-GCM)** en la
+  base de datos y solo se descifran en memoria al momento de la petición.
+- Dashboard de administración con **Halogen**, declarado en código Go tipado
+  y protegido por policies.
+
+Es una herramienta de uso personal / experimentación: los free tiers cambian
+de modelos y límites sin aviso, no hay SLA y ninguna cuota se promete.
+
+Referencia de comportamiento: FreeLLMAPI (https://github.com/tashfeenahmed/freellmapi).
+Se reimplementa el concepto en Go; no se copia su código.
+
+## 2. Reglas del proyecto
+
+1. **100% Go en código propio.** Backend, lógica, CLI y declaración del panel
+   en Go. Sin Inertia, React ni TypeScript propios: el starter oficial los
+   trae y se retiran. La única excepción es el renderer React **precompilado**
+   de Halogen (`halogenhq.dev/halogen/react`), que es una dependencia, no
+   código del proyecto, y no requiere build de frontend.
+2. **Sin CLI de Laravel.** El esqueleto se baja directo de GitHub
+   (`laravel/go`); los comandos se corren con `go run . <comando>`.
+3. **Binario 100% estático** (decisión del dueño, 2026-12-18):
+   `CGO_ENABLED=0 go build -ldflags='-s -w'`, sin dependencias de runtime
+   ni librerías del sistema. Solo lo acompañan `storage/` (SQLite) y `.env`.
+   Verificado: el driver SQLite de Laravel Go v0.4.0
+   (`go.laravel.com/db/sqlite`) usa `modernc.org/sqlite`, Go puro sin cgo,
+   así que el binario estático no se rompe por la base de datos.
+4. **Versiones fijadas.** Laravel Go y Halogen son beta 0.x: cada minor puede
+   romper APIs. Halogen y Laravel Go avanzan en la misma minor
+   (Halogen 0.4 ↔ `go.laravel.com v0.4.0`). No se actualiza una minor sin
+   leer las guías de upgrade de ambos.
+5. **Preguntar antes de decidir.** Cualquier decisión de alcance, proveedores,
+   base de datos o despliegue se pregunta al dueño antes de implementarla.
+
+## 3. Estado verificado al crear la carpeta (2026-12-18)
+
+- Esqueleto clonado directo de https://github.com/laravel/go (rama `0.x`,
+  commit `595768d`), sin usar el CLI de Laravel. El remoto quedó renombrado
+  a `upstream` para no confundirlo con el repo propio.
+- `go.mod`: módulo `app`, Go 1.27, **`go.laravel.com v0.4.0`** — coincide con
+  la minor que exige Halogen 0.4.
+- ThinkPad: Go 1.27.4, git 2.54, Node v26.5.0. El CLI de Laravel no está
+  instalado y no se usará.
+- El esqueleto trae driver Postgres, Inertia y frontend React/TS: todo eso
+  se ajusta en la Fase 0 (ver §8) según las decisiones de §9.
+- Halogen para Go aún no tiene release etiquetado (paridad Go en curso):
+  se instala desde `main` y queda fijado por pseudo-versión en `go.mod`/`go.sum`
+  (`go get halogenhq.dev/halogen/console@main`, según su guía de instalación
+  para Go). Su API puede cambiar entre minors: se verifica contra el código
+  del módulo y la documentación `main` de Halogen, no de memoria.
+
+## 4. La skill de Laravel Go (referencia, no verdad de API)
+
+El dueño aportó una skill de Laravel Go verificada en una app real, fijada a
+`go.laravel.com v0.2.0` + Go 1.27. Queda por detrás de la línea actual (0.4),
+así que se usa como **patrones y pitfalls**, y cada API se confirma en el
+código del módulo instalado. Lecciones que aplican a este proyecto:
+
+- Migraciones registradas **a mano** en `database/migrations/migrations.go`;
+  no hay autodescubrimiento.
+- `model.Create` infiere la tabla desde el struct: declarar `TableName()`
+  cuando no coincida, o el INSERT va a otra tabla sin error de compilación.
+- Las rutas de API necesitan **exención CSRF**
+  (`middleware.ValidateCSRFToken{Except: [...]}`) o un cliente real recibe
+  **419**. El panel sí lleva CSRF.
+- `m.Replace` empareja middleware **por tipo**: para sustituir `TrustHosts`
+  hay que pasar el tipo del framework y validar hosts en middleware propio.
+- `r.PathInt` devuelve `(int64, error)`; la query se lee con
+  `r.URL.Query().Get(...)` (no existe `r.QueryValue`).
+- Sesión + bcrypt para el admin, cookie HttpOnly, límite de intentos de
+  login propio por IP.
+- Comandos CLI: struct con `Name()/Description()/Run(...)`, argumentos con
+  `Arguments()`, registro en `commands.All`, tareas en `commands.Schedule`.
+- Pruebas feature con el cliente de pruebas del framework **más** HTTP crudo
+  o navegador real para CSRF, cookies y streaming (el cliente de pruebas no
+  reproduce todo).
+- Timeout por petición (~30 s en v0.2.0): **verificar en 0.4**, porque un
+  streaming LLM largo puede chocar con él. Laravel Go es un `http.Handler`
+  sobre `net/http`, así que si el framework corta, el handler `/v1` se monta
+  como handler estándar vía adaptadores. Es el punto central del spike.
+- Despliegue: binario estático `CGO_ENABLED=0`, `storage/` persistente,
+  backups de SQLite con `VACUUM INTO`, assets propios con hash en el nombre.
+
+## 5. Arquitectura propuesta
+
+```
+gollm-api/
+  main.go                  arranque (go run . serve / migrate / ...)
+  bootstrap/app.go         wiring: rutas, middleware, drivers, Halogen
+  routes/
+    api.go                 /v1/* (sin CSRF, auth por token)
+    web.go                 panel Halogen + login
+  handlers/                handlers delgados (HTTP -> servicios)
+  models/                  structs + consultas (User, Provider, ...)
+  internal/
+    llm/                   tipos OpenAI, normalización petición/respuesta
+    providers/             interfaz Provider + adaptadores por proveedor
+    router/                scoring, estrategias, cadena de failover
+    ratelimit/             ledger RPM/RPD/TPM/TPD + cooldowns
+    catalog/               catálogo de modelos/endpoints y su sync
+    crypto/                AES-256-GCM de keys, hash de tokens
+    usage/                 registro de uso (sin prompts por defecto)
+  panel/                   recursos Halogen (declaración en Go)
+  database/migrations/     migraciones registradas a mano
+  commands/                CLI propia (catalog:sync, keys:check, ...)
+  tests/feature/           pruebas feature
+  storage/                 SQLite + archivos (persistente, fuera del binario)
+```
+
+### Flujo de una petición `POST /v1/chat/completions`
+
+1. Auth: token `gollm-...` contra su hash en BD; scopes y expiración.
+2. Validar y normalizar la petición (mensajes, tools, `response_format`...).
+3. Resolver el modelo pedido: concreto, alias, `auto`, `auto:<perfil>`.
+4. Candidatos = endpoints que cumplen capacidad (tools/visión/contexto),
+   con cuota disponible y sin cooldown; ordenados por score
+   (salud, latencia, cuota restante, capacidad).
+5. Intentos con timeout por proveedor y presupuesto total de tiempo.
+   Failover solo en errores reintentables (429, 5xx, timeout, red);
+   nunca en un 400 de validación. En streaming no se reintenta después
+   del primer token enviado al cliente.
+6. Registrar uso: proveedor/modelo/key, tokens, latencia, resultado.
+   Actualizar contadores y, si hubo 429, aprender el límite reportado
+   y poner la key en cooldown.
+7. Si todo falla: error en formato OpenAI con el detalle de intentos.
+
+### Superficie API por fases
+
+- MVP: `POST /v1/chat/completions` (streaming SSE + tool calling),
+  `GET /v1/models`.
+- Después: `POST /v1/responses` (lo que pide Codex CLI),
+  `POST /v1/embeddings` (failover **solo** entre el mismo modelo),
+  superficie Anthropic `POST /v1/messages` (Claude Code),
+  imágenes/audio si se decide.
+
+## 6. Modelo de datos (borrador)
+
+- `users` — admin del panel (sesión Laravel Go).
+- `providers` — proveedor, tipo de adaptador, base URL, activo.
+- `provider_keys` — ciphertext + nonce + últimos 4 caracteres, estado,
+  cooldown hasta. El valor nunca se muestra en el panel (write-only).
+- `model_families` / `model_endpoints` — modelo lógico y cada
+  `(proveedor, modelo)` concreto con capacidades, contexto y límites.
+- `routing_profiles` / `profile_entries` — cadenas ordenadas con nombre
+  (p. ej. `coding`, `vision`), seleccionables con `auto:<perfil>`.
+- `api_tokens` — token del cliente: hash, nombre, scopes, expiración,
+  último uso. El valor solo se muestra al crearlo.
+- `usage_events` — un registro por intento (sin prompt por defecto),
+  retención configurable (p. ej. 90 días).
+- `rate_counters`, `cooldowns` — estado del ledger de cuotas.
+- `catalog_syncs`, `audit_logs` — sincronizaciones y auditoría del panel.
+
+Base de datos: **SQLite rápido** (decisión del dueño, 2026-12-18; sin
+Postgres). Driver `go.laravel.com/db/sqlite` (Go puro, sin cgo, compatible
+con el binario estático) y afinado para velocidad:
+
+- `journal_mode=WAL`, `synchronous=NORMAL`, `busy_timeout` generoso,
+  `cache_size` amplio, `mmap_size`, `temp_store=MEMORY`,
+  `foreign_keys=ON`.
+- Ledger de cuotas con **ventanas en memoria** para el camino caliente
+  (chequeos RPM/RPD/TPM/TPD sin tocar disco) y SQLite como registro
+  durable, igual que hace el original.
+- Escrituras de uso en lote / cola de un solo escritor; lecturas del
+  panel por WAL sin bloquear al router.
+- Índices en `(platform, model_id, key_id, created_at)` y retención con
+  agregados por hora para que las tablas de uso no crezcan sin control.
+
+## 7. Dashboard con Halogen
+
+Recursos declarados en Go, cada uno con su policy:
+
+- **Providers** y **ProviderKeys** (secreto write-only, probar key con acción).
+- **Models/Endpoints** con capacidades y límites; activar/desactivar.
+- **RoutingProfiles** con su cadena ordenada.
+- **ApiTokens** (crear/revocar; el valor se ve una sola vez).
+- **UsageLogs** solo lectura: tablas con búsqueda/filtros en SQL,
+  widgets de consumo, latencia y fallos por proveedor.
+- **Users** y acceso al panel por policy.
+
+Halogen aporta tablas, formularios validados en servidor, acciones con
+policy, dashboard/widgets y exports, sin escribir frontend propio.
+
+## 8. Fases
+
+- **Fase 0 — Spike (antes de construir):** fijar Halogen `@main` +
+  Laravel Go v0.4.0, panel vacío que bootea y deja entrar, SQLite
+  funcionando, y streaming SSE de más de 60 s sin corte. Si algo de esto
+  falla, se decide el ajuste antes de seguir.
+- **Fase 1 — MVP:** chat completions + models + streaming + tools,
+  adaptador genérico OpenAI-compatible y los primeros proveedores que
+  se decidan, keys cifradas, token único, failover con cooldown,
+  panel Halogen CRUD, uso básico, binario único.
+- **Fase 2:** Responses API, embeddings, perfiles de routing, scoring,
+  sync de catálogo, superficie Anthropic.
+- **Fase 3 (si se pide):** imágenes/audio, multiusuario con cuotas por
+  token, instaladores.
+
+Criterios de aceptación verificables (MVP): un 429 del primer proveedor
+responde desde el segundo sin que el cliente lo note; el streaming llega
+token a token; un tool call hace round-trip; ninguna key aparece en logs,
+panel ni respuestas; `/v1` no devuelve 419 y el panel sí exige CSRF;
+todo corre desde un solo binario.
+
+## 9. Decisiones abiertas (preguntar al dueño)
+
+1. ~~Base de datos~~ **Resuelta:** SQLite rápido + binario 100% estático.
+2. **Proveedores del MVP:** p. ej. genérico OpenAI-compatible + Groq +
+   Gemini + OpenRouter, u otra lista.
+3. **Alcance:** uso personal local (recomendado para empezar) o multiusuario.
+4. **Git:** el clon conserva el historial de `laravel/go` con remoto
+   `upstream`. ¿Se borra `.git` y se inicia repo propio, o se conserva
+   para traer actualizaciones del esqueleto?
+5. **Puerto y nombre del binario** para uso diario.
+
+## 10. Seguridad
+
+- Keys de proveedores cifradas AES-256-GCM; clave maestra en `.env`,
+  nunca en el repo. Rotación prevista.
+- Tokens del cliente guardados como hash; comparación en tiempo constante.
+- Endpoints custom (Ollama/llama.cpp locales): validar esquema y destino
+  contra SSRF; permitir red local solo en modo explícito.
+- Límites de tamaño de cuerpo, timeouts por proveedor y totales,
+  CORS configurable, admin solo con sesión + policy.
+- Sin prompts en logs por defecto; el uso guarda metadatos, no contenido.
+
+## Fuentes
+
+- Halogen: https://halogenhq.dev/ y su política de versiones
+  (Halogen 0.4 ↔ Laravel Go v0.4.0; módulo Go sin release, sigue `main`).
+- Laravel Go oficial: https://laravel.com/go/docs/main/installation
+  y el esqueleto https://github.com/laravel/go (descargado directo,
+  sin CLI).
+- Referencia de concepto: https://github.com/tashfeenahmed/freellmapi
+- Skill de Laravel Go aportada por el dueño (v0.2.0): patrones y pitfalls.
+
+
+## 11. Compatibilidad con el FreeLLMAPI original (análisis 2026-12-18)
+
+Pregunta del dueño: ¿es viable mantener la estructura de base de datos y
+todo, para ser compatible con el original? Respuesta: **sí, por niveles**,
+y el nivel se decide antes de la Fase 1 porque condiciona el esquema.
+
+El original ya es SQLite (`server/data/freeapi.db`, configurable con
+`FREEAPI_DB_PATH`), con más de 20 tablas definidas por migraciones
+TypeScript en `server/src/db/migrations/` y una tabla `migrations` que
+registra las aplicadas. Tablas conocidas: `models`, `embedding_models`,
+`media_models`, `quirks`, `quirk_targets`, `api_keys`, `users`, `sessions`,
+`client_profiles`, `requests`, `request_attempts`, `request_hourly`,
+`response_cache`, `rate_limit_usage`, `rate_limit_cooldowns`, `backups`,
+ajustes y perfiles de routing. Las keys van cifradas AES-256-GCM con
+`ENCRYPTION_KEY` (64 hex) o archivo `.encryption-key` junto a la BD;
+el formato exacto (IV, tag, codificación) se verifica en el código fuente
+en un commit fijado, porque las fuentes secundarias se contradicen.
+
+### Nivel A — Compatibilidad de API (recomendado como base)
+
+Misma superficie `/v1` (chat, responses, messages, models, embeddings),
+mismo token unificado `freellmapi-...`, mismos nombres de modelo y
+`auto`/`auto:<perfil>`, mismos encabezados de respuesta. Esquema propio
+en SQLite. Es lo que los clientes notan; coste bajo.
+
+### Nivel B — Compatibilidad de base de datos (viable, coste medio)
+
+Abrir el mismo `freeapi.db` del original y trabajar sobre sus tablas:
+mismos nombres/columnas, misma tabla `migrations` con los mismos nombres
+de migración, mismo cifrado de keys con la misma `ENCRYPTION_KEY`,
+mismos ajustes y perfiles. Permite migrar una instalación existente
+cambiando solo el binario, y volver atrás.
+
+Condiciones y fricciones conocidas:
+
+- **Colisión de tablas del framework:** el esqueleto Laravel Go trae
+  migraciones `users`, `sessions`, `cache`, `jobs` y el original ya tiene
+  `users` y `sessions` con otras columnas. Solución: no usar las
+  migraciones del esqueleto tal cual; mapear los modelos a las tablas del
+  original (`TableName()`) y crear las tablas extra del framework con
+  prefijo propio (p. ej. `gollm_jobs`, `gollm_cache`) o adaptar columnas.
+- **Migraciones:** las del original son TypeScript; en Go se reescriben
+  como migraciones equivalentes que producen el mismo esquema y registran
+  los mismos nombres, para que una BD creada por uno arranque en el otro.
+  El catálogo semilla de modelos también hay que reproducirlo o importarlo.
+- **Auth del panel:** el original usa su propio login/sesión; con Halogen
+  el panel es otro, así que la compatibilidad de BD no implica reusar su
+  dashboard React ni sus rutas `/api/*` de administración, salvo que se
+  implementen también (Nivel C).
+- **Deriva del upstream:** el original cambia esquema y catálogo seguido
+  (decenas de proveedores, sync firmado de catálogo). Mantener el Nivel B
+  exige fijar una versión/commit de referencia y seguir sus migraciones;
+  es un compromiso de mantenimiento, no un trabajo de una vez.
+
+### Nivel C — Drop-in total (viable, coste alto)
+
+Nivel B + rutas `/api/*` de administración compatibles + mismo
+comportamiento de router/estrategias/quirks + sync de catálogo. En la
+práctica, un clon fiel: posible, pero convierte el proyecto en seguir al
+upstream función a función.
+
+### Decisión: Nivel B (dueño, 2026-12-18)
+
+Se mantiene la misma base de datos que el original. Referencia clonada en
+la ThinkPad, fuera de este repo, en
+`C:\Users\Admin\Desktop\freellmapi-referencia` (shallow, commit fijado
+`c40b958` — "Keep digits in Cloudflare Workers AI answers (#2480)").
+De ese commit se verificó directamente en su código:
+
+- **64 migraciones** TypeScript en `server/src/db/migrations/`, desde
+  `20260101_000000_legacy_baseline` hasta
+  `20261216_000001_tombstone_catalog_ack`.
+- **40 tablas** creadas por esas migraciones: `models`, `api_keys`,
+  `requests`, `rate_limit_usage`, `rate_limit_cooldowns`,
+  `fallback_config`, `profiles`, `profile_models`, `settings`, `users`,
+  `sessions`, `provider_quota_state`, `provider_quota_observations`,
+  `embedding_models`, `media_models`, `quirks`, `quirk_targets`,
+  `catalog_model_tombstones`, `model_overrides`, `request_hourly`,
+  `request_attempts`, `url_tokens`, `client_profiles`,
+  `custom_model_tombstones`, `playground_conversations`, `server_logs`,
+  `backups`, `idempotency_claims`, `response_cache`, `key_monthly_usage`,
+  `model_probe_status`, `search_requests`, `decision_requests`,
+  `cloudflare_neuron_usage`, `model_monthly_usage`,
+  `user_oidc_identities`, `model_egress`, `playground_attachments`
+  (más tablas temporales de rebuild y la tabla `migrations` del runner).
+  El modelo de datos de §6 queda **sustituido** por este esquema: no se
+  inventan tablas paralelas para lo que el original ya modela.
+- **Cifrado exacto** (`server/src/lib/crypto.ts`): AES-256-GCM, clave de
+  32 bytes en hex (64 caracteres) desde `ENCRYPTION_KEY` o, fuera de
+  producción, archivo `.encryption-key` junto a la BD; IV aleatorio de
+  **16 bytes** por secreto; ciphertext, IV y tag de 16 bytes guardados
+  en **hex** en columnas separadas (`encrypted_key`, `iv`, `auth_tag`).
+  En Go exige `cipher.NewGCMWithNonceSize(block, 16)` (el nonce estándar
+  de Go es 12). Fingerprint de clave: `sha256:` + primeros 16 hex del
+  SHA-256 de la clave. Replicable al 100%: una BD del original abre en
+  gollm-api con la misma clave, y viceversa.
+- Licencia del original: MIT. El esquema y los formatos se reimplementan
+  en Go dejando constancia de la referencia; no se copia código TypeScript.
+
+Trabajo que esto implica en Fase 0/1: reexpresar las 64 migraciones en Go
+con los mismos nombres y el mismo esquema resultante (verificable
+comparando `sqlite_master` contra una BD creada por el original), sembrar
+el catálogo igual, y resolver la colisión `users`/`sessions` del
+esqueleto Laravel Go mapeando a las tablas del original y prefijando las
+tablas extra del framework.
+## 12. Fase 0 — resultados (2026-12-18, ThinkPad)
+
+Spike ejecutado y verificado en vivo, todo en
+`C:\Users\Admin\Desktop\gollm-api`:
+
+- **Versiones fijadas**: Halogen `v0.0.0-20261219022427-3ae0985a7637`
+  (main, pseudo-versión) arrastró Laravel Go a
+  `v0.4.1-0.20261217164652-b0e5362cfb23`. Quedan pineadas en
+  `go.mod`/`go.sum`; no actualizar una sin la otra.
+- **SQLite**: driver `go.laravel.com/db/sqlite` (modernc, Go puro);
+  `DATABASE_URL=sqlite:storage/freeapi.db`. El driver ya activa WAL,
+  foreign keys, busy_timeout 5 s y transacciones de escritura inmediatas.
+  Migraciones del esqueleto corrieron (users/sessions/cache/jobs) — BD de
+  spike desechable; el esquema Nivel B las sustituye en Fase 1.
+- **Sin Inertia**: middleware Inertia retirado, `/` redirige a `/admin`.
+  Los archivos `resources/js|css` del esqueleto quedan sin uso, pendientes
+  de borrado con OK del dueño.
+- **Panel Halogen**: `halogen:install` generó `admin/panel.go` +
+  `admin/panel_test.go`; `TestThePanelBoots` pasa. Usuario de spike:
+  `admin@gollm.local` (clave temporal de spike, cambiar). Verificado con
+  el binario: `/up` 200, `/` 302→`/admin`, `/admin` 302→`/admin/login`,
+  `/admin/login` 200.
+- **SSE > 60 s**: endpoint temporal `GET /spike/stream`
+  (`handlers/spike`, `route.Timeout(5m)`, `web.StreamEvents`) emitió 13
+  ticks cada 5 s + `[DONE]`, 200, sin corte a los 60 s. Quirk: el
+  framework añade un evento final `update` con `</stream>`; tenerlo en
+  cuenta al escribir el streaming de `/v1` (quizá `web.Stream` crudo).
+- **Binario estático**: `CGO_ENABLED=0 go build -ldflags "-s -w"` →
+  `storage/gollm-api.exe`, 67.7 MB (renderer de Halogen embebido).
+  Servido en `127.0.0.1:8099` para la verificación y detenido después.
+- **Operación MCP**: comandos >~100 s pegan en el timeout 524 de
+  Cloudflare del MCP de la ThinkPad; usar `.bat` con redirección a log
+  en `storage/` y revisar el log (quedan `phase0-*.bat` de referencia).
+  Las comillas en comandos `cmd` vía MCP se mutilan: meter lo complejo
+  en `.bat` escritos con `write_file` (campo `data`).
+
+Pendiente de decisión del dueño: proveedores del MVP, alcance
+personal/multiusuario, historial git (¿repo propio o seguir sobre el
+clon de `laravel/go`?), puerto y nombre del binario, borrado del
+frontend del esqueleto.
+
+
+## 13. Fase 1 — migraciones Nivel B portadas a Go (2026-12-18, ThinkPad)
+
+Las 64 migraciones del original (commit fijado `c40b958`, MIT) están
+portadas a Go en `internal/freellmdb/` (15 archivos, ~233 KB), con el
+baseline legado completo (seed + V1-V25 + embeddings/media/quirks +
+pricing + unified key + perfiles) y `model-pricing.ts`. Comando:
+`go run . freellm:migrate [--db ruta] [--status] [--limit n]`
+(ruta por defecto: `FREEAPI_DB_PATH`, si no `DATABASE_URL`, si no
+`storage/freeapi.db`).
+
+Diseño:
+
+- **Runner propio**, réplica del original
+  (`server/src/db/migrate/runner.ts`): tabla `migrations`
+  (id/filename/applied_at, SQL idéntico), filenames exactos con sufijo
+  `.ts`, orden exacto de `DEFAULT_MIGRATIONS` (= orden de filename; una
+  entrada, `20261028_000001`, va como literal en defaults.ts), cada
+  migración + su registro en una transacción, idempotente. No se usa el
+  migrador de Laravel Go: su tabla `migrations` (id/migration/batch)
+  colisiona en nombre con esquema incompatible.
+- **Solo `up()`**. Los `down()` no se portaron: varios son lossy o
+  irreversibles por diseño (el baseline lanza error) y nada en
+  gollm-api hace rollback todavía. Documentado en el paquete; no se
+  finge reversibilidad.
+- **Crypto** (`crypto.go`): AES-256-GCM, clave hex 64 desde
+  `ENCRYPTION_KEY` o `.encryption-key` junto a la BD (con migración de
+  la fila legacy de `settings`), IV 16 bytes
+  (`NewGCMWithNonceSize(block, 16)`), hex en
+  `encrypted_key`/`iv`/`auth_tag`. Vector de Node verificado en test.
+- Transacciones anidadas del original (`db.transaction` dentro de una
+  migración) se omiten: la migración ya corre dentro de una transacción.
+  `PRAGMA foreign_keys` dentro de transacción es no-op en SQLite; se
+  portó tal cual donde aparecía.
+
+Verificación en vivo (BDs en `storage/`, sin tocar la BD spike
+`freeapi.db` ni el clon de referencia):
+
+- BD de referencia creada corriendo las migraciones **originales**
+  (Node 26 type-stripping + loader `.js`->`.ts` + shim `Db` sobre
+  `node:sqlite` con savepoints; scripts `storage/run-original-migrations.mjs`,
+  `ts-loader.mjs`): 64 aplicadas.
+- BD fresca con el port Go (`storage/freellm-fresh.db`): 64 aplicadas.
+  **Diff contra la referencia: schema idéntico** (`sqlite_master`
+  completo: 40 tablas incl. `migrations`+`sqlite_sequence`, 63 índices,
+  4 triggers) **y datos idénticos** fila a fila enmascarando solo
+  valores volátiles (applied_at, unified_api_key, timestamps de
+  seed). Conteos: models 108, fallback_config 108, profile_models 108,
+  embedding_models 10, quirks 11, quirk_targets 13, settings 12,
+  profiles 1. Dumps: `storage/schema-reference.txt`,
+  `storage/schema-fresh.txt`.
+- Idempotencia: segunda corrida = "Nothing to migrate", 64/64.
+- Reanudación: `--limit 20`, filas dummy en `api_keys`/`settings`,
+  corrida completa aplica las 44 restantes y preserva las dummy.
+- Cruce: el runner original sobre la BD creada por Go = no-op (64), y
+  el runner Go sobre la BD creada por el original = no-op. Las BDs son
+  intercambiables.
+- `go vet` limpio, `go test ./internal/freellmdb/... ./commands/... ./admin/...`
+  OK, binario estático `CGO_ENABLED=0` OK (68.0 MB).
+
+Huecos conocidos:
+
+- `down()` no portado (arriba).
+- Colisión `users`/`sessions` con el esqueleto Laravel Go sigue
+  abierta: las migraciones del esqueleto y el auth de Halogen aún no se
+  recablearon a las tablas del original (`SESSION_TABLE=gollm_sessions`
+  es la salida investigada para sesiones). No correr `freellm:migrate`
+  sobre la BD spike del esqueleto hasta resolverlo.
+- El catálogo sembrado es el del commit fijado; en el original los
+  datos de modelos post-V25 llegan por catalog-sync (firmado, con
+  retraso para instalaciones free), no por migraciones. Sincronizar el
+  catálogo vivo queda fuera de esta fase.
+- `storage/.encryption-key` se generó durante la verificación (clave
+  dev junto a las BDs de prueba); las BDs de prueba en `storage/`
+  (freellm-*.db) son desechables.
+- Sin commit: la decisión de historial git sigue abierta.
+
+## 14. Alcance confirmado por el dueño (2026-12-18)
+
+- **Igual al original solo en dos cosas**: (1) la base de datos
+  (esquema, datos, cifrado, migraciones — Nivel B, ya verificado en §13)
+  y (2) el formato de lo exportado/importado: export de keys
+  (json|env|csv, con reauth) e import (archivo multipart, preview,
+  import-selected) y backups (descarga/restauración) deben ser
+  intercambiables con el original.
+- **Todo lo demás es Laravel Go + Halogen**, a la manera del framework:
+  no se replica el dashboard React del original, ni sus rutas admin
+  /api/*, ni su comportamiento interno exacto de router/quirks más allá
+  de lo que la BD y los formatos exigen.
+- **Inicio de sesión con sesión para protegerlo, pensado para VPS**:
+  el panel y la administración quedan tras login; el binario estático
+  se despliega en un VPS (reverse proxy/TLS delante, ENCRYPTION_KEY y
+  APP_KEY por entorno, storage persistente). Para no romper la igualdad
+  de BD, el login usa las tablas del original: users (email,
+  password_hash scrypt$saltHex$hashHex, has_local_password) y sessions
+  (token_hash SHA-256, user_id, expires_at_ms, auth_source) — verificado
+  en server/src/lib/password.ts y services/auth.ts del original. Nada de
+  bcrypt ni de la tabla users/sessions del esqueleto Laravel en la BD
+  compartida; si el framework necesita tablas propias van prefijadas
+  (gollm_*) o fuera de esta BD.
+
+- **API key unificada en formato OpenAI**: las keys generadas por
+  gollm-api son `sk-` + 48 hex (24 bytes, misma entropía que el
+  original), no `freellmapi-`. Se guarda en la misma fila
+  settings.unified_api_key, así que la BD sigue siendo intercambiable
+  (el original compara el valor exacto, no el prefijo). Al autenticar
+  se acepta el valor guardado tal cual, de modo que una BD importada
+  con key `freellmapi-...` sigue funcionando; solo la generación y
+  regeneración emiten `sk-...`. Aplicado en baseline_d.go.
+
+## 15. Login con sesión sobre la BD del original (2026-12-18, ThinkPad)
+
+El panel queda protegido por inicio de sesión con sesión, pensado
+para VPS, usando las tablas del original tal cual (igualdad de BD,
+§14). Sin registro público: la primera cuenta se crea en el servidor.
+
+Diseño:
+
+- **Modelo** (`models/user.go`): remapeado a la tabla del original
+  `users(id, email UNIQUE, password_hash, created_at,
+  has_local_password)`. `AuthPassword()` devuelve el hash scrypt
+  (solo fingerprint de sesión del framework); sin `remember_token`,
+  remember desactivado. El panel muestra el email como nombre
+  (`UserNameFunc`).
+- **Paquete `internal/gollmauth/`**: réplica byte a byte del auth del
+  original (`lib/password.ts`, `services/auth.ts`): scrypt
+  `scrypt$saltHex$hashHex` (salt 16 B, key 64 B, N=16384 r=8 p=1,
+  comparación en tiempo constante), email normalizado trim+minúsculas,
+  sesiones con token de 32 bytes hex del que solo se guarda el
+  SHA-256 en `sessions.token_hash`, TTL 30 días en `expires_at_ms`,
+  `auth_source='password'`, expiración que borra la fila.
+  `golang.org/x/crypto` ya estaba en el grafo; pasó a dependencia
+  directa con `go mod tidy`.
+- **Provider `auth.Users` propio** registrado en bootstrap: lee la
+  tabla del original. `UpdatePassword` rechaza el hash bcrypt del
+  framework (rompería la compatibilidad scrypt; el cambio de
+  contraseña irá por flujo propio) y `UpdateRememberToken` es no-op
+  documentado. Sin reset/profile/registro de Halogen.
+- **Login propio** (`handlers/login/`): `GET /login` (ruta nombrada
+  `login`, formulario Go con CSRF `_token`), `POST /login`,
+  `POST /logout`. Verifica scrypt exigiendo `has_local_password=1`,
+  crea la fila en `sessions`, cookie `gollm_session` HttpOnly,
+  SameSite=Lax, Path=/, MaxAge 2592000 (30 d); `Secure` si la
+  petición es HTTPS o `APP_ENV=production` (tras el reverse proxy del
+  VPS el navegador debe mandarla solo por HTTPS; en local
+  http://127.0.0.1 sigue usable). Puente al guard con
+  `auth.Login(r, user, false)` + `accounts.RecordLogin`, redirect
+  intended o `/admin`. La cookie va en claro (token crudo, como el
+  bearer del original): se exceptúa de `EncryptCookies` en bootstrap.
+- **Lockout** como el original (`routes/auth.ts`): 5 fallos bloquean
+  15 minutos con 429 + `Retry-After`, en memoria, mapa acotado a
+  10.000 claves; la clave es email normalizado + IP (el original solo
+  email; con IP un atacante no bloquea al dueño desde todas partes).
+- **Middleware de vigencia** (`gollmauth.Middleware`): la tabla
+  `sessions` es la fuente de verdad. Usuario del framework con cookie
+  ausente/inválida/expirada/de otro usuario → logout + redirect a
+  `/login`. Invitado con cookie válida → puente de vuelta al guard
+  (`auth.Login` + usuario en el contexto de la petición), así la
+  sesión de 30 días sobrevive a la cookie del framework. Excluye
+  `/login`, `/logout`, `/up`. Va en el stack web **y** en
+  `Panel.Middleware(...)`: las rutas del panel corren en su propio
+  stack, no en el web (verificado en vivo: sin esto, expiración y
+  revocación no se aplicaban en `/admin`).
+- **Panel**: `WithoutLogin()` (invitados a la ruta `login` de la app),
+  ability = cualquier usuario autenticado (un solo operador por
+  ahora; las cuentas solo nacen con `gollm:create-user`).
+- **Sesión del framework sin colisión**: driver **cookie** (cifrada
+  con `APP_KEY`) y caché **memory**, los defaults del framework, así
+  ninguna tabla del framework toca la BD compartida.
+  `SESSION_LIFETIME=43200` (30 d) en `.env`/`.env.example` y como
+  default en bootstrap si no se configura. Si algún día se configuran
+  drivers database, bootstrap fuerza nombres `gollm_sessions`,
+  `gollm_cache`, `gollm_cache_locks` y `gollm:setup` los crea con
+  `session.CreateTable`/`cache.CreateTables`; el original los ignora.
+- **Comandos**: `gollm:setup [--db]` (migraciones Nivel B + tablas del
+  framework solo si los drivers las piden) y
+  `gollm:create-user --email --password [--db]` (scrypt, falla si el
+  email existe, mínimo 8 caracteres).
+- **Arranque**: bootstrap aplica las migraciones Nivel B pendientes
+  al arrancar (como el `initDb` del original; una lectura de estado si
+  ya están). Una BD que no es Nivel B (la spike de Fase 0, con la
+  tabla `migrations` del esqueleto Laravel) solo avisa por log y no
+  bloquea los comandos; hay que apuntar `DATABASE_URL` a un archivo
+  Nivel B (uno nuevo se migra solo). Las migraciones/seeders/schema
+  del esqueleto quedaron **desregistradas** en bootstrap (sus tablas
+  colisionan); los archivos siguen en disco sin uso, igual que el
+  frontend del esqueleto. `database/factories` y `seeders` se
+  ajustaron al nuevo modelo para que compilen.
+- `.env` y `.env.example`: `SESSION_DRIVER=cookie`,
+  `SESSION_LIFETIME=43200`, `CACHE_STORE=memory`, con comentarios;
+  `DATABASE_URL=sqlite:storage/freeapi.db` sin cambio.
+
+Verificación en vivo (BD fresca `storage/auth-verify3.db`, binario
+estático `CGO_ENABLED=0` de 67.863.552 bytes servido en
+127.0.0.1:8099 y detenido después; script
+`storage/auth-verify.cjs`, 24/24 checks):
+
+- `freellm:migrate` en archivo propio: 64 migraciones. Arranque con
+  BD nueva: 64 aplicadas automáticamente. `gollm:setup`: al día,
+  sin tablas del framework (40 tablas exactas, ninguna `gollm_*`).
+- `gollm:create-user` creó admin (id 1) y lockme (id 2); duplicado
+  rechazado con exit 1.
+- **Compatibilidad cruzada de hash**: Node verificó el hash scrypt
+  creado por Go, y el login de Go aceptó un usuario cuyo hash creó
+  Node (`crypto.scryptSync`, formato del original) y llegó a
+  `/admin` con 200. Vector Node fijo también en test unitario.
+- HTTP: `GET /up` 200; `GET /admin` invitado → 302 a `/login`;
+  `GET /login` 200 con CSRF; password mala → 401; correcta → 302 a
+  `/admin` + cookie `gollm_session` HttpOnly/SameSite=Lax/
+  Max-Age=2592000 sin Secure en local; fila en `sessions` con
+  `token_hash` = SHA-256 del token de la cookie y expiración a
+  30,0000 días; `GET /admin` con sesión 200 (11.962 bytes); solo con
+  cookie `gollm_session` (sin cookies del framework) puentea y entra
+  200.
+- Lockout: 5 fallos 401 y el intento correcto siguiente → 429 con
+  `Retry-After: 900`.
+- Expiración a mano (`expires_at_ms` al pasado) → siguiente
+  `GET /admin` 302 a `/login` y fila borrada. Revocación (borrar la
+  fila) → 302 a `/login`. Logout → 302 a `/login`, fila borrada, y
+  `GET /admin` vuelve a redirigir.
+- `go vet ./...` limpio; `go test` de `gollmauth` (roundtrip, vector
+  Node, ciclo de sesión expira/revoca, cuenta sin password local,
+  lockout), `freellmdb` y `admin` en verde.
+
+Pendiente: la BD spike `storage/freeapi.db` sigue siendo la del
+esqueleto; para usar el login en la ThinkPad hay que apuntar
+`DATABASE_URL` a una BD Nivel B (o mover la spike) y crear el primer
+usuario con `gollm:create-user`. Sin commit (historial git sigue
+abierto). Siguiente paso natural: adaptador genérico + `/v1` contra
+el llama.cpp local, o recursos del panel para keys/modelos.
+
+- **Admin por CLI con username** (dueño, 2026-12-18): el flujo es
+  crear el admin por CLI pasando nombre de usuario y password, y
+  después iniciar sesión. Comando: `gollm:create-admin --username <u>
+  --password <p>` (alias --email). El username se guarda normalizado
+  en la columna email de users (la BD sigue intercambiable; un email
+  también vale como username). El formulario /login pide Usuario +
+  Contraseña. Verificado en vivo: create-admin --username Yahir,
+  POST /login username=yahir -> 302 /admin, GET /admin 200.
+
+## 16. Panel con contenido + /v1 generico (2026-12-19, ThinkPad)
+
+Al iniciar sesion el panel estaba vacio: sin recursos y sin API.
+Esta ronda construye ambas cosas.
+
+### Panel (Halogen, datos reales de las tablas del original)
+
+- Modelos Go en `models/catalog.go` sobre `models`, `api_keys`,
+  `profiles`, `fallback_config` (TableName explicito).
+- **Dashboard** (`admin/dashboard.go`): widget StatsOverview con
+  modelos habilitados/total, keys habilitadas/total, peticiones y
+  tokens de hoy (desde `requests`) y la key unificada enmascarada
+  (maskKey del original). Acciones de cabecera **Revelar** y
+  **Regenerar** la key unificada tras reauth de contrasena scrypt
+  (como el gate del original); regenerar emite `sk-` + 48 hex.
+- **API Keys** (`/admin/api-keys`): lista con key enmascarada
+  (descifra en memoria, nunca en claro en listados), crear con
+  select de plataforma (registro + google/cloudflare para guardar
+  keys por adelantado + custom), etiqueta, key en claro por input
+  extra que se cifra al guardar con el AES-256-GCM del original
+  (`freellmdb.EncryptSecret`, wrappers exportados en
+  `crypto_export.go`; la clave se carga al arrancar con
+  `LoadEncryptionKey`: ENCRYPTION_KEY o `.encryption-key` junto a la
+  BD), base_url obligatoria si custom, editar etiqueta/enabled/
+  base_url (key vacia = conservar), borrar con confirmacion. La
+  escritura es custom (CreateRecordFunc/SaveRecordFunc) para que el
+  triple cifrado nunca viaje en props al navegador.
+- **Modelos** (`/admin/models`): tabla buscable/ordenable con
+  filtro de plataforma, toggle `enabled` editable en lista y form;
+  el resto es dato del catalogo (solo lectura, crear/borrar
+  denegados por policy).
+- **Perfiles** y **Orden auto (fallback)**: solo lectura; el
+  fallback resuelve nombre/plataforma del modelo y ordena por
+  priority. Reordenar queda para otra ronda.
+- Policies: cualquier autenticado (un operador); lecturas
+  denegadas donde el catalogo manda.
+
+### /v1 generico OpenAI-compatible (`internal/llmapi/`)
+
+- Rutas en el grupo web (el grupo API monta bajo /api y los
+  clientes esperan /v1 en raiz): `GET /v1/models`,
+  `POST /v1/chat/completions`, sin CSRF, timeout 10 min. El
+  middleware de vigencia de sesion excluye /v1 (auth por bearer).
+- Auth: Bearer comparado en tiempo constante contra
+  `settings.unified_api_key`, valor guardado tal cual (sk- o
+  freellmapi- importado). Mala/ausente: 401 formato OpenAI.
+- `GET /v1/models`: `auto` + catalogo habilitado (id=model_id,
+  owned_by=platform, deduplicado por model_id).
+- Chat: modelo exacto habilitado o `auto`/`auto:<perfil>` =
+  cadena fallback_config por priority. Keys: la fijada por
+  `models.key_id` o las habilitadas de la plataforma, saltando
+  cooldowns. Adaptador generico: POST {base}/chat/completions con
+  la key descifrada, reescribe `model`, passthrough del resto
+  (messages, tools, temperature). Registro de plataformas con base
+  URLs del original: groq, cerebras, nvidia, mistral, openrouter,
+  huggingface, ollama, kilo, llm7, opencode, cohere y zhipu (sus
+  endpoints de compatibilidad OpenAI, como el original),
+  pollinations y custom (base_url de la key). google (Gemini
+  nativo) y cloudflare (URL por cuenta) sin adaptador todavia:
+  501 claro si es el unico candidato.
+- Failover: 429/401/403/5xx/timeout/red -> siguiente key y, en
+  auto, siguiente modelo; 400 del proveedor se devuelve tal cual
+  sin failover; nunca tras el primer token (el stream se entrega
+  solo cuando el upstream acepta). 429 deja cooldown de 1 min en
+  `rate_limit_cooldowns`.
+- Streaming SSE passthrough con flush por chunk via `web.Stream`
+  crudo (no StreamEvents, cuyo evento final corromperia el SSE);
+  se pide `stream_options.include_usage` si el cliente no lo trae.
+- Cada intento se registra en `requests` (platform, model_id,
+  key_id, status success/error, tokens, latency_ms, error,
+  requested_model, served_model, model_db_id, request_type=chat).
+- Errores siempre `{error:{message,type,code}}`.
+
+### Verificacion en vivo (copia de la BD real, `storage/verify16.db`)
+
+Para no dejar filas mock en la BD del dueno, la verificacion corrio
+sobre una copia de `storage/gollm.db` (mismo admin demo, misma key
+unificada) con una key custom sembrada por SQL cifrada con Node
+AES-256-GCM (compatible) apuntando a un mock OpenAI local
+(`storage/mock16.cjs`, puerto 18099) y un modelo custom en el
+fallback con priority 0:
+
+- `go vet ./...` limpio; tests: llmapi 6/6 (exito+reescritura de
+  modelo, 429->failover+cooldown, 400 tal cual, SSE+usage, auto,
+  sin key 503/desconocido 404/google 501), admin boot, gollmauth.
+- Login demo/demo 302; `/admin`, `/admin/models`,
+  `/admin/api-keys`, `/admin/profiles`, `/admin/fallback` 200 con
+  navegacion Modelos/API Keys/Perfiles; widget `overview`
+  registrado en props del dashboard; filas del catalogo y la key
+  mock enmascarada en props de sus listas.
+- `GET /v1/models` sin auth 401; con la key real 200, 95 entradas
+  (auto + 94 model_id unicos habilitados, incluido mock-model).
+- Chat mock-model 200 ("hola desde el mock", usage 4/3), chat
+  `auto` 200 resuelto al mock por fallback, chat stream 200 con
+  chunks SSE + [DONE], modelo desconocido 404 formato OpenAI.
+- 3 filas en `requests` (success, tokens y requested/served
+  correctos, incluido requested=auto).
+- llama.cpp: no se pudo intentar, la unidad D: (SSD USB con
+  D:\LLM) no estaba presente en la ThinkPad durante la ronda. El
+  camino custom queda verificado contra el mock; contra llama.cpp
+  es crear la key custom con base_url http://127.0.0.1:8080/v1 y un
+  modelo custom, o apuntar una key existente.
+
+Pendiente: adaptadores nativos google/cloudflare, reordenar
+fallback/perfiles desde el panel, cuotas RPM/RPD y rate_limit_usage
+en el router, embeddings/responses/messages, export/import.
+
+## 17. TokenHarbor + estrellas/favoritos + iconos (2026-12-18, ThinkPad)
+
+Pedido del dueno: falta tokenharbor.ai, sistema de estrellas
+(favoritos del usuario + los que mejor funcionan) e iconos distintos
+en el sidebar.
+
+### TokenHarbor
+
+- Plataforma `tokenharbor` en el registro del adaptador generico
+  (`https://tokenharbor.ai/v1`, key `thk_live_...` de cuenta gratis)
+  y en el select de API Keys del panel.
+- Siembra idempotente al arrancar (`llmapi.EnsureTokenHarborModels`,
+  llamada desde bootstrap tras las migraciones): deepseek-v4.1-flash:free,
+  deepseek-v4-flash:free, mimo-v2.6-flash:free, mimo-v2.5:free (ids
+  segun docs publicas de TokenHarbor 2026-12-18, sin confirmar contra
+  su /v1/models por no tener key). Filas en `models` con
+  platform='tokenharbor', source='gollm' (el original no las posee:
+  las ignora o las muestra sin conocer la plataforma), enabled=1,
+  rpm_limit=60 (techo free documentado ~60 req/min), resto de
+  limites NULL. Cada modelo entra al final de fallback_config
+  (priority tras las existentes). Clave de idempotencia
+  platform+model_id y UNIQUE(model_db_id) en fallback.
+- Sin key real no se probo chat contra TokenHarbor: el adaptador
+  queda verificado por unit test con transporte stub (auto llama a
+  https://tokenharbor.ai/v1/chat/completions con Bearer thk_live_...)
+  y contra el mock de la ronda 16 para el resto del camino custom.
+
+### Estrellas y favoritos
+
+- **Favorito manual ★**: accion de registro en Modelos
+  (☆ Marcar favorito / ★ Quitar favorito), columna ★ en la tabla y
+  filtro "Solo favoritos ★" (QueryFilter). Persiste en settings
+  `gollm_favorite_models` (JSON array de models.id): fila propia que
+  el original ignora, sin tabla ni columna nueva (igualdad de BD).
+- **Estrellas automaticas**: desde `requests` de los ultimos 7 dias
+  por model_db_id. Formula: score 0-5 =
+  5*(0.7*tasa_exito + 0.3*clamp(1-log10(latencia_media_ms/100)/2,0,1))
+  (velocidad 1 a <=100 ms, 0 a >=10 s). Sin peticiones: "—", no cero
+  estrellas. Columna "Estrellas 7d" en Modelos (★★★★☆ 4.1 (n)) y
+  widget **Mejores modelos** en el dashboard (top 5 por score,
+  desempate por nº peticiones, ★ si es favorito; sin trafico lo dice
+  en vez de inventar ranking). Favoritos y ratings se cachean 5 s
+  en proceso para las columnas computadas; el toggle invalida.
+- **Routing**: en `auto`/`auto:<perfil>` los favoritos habilitados
+  van primero (orden de fallback entre ellos), despues el resto de
+  la cadena; el failover sigue recorriendo todo. Modelo exacto sin
+  cambio. Texto de ayuda en la descripcion de la tabla de Modelos.
+- `GET /v1/models` anade `favorite: true/false` por modelo (campo
+  extra que los clientes OpenAI ignoran; un model_id servido por
+  varias plataformas es favorito si alguna fila lo es).
+
+### Iconos del sidebar
+
+NavigationIcon por recurso (Lucide, constantes schema.Icon*):
+API Keys `key-round`, Modelos `brain`, Perfiles `layers`, Orden auto
+`list-ordered`. El dashboard lleva NavigationLabel "Dashboard" +
+`layout-dashboard` + sort 0, pero el panel no lista el dashboard
+home en la navegacion (solo recursos; el home es la marca), asi que
+ese icono no se ve: desviacion documentada, no hay via soportada
+mas cercana sin crear una pagina duplicada.
+
+### Verificacion en vivo (BD real, server dejado corriendo)
+
+- go vet ./... limpio; tests llmapi (siembra idempotente sobre BD
+  migrada real, favorito persiste en settings, rating con requests
+  sembradas 9/10 exito 500 ms = 4.1 ★★★★☆, auto favorito primero +
+  registro tokenharbor, favorite flag en /v1/models) y admin en verde.
+- Conteos: models 108->112 (97->101 habilitados), fallback 108->112
+  con tokenharbor en priority 138-141. Segundo arranque: mismos
+  conteos (idempotente en vivo).
+- Login demo/demo 302; /admin, /admin/models, /admin/api-keys,
+  /admin/profiles, /admin/fallback 200. Navegacion en props con
+  iconos distintos: key-round/brain/layers/list-ordered con sus
+  iconNodes. Widgets del dashboard: overview + best-models.
+- Filtro platform=tokenharbor en Modelos muestra deepseek/mimo.
+  Accion real por HTTP POST /admin/models/153/actions/toggle-favorite
+  (XSRF): settings paso a [153], /v1/models marco
+  deepseek-v4-flash:free favorite=true, filtro favoritos lo listo con
+  etiqueta "Quitar favorito"; al desmarcar volvio a [] y 0 favoritos
+  (queda como estaba para que el dueno marque los suyos).
+- GET /v1/models 200 con 98 entradas, las 4 tokenharbor con
+  favorite=false. Binario estatico 71.243.776 bytes, servidor
+  corriendo en 127.0.0.1:8099 al terminar la ronda.
+
+Pendiente sin cambio: bloque 1 (google/cloudflare nativos) y
+siguientes; providers de busqueda solo cuando el dueno lo pida.
+
+## 18. Bloque 1: Google (Gemini) y Cloudflare Workers AI (2026-12-19)
+
+- **Google, vía (a) endpoint OpenAI-compatible oficial**
+  (`https://generativelanguage.googleapis.com/v1beta/openai`), no
+  nativo generateContent. Evidencia: ese endpoint cubre chat,
+  streaming SSE, function calling, structured output e imágenes
+  con los model_id del catálogo (gemini-2.5-flash, gemma-4-31b-it,
+  ...), y la thought signature de Gemini 3+ viaja en el
+  `extra_content` que el propio endpoint emite, así que el
+  multi-turn con tools funciona si el cliente devuelve el mensaje
+  assistant tal cual. El nativo del original son ~40KB de quirks
+  (cache de thought signatures, fold de system en Gemma, thinking
+  budgets); no se replica hasta que un quirk real rompa una
+  petición real. Caveats: la capa es beta y puede ignorar campos
+  OpenAI no soportados. Guard ASCII de la key como el original.
+- **Cloudflare Workers AI** como el original: endpoint
+  OpenAI-compatible account-scoped
+  `https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1/chat/completions`,
+  key guardada como **`account_id:api_token`** (solo el token va
+  en Bearer). Normalización de mensajes (content null -> "",
+  envelope array -> texto salvo user con imagen) y textify de
+  content escalar en respuesta y stream (Workers AI streamea
+  tokens numéricos como JSON number). El panel valida el formato
+  y lo explica en el helper; Google también valida ASCII al guardar.
+  Un base_url en la key reemplaza la base account-scoped (tests).
+- Mismo routing: exacto, auto con favoritos, failover
+  429/401/403/5xx, cooldown 429, registro en requests con tokens.
+  Ya no hay 501 para estas plataformas; sin key -> 503.
+- Verificación: go vet limpio; llmapi 15/15 tests (4 nuevos:
+  google chat+tools+stream, google 429 failover + guard ASCII,
+  cloudflare normalize+textify stream/no-stream, formato key +
+  URL por cuenta), admin boot OK. Binario estático 71.257.600
+  bytes. En vivo con copia de BD + keys mock cifradas con Node
+  contra mock local: /v1/models 200 (98 entradas, gemini y @cf
+  presentes), chat gemini-2.5-flash 200, chat
+  @cf/meta/llama-3.3-70b-instruct-fp8-fast 200 con content
+  numérico textificado a "2024", mock vio Bearer correcto en
+  ambas rutas. Sin keys reales de Google/Cloudflare en la BD: no
+  hubo prueba contra los proveedores reales, solo mocks con
+  fixtures según docs/original.
+- Pendiente del bloque: prueba real cuando el dueño meta keys;
+  neuron metering de Cloudflare y quota diaria de Gemini quedan
+  para el bloque 2 (cuotas).
+
+## 19. Playground de chat en el panel (2026-12-19)
+
+- **Elección de UI, con evidencia**: página propia servida por Go
+  en `/admin/playground` (HTML+JS inline, sin build), enlazada
+  desde el sidebar de Halogen con `NavigationItems`
+  (`navigation.NewItem("Playground").URL("/admin/playground")`,
+  icono `schema.IconMessageSquare` = `message-square`, sort 1;
+  recursos desplazados a sort 2-5). No es Halogen CustomPage:
+  `CustomPageDefinition.Component()` exige un componente React del
+  host registrado en un asset module (React propio + build, fuera
+  de alcance) y `PageHandler` responde un solo JSON, sin
+  streaming. La página propia sí streamea token a token por SSE.
+- **Auth**: misma sesión del panel (`auth.Authenticate` +
+  vigencia gollmauth en el grupo web, CSRF del grupo). El endpoint
+  de chat llama al motor llmapi en proceso
+  (`llmapi.DBService().Chat`): mismo routing exacto/auto con
+  favoritos primero, failover, cooldowns y registro en
+  `requests`. La key unificada nunca llega al navegador.
+- **Rutas**: `GET /admin/playground` (página),
+  `GET /admin/playground/models` (selector: auto primero,
+  favoritos ★, resto habilitados deduplicados por model_id con
+  plataforma, estrellas medidas y marca sin-key),
+  `GET/DELETE /admin/playground/conversations[/{id}]`,
+  `POST /admin/playground/chat` (SSE `start`/`delta`/`done`/
+  `error`). Parámetros: temperatura y system prompt opcionales.
+  Cada respuesta muestra modelo servido, plataforma, latencia y
+  tokens; sin key para el modelo -> burbuja de error legible.
+- **Persistencia, formato del original**: fila en
+  `playground_conversations` (title, messages_json, model,
+  system_prompt, created_at_ms, updated_at_ms) con messages_json
+  como ChatMessage[] del original (role, content, reasoning,
+  isError, meta{platform, model, latency}); título automático del
+  primer mensaje (primera línea, 40 chars), errores como burbuja
+  isError que no se reinyecta como turno assistant, tope 20 MB.
+  Una conversación guardada aquí se lee en el original y al revés.
+- Dos bugs cazados por los tests y corregidos: `Models()` pedía
+  favoritos/ratings con las filas de modelos abiertas (deadlock
+  con pool de 1 conexión) y `auth.Check/User` panica sin
+  autenticación en contexto (ahora invitado, no 500).
+- **Verificación**: `go vet ./...` limpio; tests playground 4/4
+  (stream+persistencia formato original, error sin key, selector,
+  título), handlers/playground 2/2 (sesión requerida, página y
+  modelos con sesión), llmapi 15/15, admin 1/1. Binario estático
+  CGO_ENABLED=0 de 96.020.480 bytes. En vivo con copia de BD
+  (keys TokenHarbor deshabilitadas en la copia, key custom mock
+  cifrada formato original contra mock local SSE): invitado
+  302 -> /login; login demo/demo; página 200; modelos 99 entradas
+  (auto primero, mock con key, las 4 tokenharbor sin key en la
+  copia); chat mock-model streameado (reasoning + 2 deltas, done
+  platform=custom model=mock-model latencia 191 ms tokens 11/5);
+  segundo turno con auto en la misma conversación (185 ms);
+  modelo sin key -> error legible en el chat; fila en
+  playground_conversations con título automático, system_prompt y
+  messages_json en formato original; lista 2, carga 4 mensajes,
+  borrado de ambas 200 y lista en 0; `requests` registró los 2
+  intentos. /admin 200 con Playground + message-square en la
+  navegación. No se gastó cuota TokenHarbor del dueño.
+- **Pendiente**: adjuntos/imágenes (`playground_attachments`
+  intacta, sin uso todavía; las imágenes guardadas por el
+  original se conservan en el JSON pero no se reinyectan al
+  modelo), campos meta desconocidos del original (fusion/web
+  search se pierden al guardar desde gollm-api, igual que el
+  schema estricto del original pierde los que no conoce),
+  render markdown en burbujas, renombrar conversación.
+  Siguiente en la cola: bloque 2 (cuotas/routing); búsqueda solo
+  cuando el dueño lo pida.
+
+## 20. Métricas TokenHarbor + router consciente + playground rediseñado con adjuntos e iconos CDN (2026-12-19)
+
+### TokenHarbor: hechos (docs oficiales) y métricas
+
+- Plan $0 permanente: allowance free por valor a precio de lista,
+  ventana rodante personal 7×24 h desde la primera petición free,
+  se reinicia completa, no acumula; agotada, los `:free` paran sin
+  cobrar wallet; 60 rpm / 1.800 rph cuenta free; alineación rota;
+  campañas temporales aparte; prompts free pueden retenerse/leerse.
+- `GET https://tokenharbor.ai/api/cli/free-tier` con Bearer thk_:
+  plan_name/on_plan/plan_used_pct/plan_exhausted, used_pct,
+  exhausted, free_unavailable(+note), models, models_enabled,
+  activated, reset_at/period_ends_at. Porcentajes, no montos.
+  Solo lectura, gratis, sin rate limit, caché upstream 15 s;
+  gollm-api cachea 60 s por key en proceso (clave de caché:
+  endpoint + id + hash de la key, nunca la key en claro).
+- **Hallazgo en vivo**: la respuesta real trae `models` SIN sufijo
+  `:free` (ids pelados = rutas pagadas), contra el ejemplo de la
+  docs. El cliente normaliza a `:free`; sin eso, sembrar/rutear el
+  id pelado podría cobrar del wallet. La primera lectura sembró 4
+  filas peladas por error: quedaron **deshabilitadas** (enabled=0
+  en models y fallback, sin borrar, ids 156-159) y la normalización
+  + test lo cubren.
+- Widget **TokenHarbor** en el dashboard, por key habilitada
+  (etiqueta + key enmascarada): barra de texto + % free usado,
+  agotada sí/no, reset con cuenta atrás legible, modelos vigentes,
+  Pass si on_plan. Sin keys lo dice; error de lectura degrada a
+  "sin datos" sin romper el dashboard. Leer la allowance sincroniza
+  la alineación: settings `gollm_tokenharbor_free_models` (JSON,
+  fila propia, igualdad BD intacta), modelos nuevos sembrados
+  idempotente (source='gollm'), retirados señalizados **no vigente**
+  en la columna TokenHarbor de Modelos sin tocar enabled/fallback.
+- **Router**: modelo tokenharbor `:free` con allowance agotada /
+  free_unavailable / models_enabled=false según caché fresca se
+  salta esa key (failover a otra key/modelo, en auto y en exacto);
+  si es la única vía, 429 `tokenharbor_allowance_exhausted` con
+  reset_at en el mensaje, no un 429 opaco. Modelos pagados
+  tokenharbor (sin `:free`) nunca se bloquean por la allowance
+  free ni la consultan. Error de red al leer allowance =
+  desconocido, no bloquea. La sincronización de alineación también
+  ocurre al rutear (Store opcional), best-effort.
+- **Estado real de su cuenta (2026-12-19, vía widget)**: 2 keys.
+  La de `uno@novalink.us.kg` (thk_...GpvQ): **0% free usado**,
+  ventana activada, **reset 2026-12-26 06:37 UTC** (en 6 d 23 h al
+  leer), vigentes los 4 sembrados (deepseek-v4.1-flash:free,
+  deepseek-v4-flash:free, mimo-v2.6-flash:free, mimo-v2.5:free).
+  La otra key (`yahircuentadehost@gmail.com`) **no descifra** con la
+  clave de cifrado actual: widget "sin datos", y en routing su
+  intento falla al descifrar y hace failover; hay que re-pegarla en
+  API Keys si sigue vigente. No se gastó cuota de chat: free-tier
+  es gratis.
+
+### Playground: ruta propia, diseño, iconos CDN (enmienda a §19)
+
+- **Causa del modal sin diseño, con evidencia**: el renderer de
+  Halogen trata las URLs del sidebar bajo el path del panel
+  (`/admin/...`) como visitas Inertia (`Fe(url, panelPath)` en su
+  JS: mismo origen + prefijo del panel ⇒ Inertia Link); la página
+  HTML propia no es una respuesta Inertia y se renderizaba rota en
+  una lámina, sin su CSS. Fuera del panel, el item es un enlace
+  normal. **El playground vive ahora en `/playground`** (top-level,
+  misma sesión), el sidebar enlaza ahí y `/admin/playground`
+  redirige 302 a `/playground`. Endpoints bajo `/playground/...`.
+- **Diseño**: tema oscuro con acento lima del panel (#a3e635),
+  sans del sistema, sidebar de conversaciones 300 px con marca y
+  navegación (Panel/Playground/Modelos/API Keys), colapsable con
+  backdrop en móvil; mensajes en columna centrada con avatares y
+  burbujas diferenciadas, metadatos discretos, indicador de
+  escribiendo (tres puntos), estado vacío con hero, composer
+  tarjeta redondeada fijo abajo con textarea que crece, selector
+  de modelo estilizado (marca favoritos, estrellas, visión y
+  sin-key), scroll suave, hover/disabled/focus visibles. Login
+  propio reestilizado a juego (oscuro lima).
+- **Iconos CDN**: Lucide fijado `unpkg.com/lucide@0.525.0/dist/umd/lucide.min.js`
+  (verificado 200) con `data-lucide` + `createIcons()` en
+  playground y login: layout-dashboard, messages-square, sparkles,
+  key-round, square-pen, trash-2, panel-left, sliders-horizontal,
+  paperclip, file-text, x, arrow-up, log-in. Sin emoji/glifos como
+  iconos de UI (★ queda solo como dato de favorito). Fallback: si
+  el CDN no carga, `refreshIcons()` no hace nada y las etiquetas de
+  texto sostienen la UI. **Nota VPS/offline**: el CDN exige
+  internet en el navegador del usuario; la alternativa autónoma es
+  embeber los SVG del mismo set en el binario (opción presentada,
+  no implementada: se implementó CDN como se pidió).
+- **Sidebar del panel**: no hay CDN dentro del renderer. Los
+  iconos custom exigen dibujos embebidos vía `halogen.IconSet`
+  (JSON tipo lucide-static icon-nodes, `custom:<nombre>`) o un
+  asset module React del host (build propio, fuera de alcance).
+  Se usan los mejores nombres Lucide del catálogo schema.Icon*
+  (mismo set que el CDN, consistencia): Playground
+  `messages-square`, API Keys `key-round`, Modelos `sparkles`,
+  Perfiles `users`, Orden auto `route`, Dashboard
+  `layout-dashboard` (sigue sin listarse en navegación).
+
+### Adjuntos en el playground (formato del original)
+
+- Original verificado en la referencia: `playground_attachments`
+  (sha256 PK, mime, data BLOB, size, created_at_ms); el transcript
+  guarda `images: ["attachment:<sha256>"]` en el mensaje; tipos
+  png/jpeg/webp/gif; máx **1.200.000 bytes** decodificados por
+  imagen (el composer reescala/re-codifica hasta caber); misma
+  imagen una sola vez por SHA-256; al modelo se reinyecta como
+  data URI; bytes servidos por GET autenticado; huérfanos se
+  limpian al borrar conversación. Todo replicado tal cual.
+- UI: botón paperclip, drag & drop con overlay, pegar del
+  portapapeles; chips con miniatura (imagen) o icono+nombre+tamaño
+  (archivo), quitar antes de enviar; reescalado en cliente
+  (canvas, máx 1568 px, JPEG) hasta el tope; máx 8 imágenes.
+- Envío: imágenes como partes `image_url` data URI; historial
+  reinyectado conserva imágenes (refs resueltas a data URI).
+  **Visión**: el picker marca modelos con `supports_vision`; con
+  imagen adjunta y modelo exacto sin visión, aviso visible (se
+  envía igual, el proveedor decide); en `auto`, el router filtra
+  a modelos con visión y si no hay ninguno, 503 claro
+  `no_vision_model` (también aplica a clientes /v1 con image_url).
+  En el catálogo real hay 9 modelos con visión en el picker.
+- Archivos de texto (txt/md/csv/json/código, máx 100 KB): contenido
+  inline nombrado y cercado en el mensaje (queda en el transcript;
+  el original no tiene archivos, esto no toca esquema). Binarios y
+  PDF: error claro en la UI, **PDF pendiente documentado**.
+- Servido: `GET /playground/attachments/{sha}` con sesión, mime
+  real, caché privada; al recargar, las burbujas muestran las
+  miniaturas desde esa ruta.
+
+### Verificación (números exactos)
+
+- `go vet ./...` limpio; **28 tests PASS**: llmapi 20/20 (5 nuevos
+  allowance: parse+normalización :free+caché 1 llamada, exhausted
+  salta en auto, exacto agotado 429 con reset, pagado no bloqueado
+  ni consulta, error de red degrada), admin 1/1, handlers/playground
+  2/2 (página con CDN/paperclip/diseño), internal/playground 5/5
+  (adjunto imagen+texto: image_url al mock, fila en
+  playground_attachments, transcript con ref sin base64, recarga,
+  segundo turno reinyecta, borrado limpia huérfano, PDF rechazado).
+- Binario estático CGO_ENABLED=0: 71.388.160 bytes.
+- En vivo BD real (login demo/demo): widget con datos reales de
+  arriba; `/admin/playground` 302 → `/playground`; `/playground`
+  200 (29.110 bytes, CDN, paperclip, drop, paste, chips, aviso
+  visión, oscuro lima, sin emoji de navegación); picker 98
+  entradas, 9 con visión; adjunto desconocido 404; `/v1/models`
+  200/98; counts models 116 (101 habilitados: 112 de antes + 4
+  peladas deshabilitadas), fallback 116, attachments 0 en la real.
+- En vivo con **copia** de BD + mock custom con visión (keys
+  TokenHarbor deshabilitadas en la copia, sin gastar cuota): chat
+  con imagen+archivo 200 streameado, el mock vio `image_url` data
+  URI y el texto inline; fila attachment image/png 68 bytes;
+  transcript con ref y sin base64; GET adjunto 200 image/png;
+  recarga muestra la ref. Copia y mock apagados después.
+- **Sin captura visual**: no hay navegador headless en la ThinkPad
+  (where/dir sin Edge/Chrome); verificación en markup servido +
+  descripción. El dueño prueba en vivo en 8099.
+- Servidor real corriendo al entregar: 127.0.0.1:8099 PID 27644.
+  Sin commit/push.
+
+## 21. Bloque 2: cuotas y routing editable (2026-12-19)
+
+### Cuotas en el router
+
+- Semántica portada del original (`services/ratelimit.ts` +
+  `key-budget.ts`, c40b958; comportamiento, no código): ventanas
+  deslizantes por (platform, model_id, key_id) sobre
+  `rate_limit_usage` con filas `kind='request'|'tokens'` en el
+  mismo formato. rpm/tpm: 60 s deslizantes; rpd/tpd: 24 h
+  deslizantes, salvo google, cuya ventana diaria empieza a
+  medianoche Pacífico (DST calculado sin tzdata, binario
+  estático). Límite NULL = sin límite. Bloqueo: peticiones
+  `count >= límite`; tokens `usado + estimación > límite`
+  (estimación de admisión ≈ texto/4 + max_tokens; lo registrado
+  es el usage real del proveedor, solo en éxitos, con poda de
+  filas >24 h).
+- Caps mensuales por key (`monthly_request_cap` /
+  `monthly_token_cap`, 0 = sin cap, editables en el formulario
+  de API Keys): se leen de `key_monthly_usage` (la mantiene el
+  trigger del original sobre `requests`) para el mes UTC en
+  curso; bloqueo al llegar al cap de peticiones o si
+  usado+estimación pasa el de tokens.
+- **Orden de filtros** en `Chat`: orden de candidatos (prioridad
+  fallback, o prioridad del perfil en `auto:<perfil>`; favoritos
+  ★ primero solo en `auto` pelado) → filtro visión → cooldown
+  429 (KeysFor) → allowance TokenHarbor → cuotas. Candidato en
+  cuota se salta (failover); si nada se pudo intentar, 429
+  `quota_exceeded` con cabecera `Retry-After` estimada (rpm/tpm:
+  hasta que la fila más vieja sale del minuto; rpd/tpd: hasta que
+  rueda la ventana diaria; mensual: hasta el mes UTC siguiente).
+  La cuota es por key: otra key del mismo modelo puede seguir.
+
+### Orden auto y perfiles editables
+
+- **Orden auto**: acciones ↑ Subir / ↓ Bajar (intercambian
+  prioridad con el vecino, sin renumerar la cadena) y toggle
+  habilitado por fila, más edición de prioridad. Se aplica al
+  instante: el motor lee `fallback_config` por petición.
+- **Perfiles**: CRUD completo con las reglas del original
+  (nombre 1-20, `[A-Za-z0-9_-]`, reservados rechazados, duplicado
+  case-insensitive rechazado, el default no se renombra). Un
+  perfil nuevo nace como copia de la cadena auto (como el create
+  del original sin fuente). **Modelos de perfil**: recurso nuevo
+  para asignar modelos con prioridad (ids numéricos de Perfiles/
+  Modelos, nombres resueltos en tabla), subir/bajar acotado al
+  perfil y toggle.
+- **`auto:<perfil>`** en /v1 y playground (selector tras `auto`):
+  recorre la cadena del perfil en su orden, sin reordenar por
+  favoritos; perfil inexistente = 404 `profile_not_found`.
+  `GET /v1/models` lista `auto:<nombre>` por perfil.
+- `routing_strategy` se guarda con el enum del original
+  (priority/balanced/smartest/fastest/reliable) pero el routing
+  sigue siendo por prioridad: el scoring del original no se
+  replica en esta ronda. Keywords include/exclude se guardan sin
+  aplicar (el original las aplica a la cadena; pendiente).
+
+### Health check de keys
+
+- Acción **Probar** en API Keys: llamada autenticada más barata
+  por plataforma — `GET {base}/models` (custom con su base_url,
+  cloudflare con el token de `account_id:token`, google con su
+  guard ASCII) y para tokenharbor la lectura free-tier (gratis).
+  Persiste como el original: `status` healthy/invalid (401/403
+  confirmado)/error (inconcluso), `last_checked_at` siempre,
+  `last_healthy_at` + `verification_basis='models_only'` solo en
+  sano (sin degradar `inference_verified`), basis limpio en
+  invalid, diagnóstico en `last_health_error` (columnas visibles
+  en la tabla). No se probaron las keys reales del dueño: solo
+  mocks en copia.
+
+### Verificación (números exactos)
+
+- `go vet ./...` limpio; **34 tests PASS** (6 nuevos: cuota
+  bloquea y salta en auto + RecordUsage, exacto en cuota 429 con
+  Retry-After, orden `auto:<perfil>` gana a favoritos + 404 +
+  `/v1/models`, probe healthy/invalid/error, ventana diaria
+  Pacífico PST/PDT + estimación).
+- En vivo con **copia** de BD + mock custom (keys TokenHarbor
+  deshabilitadas en la copia, sin gastar cuota): `auto`→mock-a
+  200; segundo `auto` salta mock-a (rpm=1) →mock-b 200; exacto
+  mock-a 429 `quota_exceeded` Retry-After 60; `auto:rapido`→
+  mock-b (orden del perfil); exacto mock-c 429 por
+  `monthly_request_cap` con Retry-After al mes siguiente;
+  `auto:noexiste` 404; `/v1/models` 200/103 con `auto:rapido`;
+  login demo, `/admin`, `/admin/profiles`, `/admin/fallback`,
+  `/admin/profile-models`, `/admin/api-keys`, `/playground` y
+  picker con `auto:rapido` en 200. Acciones por HTTP real:
+  move-fallback-down intercambió prioridades (-2/-1 → -1/-2) y
+  Probar dejó la key buena `healthy` (basis `models_only`,
+  last_healthy_at) y la mala `invalid` con error guardado.
+  `rate_limit_usage` con las 6 filas request/tokens esperadas.
+- Binario estático CGO_ENABLED=0: 72.596.480 bytes. Servidor
+  real relanzado en 127.0.0.1:8099 con BD real (conteos solo
+  lectura). Sin commit/push.
+
+### Corrección: auto = solo providers con key utilizable
+
+- **Bug del dueño (playground)**: `auto` con imagen adjunta
+  respondió "No hay API key habilitada para este modelo".
+  Diagnóstico con su BD (solo lectura): conversación `auto` con
+  1 imagen; el filtro de visión dejaba solo los 9 modelos con
+  `supports_vision` (google/groq/nvidia/openrouter/zhipu), ninguno
+  con key, y excluía TokenHarbor (sin flag de visión) pese a ser
+  el único provider configurado. Sin imagen, auto ya respondía
+  vía TokenHarbor; el modelo exacto con imagen también.
+- **Semántica, como el original**: en `auto` y `auto:<perfil>`
+  (playground y /v1) los candidatos se filtran primero a modelos
+  cuya plataforma (o key fijada) tenga al menos una key
+  habilitada **y descifrable**; favoritos sin key se saltan en
+  silencio y una key que no descifra no hace ruteable a su
+  modelo (en API Keys se ve como "(no descifra)" y Probar la
+  marca). La visión pasa a ser **preferencia** entre modelos con
+  key: si ninguno con key tiene visión, auto responde con los
+  providers que sí tiene en vez de fallar. El error de auto sin
+  ninguna key utilizable lo dice así ("ningún modelo de auto
+  tiene una API key utilizable…"); el exacto sin key conserva su
+  error claro, y exacto con key indescifrable lo nombra.
+- **Picker**: modelos sin key utilizable quedan deshabilitados
+  (no solo marcados); `hasKey` exige que la key descifre. Una
+  selección guardada sin key vuelve a `auto`.
+- Regresión: catálogo con visión/favorito sin key + solo
+  TokenHarbor (una key corrupta, una buena) y petición con
+  imagen → auto responde vía TokenHarbor; sin ninguna key
+  utilizable → 503 claro. Verificado también en copia con mock:
+  `auto`+imagen 200.
+
+## 22. Bloque 3: embeddings, responses y messages (2026-12-19)
+
+Tres superficies LLM adicionales sobre el mismo motor. Igualdad
+con el original solo en BD y formatos (§14): la semántica de
+familias de embeddings y los mapeos de superficie siguen al
+original (c40b958) como comportamiento, no como código.
+
+### POST /v1/embeddings
+
+- **Unidad de routing = familia** (`embedding_models.family`,
+  identidad + dimensión), como el original: el failover solo
+  recorre proveedores de la **misma familia** en orden de
+  prioridad y, dentro de cada uno, sus keys utilizables. Nunca
+  entre familias: vectores de modelos distintos no se mezclan.
+  Filas cuya dimensión difiere de la primera fila habilitada de
+  la familia quedan fuera de la cadena.
+- `model: "auto"` (u omitido/vacío) → familia por defecto de
+  `settings.embeddings_default_family` (sembrada
+  `gemini-embedding-001`); nombre de familia → esa familia;
+  `model_id` de proveedor → su familia. Desconocido = 400
+  `model_not_found` (forma OpenAI); familia sin proveedores
+  habilitados = 503; sin keys utilizables = 503
+  `no_key_available`; cadena agotada = 502 `upstream_error`.
+- `input` string o array de strings (arrays de tokens: 400
+  claro), `dimensions` (override MRL reenviado a
+  google/nvidia/openrouter/custom/genéricos; cloudflare/hf/cohere
+  devuelven su ancho nativo), `encoding_format` float|base64
+  (float32 little-endian, como OpenAI), `input_type`
+  query/passage con sinónimos (`search_query`/`search_document`/
+  `document`; valor desconocido se ignora, nunca 400).
+- Adaptadores: endpoint OpenAI-compat `/embeddings` para
+  google, nvidia (con `input_type`, default `query`), openrouter,
+  cloudflare (account-scoped, key `account_id:token`;
+  `@cf/google/embeddinggemma-2` por la ruta nativa `ai/run`),
+  custom (`base_url` de la key; el `input_type` del cliente solo
+  sobrescribe uno guardado en la fila) y cualquier otra
+  plataforma del registro genéricamente; huggingface por
+  feature-extraction y cohere por `/v2/embed` nativo, como el
+  original. Plataforma sin adaptador: se salta en el failover y,
+  si nada se pudo intentar, 501 `platform_not_supported` claro.
+  Vectores validados (conteo = inputs, ancho uniforme, finitos):
+  una respuesta malformada es error de ese intento y hace
+  failover dentro de la familia, nunca llega al cliente.
+- Cuotas/cooldown como chat: límites rpm/rpd/tpm/tpd de la fila
+  de embedding sobre `rate_limit_usage` con el id de ledger
+  namespaced del original (`embedding:<model_id>`), caps
+  mensuales por key, cooldown 1 min tras 429 upstream (vía
+  `KeysFor`). Todo en cuota = 429 `quota_exceeded` +
+  `Retry-After`.
+- Registro en `requests` con `request_type='embedding'`
+  (platform/model_id/key/status/tokens/latencia/error;
+  `model_db_id`/`requested_model`/`served_model` NULL, como el
+  original). Respuesta OpenAI: `{object:list, data:[{object:
+  embedding,index,embedding}], model:<familia>, provider,
+  usage:{prompt_tokens,total_tokens}}` (usage del proveedor o
+  estimación ~4 chars/token).
+- Catálogo actual (10 filas, 9 habilitadas): familias
+  gemini-embedding-001 (google), bge-m3 (cloudflare+huggingface),
+  embeddinggemma-300m y qwen3-embedding-0.6b (cloudflare),
+  llama-nemotron-embed-1b-v2 (nvidia),
+  llama-nemotron-embed-vl-1b-v2 (nvidia+openrouter),
+  nv-embedqa-e5-v5 (nvidia), embed-v4.0 (cohere, deshabilitada).
+  Sin keys de esos proveedores todavía: con las keys actuales
+  (solo TokenHarbor) embeddings responde 503 claro hasta añadir
+  una key google/nvidia/cloudflare/etc. en API Keys.
+
+### POST /v1/responses (OpenAI Responses API)
+
+Traducción a chat-completions interno y vuelta: mismo routing
+(exacto/auto/auto:<perfil>, favoritos, visión-preferencia,
+cooldown, allowance TokenHarbor, cuotas, failover, `requests`).
+
+- Soportado: `input` string o items (`message`,
+  `function_call`, `function_call_output`; items `reasoning` se
+  aceptan y se descartan — gateway sin estado, no se puede
+  reproducir la traza de otro modelo), `instructions` → system,
+  rol `developer` → system, partes `input_text`/`output_text`/
+  `refusal`/`input_image` (image_url https o data:), tools de
+  función (formato plano Responses), `tool_choice`
+  auto/none/required/{type:function,name}, `parallel_tool_calls`,
+  `temperature`/`top_p`, `max_output_tokens` → `max_tokens`,
+  `text.format` json_object/json_schema → `response_format`,
+  `reasoning.effort` → `reasoning_effort`, streaming.
+- Respuesta: objeto `response` con `output` (item `message`
+  con `output_text`, items `function_call`, item `reasoning`
+  con summary si el proveedor manda `reasoning_content`),
+  `output_text`, `usage` (input/output/total + detalles
+  cached/reasoning cuando el proveedor los da), `status`
+  completed/incomplete (`incomplete_details.reason`
+  max_output_tokens/content_filter según finish_reason),
+  `model` = modelo servido.
+- Streaming SSE con eventos `response.created`,
+  `response.in_progress`, `response.output_item.added`,
+  `response.content_part.added`, `response.output_text.delta/
+  done`, `response.content_part.done`,
+  `response.function_call_arguments.delta/done`,
+  `response.reasoning_summary_*`, `response.output_item.done`,
+  `response.completed`/`response.incomplete`/`response.failed`,
+  con `sequence_number`. El failover ocurre antes de entregar el
+  stream (como chat); un corte a mitad emite `response.failed`.
+- No soportado, 400 claro (no silencio): `previous_response_id`
+  (no se guardan respuestas), `background`, tools built-in
+  (web_search, file_search, computer, …), partes `input_file`,
+  `input_image` con `file_id`, tipos de item desconocidos.
+  `store`/`metadata` se aceptan y se ignoran: no hay
+  recuperación de respuestas por id.
+
+### POST /v1/messages (Anthropic Messages API)
+
+Misma traducción sobre el motor de chat. Auth: `x-api-key` o
+`Authorization: Bearer`, ambos con la key unificada (un cliente
+Anthropic apuntando a la raíz del servidor funciona tal cual).
+Errores en envoltorio Anthropic
+`{type:"error",error:{type,message,code}}` con el tipo mapeado
+por status (401 authentication_error, 404 not_found_error, 429
+rate_limit_error, …).
+
+- Modelo: `claude-*` → `auto` (nada aquí es Claude alojado; la
+  respuesta reporta el modelo servido), `claude/<id>` fija ese
+  id del catálogo, cualquier otro id (exacto/auto/auto:<perfil>)
+  pasa tal cual; sin modelo = auto.
+- Soportado: `system` string o bloques de texto, mensajes con
+  bloques `text`/`image` (source base64 o url)/`tool_use`/
+  `tool_result` (imágenes dentro de tool_result viajan en un
+  mensaje user siguiente), bloques `thinking` de entrada se
+  descartan (firma no verificable aquí), tools con
+  `input_schema`, `tool_choice` auto/any/tool/none +
+  `disable_parallel_tool_use`, `temperature`/`top_p`/
+  `stop_sequences`, `max_tokens` (default 4096 si se omite),
+  `thinking` budget → `reasoning_effort` (umbrales del
+  original), `metadata.user_id` → `user`, streaming.
+- Respuesta: `{id:msg_…, type:message, role:assistant,
+  model:<servido>, content:[text|thinking|tool_use],
+  stop_reason: end_turn|max_tokens|tool_use|stop_sequence|
+  refusal, stop_sequence, usage:{input_tokens,output_tokens}}`
+  (`reasoning_content` del proveedor → bloque `thinking` con
+  signature vacía).
+- Streaming SSE Anthropic: `message_start` (usage de entrada
+  estimado) → `content_block_start/delta/stop` por bloque
+  (text_delta, thinking_delta, input_json_delta) →
+  `message_delta` (stop_reason + usage real) → `message_stop`;
+  corte a mitad = evento `error` api_error.
+- No soportado, 400 claro: bloques `document`, server tools
+  (`web_search_*`, etc.), tipos de bloque desconocidos.
+  `top_k` y `cache_control` se aceptan y se ignoran.
+- Extra: `POST /v1/messages/count_tokens` con estimación
+  ~4 chars/token sobre la conversación traducida + tools (no es
+  un tokenizador real), misma auth.
+
+### GET /v1/models
+
+Sin cambios de fondo: lista el catálogo de **chat** (auto,
+auto:<perfil>, modelos habilitados), como el original — las
+familias de embeddings **no** se listan ahí (el original tampoco:
+su listing sale de `models`, no de `embedding_models`; listarlas
+mezclaría ids que chat no puede servir). Para descubrir
+familias: la tabla de arriba / `embedding_models`. Con cabecera
+`anthropic-version` responde en forma Anthropic
+(`{data:[{type:model,id,display_name,created_at}], has_more,
+first_id, last_id}`) incluyendo alias `claude-opus-4-5`,
+`claude-sonnet-4-5`, `claude-haiku-4-5` (→ auto) y acepta
+`x-api-key`; sin esa cabecera, forma OpenAI con Bearer como
+antes.
+
+### Archivos
+
+- Nuevos: `internal/llmapi/embeddings.go`, `responses.go`,
+  `messages.go`, `surfaces.go` (helpers de traducción y stream
+  SSE), `surfaces_test.go` (10 tests).
+- Tocados: `internal/llmapi/handler.go` (handlers nuevos, auth
+  x-api-key, models Anthropic), `store.go` (catálogo de
+  embeddings + familia por defecto; `RecordAttempt` con
+  request_type y NULLs de embedding), `llmapi.go`
+  (`Attempt.RequestType`), `routes/web.go` (4 rutas POST nuevas
+  en el grupo /v1).
+
+### Verificación (números exactos)
+
+- `go vet ./...` limpio. Tests de paquetes relevantes:
+  **51 PASS / 0 FAIL** (`internal/llmapi` 36, de ellos 10
+  nuevos: embeddings failover misma familia/no mezcla/auto+
+  base64/cuota namespaced, responses texto+tools/stream/errores
+  claros, messages texto+tool+mapa claude/stream/errores
+  Anthropic/count_tokens/auth x-api-key; admin 1, playground
+  5+2, freellmdb 2, gollmauth 5). `go test ./...` tiene 1 fallo
+  preexistente ajeno a esta ronda: `tests/feature`
+  TestTheWelcomePageRenders espera una página Inertia y la raíz
+  redirige a /login desde §15.
+- En vivo con **copia** de la BD real (`storage/block3-verify.db`
+  por VACUUM INTO; keys TokenHarbor deshabilitadas en la copia,
+  sin gastar cuota real) + mock custom en 127.0.0.1:18099 y
+  servidor copia en 18098: **18/18 checks PASS** — embeddings
+  auto con failover key mala→buena dentro de la familia (200,
+  2 vectores dim 4, usage 6), base64, desconocido 400, sin auth
+  401; responses texto+tool 200 y stream con eventos
+  created/delta/arguments/completed, previous_response_id 400;
+  messages con x-api-key y alias claude-sonnet-4-5 → mock-chat
+  200 stop tool_use, stream message_start→message_stop, key mala
+  401 Anthropic, count_tokens 200; /v1/models OpenAI 200 (100
+  entradas, sin familias de embeddings) y Anthropic 200 (103,
+  con alias claude); chat regression 200; login (admin creado
+  solo en la copia) 302, /admin y /playground 200. En la copia,
+  `requests` quedó con 4 filas `embedding` (2 error + 2 success,
+  model_db_id NULL) y ledger `embedding:mock-embed-good`
+  (2 request + 2 tokens=12).
+- Binario estático `CGO_ENABLED=0`, `-ldflags "-s -w"`:
+  72.817.152 bytes. Servidor real relanzado en 127.0.0.1:8099
+  con la BD real. Sin commit/push.
+
+Pendiente: export/import de keys y backups (formatos del
+original), search providers solo cuando el dueño lo pida (§14),
+y probar embeddings contra un proveedor real cuando haya una
+key google/nvidia/cloudflare en el panel.
+
+## 23. Bloque 4 — export/import, backups, config declarativa y catálogo firmado (2026-12-19)
+
+Igualdad con el original en la mitad (2) de §14: los **formatos**
+export/import. La UI es propia: página `/datos` (nivel superior,
+como `/playground`, enlazada en el sidebar como «Datos» con icono
+database) con la misma sesión; export, backups (crear/descargar/
+restaurar/borrar) y config declarativa exigen **reauth por
+contraseña** (scrypt contra `users`); preview/import/import-selected,
+listado de backups, schedule y catálogo solo sesión + CSRF.
+
+### Export de keys (formato exacto del original, routes/keys.ts)
+
+- Orden `platform, created_at`; `healthy=true` filtra
+  `status='healthy'`; no descifrable exporta key vacía y se filtra
+  salvo custom con baseUrl (el endpoint es el backup, `no-key`
+  incluido). Cero exportables → 404 `No keys to export`.
+- **json** `freellmapi-keys.json`:
+  `{version:1, exportedAt:ISO, source:'freellmapi', keys:[{platform,key,label,baseUrl?}]}`.
+- **env** `freellmapi-keys.env`: bloques separados por línea en
+  blanco; custom como par indexado `CUSTOM_N_BASE_URL/KEY` con
+  comentario de label; resto `{PLATFORM}_KEY` con sufijos `_2`, `_3`
+  por repetición; label saneado (controles → espacio, 200 chars).
+- **csv** `freellmapi-keys.csv`: cabecera `platform,key,label,base_url`,
+  todo entrecomillado, comillas dobladas, guarda anti-fórmula
+  (`'` ante `=`, `+`, `-`, `@`, tab, CR) en label/base_url.
+- Extensión gollm: `tokenharbor` se exporta como
+  `TOKENHARBOR_KEY` y se reimporta (el original no conoce la
+  plataforma: su parser lo detecta como desconocido en env; en
+  json/csv la plataforma declarada pasa el parser pero su
+  import-selected la rechazaría por enum).
+
+### Import de keys (parser replicado, lib/key-parser.ts)
+
+- Subida multipart (mecanismo del framework: `Bind` con
+  `[]*web.Upload`; el router ya consumió el body en ParseInput),
+  5 MB/archivo, máx. 10, extensiones .env/.json/.jsonc/.md/.txt/.csv.
+- Parser completo: dotenv (export, comillas, comentarios, duplicados
+  último gana), JSONC (comentarios y comas finales), export JSON,
+  credential_pool auth.json (49 proveedores), JSON plano, CSV
+  RFC4180 con des-guarda anti-fórmula, pares `CUSTOM_N_*` con
+  `_MODELS` (sufijos -TOOLS/-VISION), tríos
+  `<PREFIX>_CUSTOM_MODELS+BASE_URL+KEY`, 152 prefijos con
+  longest-match, especiales JAMAI/CLOUDINARY/NYCKEL/SPEECHFLOW,
+  `looksLikeApiKey` y mensajes skipped del original. Plataformas:
+  las 116 del original + tokenharbor.
+- Preview marca duplicados por valor descifrado existente;
+  import-selected (máx. 100) rechaza duplicados no-custom con
+  `Duplicate key — already exists`; custom exige baseUrl, guarda
+  SSRF reducida (metadata/link-local rechazados, loopback/LAN
+  permitidos para llama.cpp), pooling por (base_url, secreto) sin
+  fila duplicada, placeholder `no-key` reemplazado en sitio,
+  modelos declarados registrados `source='user'` con semilla por
+  mediana del catálogo, endpoint_scope y fallback/profile backfill.
+  Cifrado al guardar con freellmdb (AES-256-GCM IV 16).
+- Desviaciones documentadas: modelo embedding declarado en custom
+  solo se registra si sus dimensiones ya constan (el original
+  sondea el endpoint; gollm no llama al endpoint del operador en
+  un import); clasificación media/video del original no replicada
+  (superficies no construidas).
+
+### Backups (dump formato 1 del original, services/backups.ts)
+
+- SQL texto, no cifrado. Cabecera exacta: `-- freellmapi database
+  backup`, `-- format: 1`, `-- created: ISO`, `-- schema: N
+  migrations, latest <archivo>`, `-- key-fingerprint: sha256:<16hex>`,
+  `-- tables: ...`, `-- excluded by policy: users, sessions,
+  url_tokens`. Por tabla: `CREATE TABLE IF NOT EXISTS`, `DELETE`,
+  un `INSERT` multi-fila. `settings` incluido (key unificada y
+  routing viajan); credenciales de login no.
+- Crear/descargar/restaurar por id/borrar con reauth; registro en
+  `backups`, archivos en `storage/backups/` (junto a la BD),
+  nombre `backup-YYYYMMDD-HHMMSS-<6hex>.sql`, modo 0600.
+  **Restaurar desde archivo subido** es añadido gollm (el original
+  solo restaura por id): misma validación y núcleo.
+- Restore valida antes de tocar nada: cabecera, formato 1, schema
+  idéntico, fingerprint idéntico (409 si no), y ninguna sentencia
+  contra tablas excluidas (400). Después snapshot `pre-restore`,
+  una transacción con FK off y triggers recreados; fallo = rollback
+  y error que nombra el snapshot. Confirmación fuerte: escribir
+  `RESTAURAR` + reauth.
+- Schedule `backup_schedule` se lee/escribe (igualdad BD) pero el
+  scheduler y la poda de auto-dumps **no se ejecutan** aún.
+  `lib/db-backup.ts` (backup cifrado remoto FAPIBK1) es otro
+  mecanismo del original, fuera de alcance.
+
+### Config declarativa (services/declarative-config.ts)
+
+Es formato de import config-as-code (env en el original:
+FREEAPI_CONFIG_JSON/PATH al arrancar), no export. Se aplica el
+subconjunto núcleo desde /datos con reauth: `keys` (upsert por
+platform+label), `customProviders` (rotación declarativa + modelos
+source=user), `models` (upsert + model_overrides), `fallback`,
+`routing` (settings). `admin`/`oidc`/`license` se reportan como
+avisos explícitos (admin ya va por CLI; OIDC/licencia son del
+servicio original). Claves top-level desconocidas se rechazan.
+
+### Catálogo firmado (services/catalog-sync.ts)
+
+Feed público y verificable: `GET https://api.freellmapi.co/v1/latest`
+(monthly gratis sin licencia; Bearer premium si consta), firma
+Ed25519 en `x-catalog-signature` contra la clave pública fijada del
+original; sin firma o firma mala se descarta. Sync **manual** con
+botón en /datos (sin scheduler). Se aplican chat `models`,
+`embedding_models` y `quirks` con las reglas del original
+(source=user/gollm ganan y no se pisan, descubierto se adopta,
+enabled: deshabilitar local gana y el catálogo nunca rehabilita,
+tombstones respetados, fallback solo añade al final, favoritos en
+settings intactos, poda solo source=catalog enrutables). Plataformas
+que gollm no enruta se cuentan skippedUnknownPlatform; filas
+media/search/decision/specialist no se aplican (superficies no
+construidas; search sigue aparcado por orden del dueño) y se
+cuentan en el detalle. Bookkeeping en settings como el original
+(catalog_applied_version/tier/json, last_sync_ms, last_error).
+Desviaciones: validación de forma más débil que la del original
+(sin problemas por ruta) y capacidades por defecto vision=0/
+tools=1 si el catálogo omite (el original rellena desde docs del
+proveedor).
+
+### Correcciones visuales de la misma entrega
+
+- **Paginación**: Halogen no expone ventana de páginas. Evidencia:
+  `table.Table` ofrece Paginated/SimplePaginate/CursorPaginate/
+  ExtremePaginationLinks sin onEachSide; el framework
+  `pagination.Paginator.OnEachSide` existe (defecto 3) y con
+  `last < 14` muestra todas (1-12), pero Halogen nunca lo llama ni
+  lo expone. Vía soportada más cercana aplicada a los 5 recursos
+  (Modelos, API Keys, Perfiles, Orden auto, Modelos de perfil):
+  `SimplePaginate().ExtremePaginationLinks()` = anterior/siguiente +
+  primera página, **cero números** (dentro del máximo ~4 pedido).
+  Coste: sin total ni salto por número ni enlace a última.
+  Verificado en props servidos: sin `links` ni `total` en los 5.
+- **Favorito solo icono**: acción `toggle-favorite` con
+  `IconButton`, icono `star`, label solo `★`/`☆`, tooltip «Marcar o
+  quitar favorito», color warning si favorito y gray si no.
+  Verificado en props: `view:iconButton`, `icon:star`,
+  `label:☆`, y el HTML no contiene «Marcar favorito» ni «Quitar
+  favorito» como texto de botón.
+
+### Verificación (números exactos)
+
+- `go vet ./...` limpio. Tests nuevos `internal/portability`:
+  **6 PASS** (golden env/csv/json byte a byte, parser, round-trip
+  json/env/csv export→preview→import-selected en BD copia con
+  descifrado igual incluido custom base_url y reimport sin
+  duplicar custom, backup/restore + fingerprint 409 + sentencia
+  excluida 400, declarativa, catálogo preserva estado local).
+  Suite completa: todo PASS salvo el fallo preexistente
+  TestTheWelcomePageRenders (§22).
+- En vivo sobre **copia** de la BD real (keys falsas; las reales
+  nunca exportadas) en 127.0.0.1:8100: invitado /datos 302→/login;
+  export con contraseña mala 401; export json 496 B / env 299 B /
+  csv 294 B con disposition correcta; healthy=1 key; preview del
+  env exportado total 5, duplicados 5, plataformas
+  custom/custom/groq/groq/tokenharbor; import-selected imported 2
+  (custom pooled) + 3 errores Duplicate; backup creado 201
+  (34 tablas, 448.035 B), descarga 447.998 B con cabecera exacta
+  (schema 64 migrations, fingerprint sha256:42ad… de la copia);
+  restore con fingerprint alterado 409 sin tocar datos; restore
+  sin confirmación 400; restore subido 200 con snapshot
+  pre-restore; declarativa 200 (1 key, routing); catálogo real
+  firmado aplicado en la copia: versión 2026.12.19 monthly,
+  updated 30, inserted 85, removed 88, skippedUnknownPlatform 483,
+  quirks 226, 48 filas media/search/decision/specialist no
+  aplicadas; modelos 116→101 (catalog 93 + gollm 8 intactas),
+  keys 6, users 1, settings 20, backups 2.
+- **Verificación cruzada con el código original** (Node, referencia
+  c40b958, solo lectura): su `parseKeysFromFile` sobre los tres
+  archivos exportados por gollm detecta
+  json [custom,custom,groq,groq,tokenharbor],
+  env [custom,custom,groq,groq,null] (tokenharbor desconocido,
+  extensión documentada), csv [custom,custom,groq,groq,tokenharbor],
+  skipped [] en los tres. El backup generado con código original
+  no se ejecutó (services/backups.ts importa db/index completo);
+  el formato se verificó por cabecera/dump dorado y restore propio.
+- Binario estático `CGO_ENABLED=0`, `-ldflags "-s -w"`:
+  73.164.800 bytes. Servidor real relanzado en 127.0.0.1:8099 con
+  la BD real (sin sync de catálogo ni export sobre ella).
+  Sin commit/push.
+
+Pendiente: scheduler de backups + poda, sondeo de dimensiones
+embedding en import custom, superficies media/search (search solo
+cuando el dueño lo pida), y bloque 5 (analytics, cambio de
+contraseña, despliegue VPS).
+
+Correcciones visuales posteriores de la misma entrega (Modelos):
+orden por defecto estable plataforma A→Z, nombre A→Z, id
+(`DefaultSortBy`); sin columna Plataforma (el provider no va como
+columna, como en el original; queda el filtro Plataforma y la
+búsqueda encuentra por plataforma/model_id vía SearchableBy), sin
+columna TokenHarbor y sin columna ★ duplicada (queda solo la acción
+estrella solo-icono); el estado vigente/no vigente va como
+descripción discreta bajo el nombre solo en filas TokenHarbor.
+Verificado en props: columnas stars/id/display_name/contexto/RPM/
+RPD/habilitado/tools/visión, primera página Cerebras→Cloudflare
+alfabético, búsqueda tokenharbor = 8 filas con descripción
+vigente/no vigente en `$cells.display_name`. Orden auto sigue por
+prioridad ascendente y el picker del playground por plataforma/
+nombre. Binario final 73.166.848 bytes, servidor real en
+127.0.0.1:8099.
+
+## 24. Bloque 5 acotado: analytics, cambio de contraseña, checklist VPS (2026-12-19)
+
+### Uso (analytics)
+
+Página propia `/uso` (sidebar «Uso», icono activity, sort 6; top-level
+como Playground/Datos para navegar a pantalla completa), solo
+lectura sobre `requests` sin tablas nuevas: ventana 7/30 días
+(días UTC, `created_at` es datetime('now')), peticiones, tasa de
+éxito, tokens entrada+salida, latencia media y p95 (nearest-rank,
+en Go: SQLite no tiene percentil), por día con días sin tráfico en
+cero, por plataforma, top 10 modelos servidos y últimos 10 errores.
+Agregados en `internal/analytics` (una consulta por bloque).
+Widgets del dashboard intactos.
+
+### Cambio de contraseña
+
+Página propia `/cuenta` (sidebar «Cuenta», icono user, sort 8):
+contraseña actual + nueva + confirmación. Verifica scrypt contra
+`users`, guarda hash nuevo en el formato original
+`scrypt$saltHex$hashHex` (`gollmauth.ChangePassword`) y revoca las
+demás sesiones del usuario en `sessions`, conservando la actual
+(el guard del framework se refresca con la huella nueva). Mínimo 4
+caracteres; menos de 8 avisa pero no bloquea (el demo local es
+corto a propósito). Actual incorrecta: 401. Sin imprimir
+contraseñas en ningún log.
+
+### Checklist de despliegue VPS (documental, nada desplegado)
+
+1. **Artefactos**: binario estático `CGO_ENABLED=0 go build
+   -ldflags "-s -w"` (Linux amd64/arm64 según el VPS, cross-compile
+   desde cualquier máquina) + `.env` + `storage/` persistente. Nada
+   más: sin Node, sin CLI Laravel, sin build de frontend.
+2. **Backup antes de mover**: en Datos, crear y descargar backup
+   (formato original, §23) y guardar también el archivo
+   `.encryption-key` actual o su valor: sin esa clave las API keys
+   cifradas de la BD no descifran en el VPS.
+3. **.env de producción**: `APP_ENV=production`, `APP_DEBUG=false`,
+   `APP_URL=https://tu-dominio`, `APP_KEY` nuevo
+   (`gollm-api key:generate` o copiar el actual si se mueven
+   sesiones), `DATABASE_URL=sqlite:storage/gollm.db`,
+   `SESSION_DRIVER=cookie`, `CACHE_STORE=memory` y
+   **`ENCRYPTION_KEY` obligatoria** (64 hex = la misma clave con la
+   que se cifraron las keys; en producción no se lee
+   `.encryption-key` del disco). Permisos 600 al `.env`.
+4. **Datos**: copiar `storage/gollm.db` (o restaurar el backup del
+   paso 2 desde Datos) y dejar `storage/` escribible solo por el
+   usuario del servicio. Las 64 migraciones se auto-aplican al
+   arrancar; una BD Nivel B existente arranca tal cual.
+5. **Admin**: si la BD va vacía, `gollm-api gollm:create-admin
+   --username <u> --password <p>` antes del primer arranque
+   público. Si se mueve la BD actual: entrar en `/cuenta` y
+   **cambiar demo/demo por una contraseña larga** antes de exponer
+   el puerto; el cambio revoca las demás sesiones.
+6. **Proceso**: `gollm-api serve --host 127.0.0.1 --port 8099` bajo
+   systemd (Restart=on-failure, User= sin privilegios,
+   WorkingDirectory= la carpeta con .env y storage/). Solo
+   localhost: el exterior entra por el proxy.
+7. **Reverse proxy TLS** (ejemplo Caddy, HTTPS automático):
+   ```
+   tu-dominio {
+       reverse_proxy 127.0.0.1:8099
+   }
+   ```
+   Con nginx: `proxy_pass http://127.0.0.1:8099;` +
+   `proxy_set_header Host $host;` +
+   `proxy_set_header X-Forwarded-Proto $scheme;` y
+   `proxy_buffering off;` (streaming SSE del playground y /v1).
+   En producción la cookie de sesión sale Secure aunque el proxy
+   hable HTTP con el binario.
+8. **Comprobación**: `/up` 200, login, dashboard con widget
+   TokenHarbor, `/playground` responde, `/v1/models` con la key
+   unificada, `/uso` con números, backup nuevo descargado y
+   guardado fuera del VPS.
+9. **Pendientes conocidos al desplegar**: iconos Lucide por CDN en
+   Playground/Datos/Uso/Cuenta/login exigen internet en el
+   navegador (embeber los SVG es la alternativa autónoma);
+   búsqueda sigue aparcada hasta que el dueño la pida.
+
+### Verificación (números exactos)
+
+- `go vet ./...` limpio. Tests: `internal/analytics` 1 PASS
+  (agregados 7/30 días, buckets, plataforma/modelo, error
+  reciente, p95), `internal/gollmauth` PASS con
+  TestChangePassword nuevo (actual mala rechazada, revocada 1
+  sesión ajena, la actual vive, hash formato original, vieja deja
+  de verificar), `admin` PASS.
+- Binario estático nuevo: 73.216.000 bytes.
+- En vivo sobre **copia** de la BD real (puerto 8101, 2 requests
+  sembradas, total 8): invitado /uso 302→/login; login demo 302;
+  /uso?days=7 200 con 8 peticiones, plataforma y error sembrado
+  visibles; /uso?days=30 200; /admin 200 con Uso y Cuenta en la
+  navegación; /cuenta 200; cambio con actual mala 401; cambio
+  correcto 200 y sesión conservada (/cuenta 200); logout;
+  login con la vieja 401; login con la nueva 302→/admin. La
+  contraseña real demo no se tocó: el cambio fue solo en la copia.
+
+## 25. Sidebar en páginas propias, modal de key, endpoints, marca GoLLM-API y git (2026-12-19)
+
+- **Shell común** (`internal/shell`): las páginas propias top-level (Datos, Uso, Cuenta) llevan el mismo sidebar que el panel Halogen — marca, mismas entradas y orden (Panel, Playground, API Keys, Modelos, Perfiles, Orden auto, Modelos de perfil, Uso, Datos, Cuenta), iconos Lucide CDN fijado, activo por página, cerrar sesión, drawer móvil con backdrop. Playground integra la navegación completa en su sidebar existente, encima de Conversaciones, sin romperla. Motivo de páginas propias: §19 (Halogen trata URLs bajo /admin como visitas Inertia).
+- **Key unificada en modal con Copiar**: revelar/regenerar vive en Cuenta (`/cuenta#clave-revelar|#clave-regenerar`, acciones del dashboard redirigen ahí). Modal propio: reauth por contraseña (scrypt) → campo de solo lectura con la key + botón Copiar con confirmación «Copiada»; regenerar avisa que la actual muere al instante y muestra la nueva en el mismo modal. Evidencia Halogen: su modal de acción recoge la contraseña pero el resultado es una notificación sin botón copiar; `form.TextInput.Copyable()` existe pero pre-rellenarlo pondría la key en claro en los props antes del reauth. La key solo viaja en la respuesta JSON al POST reautenticado (`/cuenta/key/reveal|regenerate`); nunca en markup ni logs.
+- **Endpoints de conexión** en la sección Key unificada de Cuenta, como en el original: Base URL OpenAI-compatible (origen actual + `/v1`) y Base URL Anthropic (origen actual sin `/v1`), cada una con botón Copiar, construidas en el navegador desde `location.origin` (localhost:8099 hoy, dominio en VPS mañana, nada hardcodeado), más la receta Base URL / API Key / Modelo `auto`.
+- **Marca visible «GoLLM-API»** con esa capitalización: BrandName y título del dashboard, login, títulos y sidebar de Playground/Datos/Uso/Cuenta y shell. Carpeta, binario, módulo, comandos y rutas no se renombran.
+- **Control de versiones (orden del dueño, 2026-12-19)**: repo git fresco propio de GoLLM-API, sin arrastrar el historial del esqueleto laravel/go (origen: clon de `laravel/go` rama `0.x` commit `595768d`, §12). Cada ronda/cambio verificado = commit; **sin push salvo orden expresa**. `.gitignore` excluye `.env`, `storage/` (BDs, binario, logs, `.encryption-key`, artefactos), `*.db*`, `*.exe`, `node_modules`.

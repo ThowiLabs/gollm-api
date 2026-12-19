@@ -1,0 +1,604 @@
+package portability
+
+import (
+	"context"
+	"crypto/ed25519"
+	"database/sql"
+	"encoding/base64"
+	"encoding/json"
+	"encoding/pem"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+)
+
+// Catalog sync, manual only: the original syncs twice daily from
+// the signed feed (services/catalog-sync.ts); gollm-api fetches on
+// demand from the Datos page. Same feed, same pinned Ed25519 key,
+// same settings keys, same apply rules for the registries gollm-api
+// serves (chat models, embeddings, quirks). Media/search/video/
+// decision/specialist registries are not applied: search is parked
+// by the owner and media surfaces are not built; those rows are
+// counted as skipped in the result detail. Platforms gollm-api
+// cannot route are skipped like the original's hasProvider gate
+// (with gollm-api's smaller provider set), and source='gollm'
+// TokenHarbor rows, source='user' rows, favorites and fallback
+// order are never touched.
+
+const (
+	catalogDefaultBaseURL = "https://api.freellmapi.co"
+	catalogMinVersion     = "2026.06.07"
+	catalogPinnedPubKey   = "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAq9yv4+3EeyMHKsfVYBhkcz1lYgIXSUeHNnN6tNgYX3k=\n-----END PUBLIC KEY-----\n"
+)
+
+// routablePlatforms mirrors llmapi.Platforms (minus custom and
+// tokenharbor, which the catalog never manages).
+var routablePlatforms = map[string]bool{
+	"groq": true, "cerebras": true, "nvidia": true, "mistral": true,
+	"openrouter": true, "huggingface": true, "ollama": true, "kilo": true,
+	"llm7": true, "opencode": true, "cohere": true, "zhipu": true,
+	"pollinations": true, "google": true, "cloudflare": true,
+}
+
+type catalogModel struct {
+	Platform         string `json:"platform"`
+	ModelID          string `json:"modelId"`
+	DisplayName      string `json:"displayName"`
+	IntelligenceRank int    `json:"intelligenceRank"`
+	SpeedRank        int    `json:"speedRank"`
+	SizeLabel        string `json:"sizeLabel"`
+	Limits           struct {
+		RPM *int64 `json:"rpm"`
+		RPD *int64 `json:"rpd"`
+		TPM *int64 `json:"tpm"`
+		TPD *int64 `json:"tpd"`
+	} `json:"limits"`
+	MonthlyTokenBudget *string `json:"monthlyTokenBudget"`
+	ContextWindow      *int64  `json:"contextWindow"`
+	Enabled            bool    `json:"enabled"`
+	SupportsVision     *bool   `json:"supportsVision"`
+	SupportsTools      *bool   `json:"supportsTools"`
+	Modality           string  `json:"modality"`
+}
+
+type catalogEmbedding struct {
+	Family         string `json:"family"`
+	Platform       string `json:"platform"`
+	ModelID        string `json:"modelId"`
+	DisplayName    string `json:"displayName"`
+	Dimensions     int    `json:"dimensions"`
+	MaxInputTokens *int64 `json:"maxInputTokens"`
+	Priority       int    `json:"priority"`
+	Enabled        bool   `json:"enabled"`
+	QuotaLabel     string `json:"quotaLabel"`
+	RPM            *int64 `json:"rpm"`
+	RPD            *int64 `json:"rpd"`
+	TPM            *int64 `json:"tpm"`
+	TPD            *int64 `json:"tpd"`
+}
+
+type catalogQuirk struct {
+	Slug     string `json:"slug"`
+	Title    string `json:"title"`
+	Body     string `json:"body"`
+	Severity string `json:"severity"`
+	Targets  []struct {
+		Platform  *string `json:"platform"`
+		ModelGlob *string `json:"modelGlob"`
+	} `json:"targets"`
+}
+
+type catalogDocument struct {
+	Version     string             `json:"version"`
+	GeneratedAt string             `json:"generatedAt"`
+	Tier        string             `json:"tier"`
+	Models      []catalogModel     `json:"models"`
+	Embeddings  []catalogEmbedding `json:"embeddings"`
+	Quirks      []catalogQuirk     `json:"quirks"`
+	// Registries gollm-api does not apply (counted for the report).
+	TranscriptionModels  []json.RawMessage `json:"transcriptionModels"`
+	VideoModels          []json.RawMessage `json:"videoModels"`
+	SearchEngines        []json.RawMessage `json:"searchEngines"`
+	DecisionModels       []json.RawMessage `json:"decisionModels"`
+	SpecialistTextModels []json.RawMessage `json:"specialistTextModels"`
+}
+
+// CatalogCounts mirrors the original counts.
+type CatalogCounts struct {
+	Updated                int `json:"updated"`
+	Inserted               int `json:"inserted"`
+	Removed                int `json:"removed"`
+	SkippedUnknownPlatform int `json:"skippedUnknownPlatform"`
+	Quirks                 int `json:"quirks"`
+}
+
+// CatalogSyncResult mirrors SyncResult.
+type CatalogSyncResult struct {
+	OK      bool           `json:"ok"`
+	Action  string         `json:"action"`
+	Version string         `json:"version,omitempty"`
+	Tier    string         `json:"tier,omitempty"`
+	Detail  string         `json:"detail,omitempty"`
+	Counts  *CatalogCounts `json:"counts,omitempty"`
+}
+
+// CatalogState mirrors getSyncState.
+type CatalogState struct {
+	AppliedVersion *string `json:"appliedVersion"`
+	AppliedTier    *string `json:"appliedTier"`
+	LastSyncMs     *int64  `json:"lastSyncMs"`
+	LastError      *string `json:"lastError"`
+}
+
+// GetCatalogState reads the sync settings.
+func GetCatalogState(ctx context.Context, q Querier) CatalogState {
+	var state CatalogState
+	if v, ok := getSetting(ctx, q, "catalog_applied_version"); ok && v != "" {
+		state.AppliedVersion = &v
+	}
+	if v, ok := getSetting(ctx, q, "catalog_applied_tier"); ok && v != "" {
+		state.AppliedTier = &v
+	}
+	if v, ok := getSetting(ctx, q, "catalog_last_sync_ms"); ok && v != "" {
+		var ms int64
+		if _, err := fmt.Sscan(v, &ms); err == nil && ms != 0 {
+			state.LastSyncMs = &ms
+		}
+	}
+	if v, ok := getSetting(ctx, q, "catalog_last_error"); ok && v != "" {
+		state.LastError = &v
+	}
+	return state
+}
+
+func catalogBaseURL() string {
+	if v := os.Getenv("CATALOG_BASE_URL"); v != "" {
+		return strings.TrimSuffix(v, "/")
+	}
+	return catalogDefaultBaseURL
+}
+
+func catalogPublicKey() (ed25519.PublicKey, error) {
+	pemText := catalogPinnedPubKey
+	if v := os.Getenv("CATALOG_PUBKEY"); v != "" {
+		pemText = strings.ReplaceAll(v, `\n`, "\n")
+	}
+	block, _ := pem.Decode([]byte(pemText))
+	if block == nil {
+		return nil, fmt.Errorf("catalog public key is not PEM")
+	}
+	// SubjectPublicKeyInfo for Ed25519: 12-byte prefix + 32-byte key.
+	if len(block.Bytes) != 44 {
+		return nil, fmt.Errorf("catalog public key has unexpected length %d", len(block.Bytes))
+	}
+	return ed25519.PublicKey(block.Bytes[12:]), nil
+}
+
+func boolArg(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func nullableInt(v *int64) any {
+	if v == nil {
+		return nil
+	}
+	return *v
+}
+
+func isTombstoned(ctx context.Context, q Querier, kind, platform, modelID string) bool {
+	var one int
+	err := q.QueryRowContext(ctx, `SELECT 1 FROM catalog_model_tombstones WHERE kind = ? AND platform = ? AND model_id = ?`, kind, platform, modelID).Scan(&one)
+	return err == nil
+}
+
+// applyCatalog applies chat/embeddings/quirks in one transaction
+// when pool is given; q may be the transaction.
+func applyCatalog(ctx context.Context, q Querier, catalog catalogDocument) (CatalogCounts, error) {
+	counts := CatalogCounts{}
+	inCatalog := map[string]bool{}
+	inEmbeddingCatalog := map[string]bool{}
+	for _, m := range catalog.Models {
+		modality := m.Modality
+		if modality == "" {
+			modality = "text"
+		}
+		if modality != "text" {
+			// Media registries are not built in gollm-api.
+			counts.SkippedUnknownPlatform++
+			continue
+		}
+		if m.Platform == "custom" || !routablePlatforms[m.Platform] {
+			counts.SkippedUnknownPlatform++
+			continue
+		}
+		if isTombstoned(ctx, q, "chat", m.Platform, m.ModelID) {
+			continue
+		}
+		inCatalog[m.Platform+":"+m.ModelID] = true
+		var rowID int64
+		var rowEnabled int
+		var rowSource string
+		err := q.QueryRowContext(ctx, `SELECT id, enabled, source FROM models WHERE platform = ? AND model_id = ? AND endpoint_scope = ''`, m.Platform, m.ModelID).Scan(&rowID, &rowEnabled, &rowSource)
+		if err != nil && err != sql.ErrNoRows {
+			return counts, err
+		}
+		if err == nil && (rowSource == "user" || rowSource == "gollm") {
+			continue
+		}
+		vision := 0
+		if m.SupportsVision != nil && *m.SupportsVision {
+			vision = 1
+		}
+		tools := 1
+		if m.SupportsTools != nil && !*m.SupportsTools {
+			tools = 0
+		}
+		budget := ""
+		if m.MonthlyTokenBudget != nil {
+			budget = *m.MonthlyTokenBudget
+		}
+		if err == nil {
+			if rowSource == "discovered" {
+				if _, err := q.ExecContext(ctx, `UPDATE models SET source = 'catalog' WHERE id = ?`, rowID); err != nil {
+					return counts, err
+				}
+			}
+			enabled := rowEnabled
+			if !m.Enabled {
+				enabled = 0
+			}
+			if _, err := q.ExecContext(ctx, `
+				UPDATE models SET
+					display_name = ?, intelligence_rank = ?, speed_rank = ?, size_label = ?,
+					rpm_limit = ?, rpd_limit = ?, tpm_limit = ?, tpd_limit = ?,
+					monthly_token_budget = ?, context_window = ?,
+					supports_vision = ?, supports_tools = ?, enabled = ?
+				WHERE id = ?`,
+				m.DisplayName, m.IntelligenceRank, m.SpeedRank, m.SizeLabel,
+				nullableInt(m.Limits.RPM), nullableInt(m.Limits.RPD), nullableInt(m.Limits.TPM), nullableInt(m.Limits.TPD),
+				budget, nullableInt(m.ContextWindow), vision, tools, enabled, rowID); err != nil {
+				return counts, err
+			}
+			counts.Updated++
+		} else {
+			if _, err := q.ExecContext(ctx, `
+				INSERT INTO models (platform, model_id, display_name, intelligence_rank, speed_rank, size_label,
+					rpm_limit, rpd_limit, tpm_limit, tpd_limit, monthly_token_budget, context_window,
+					enabled, supports_vision, supports_tools, source)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'catalog')`,
+				m.Platform, m.ModelID, m.DisplayName, m.IntelligenceRank, m.SpeedRank, m.SizeLabel,
+				nullableInt(m.Limits.RPM), nullableInt(m.Limits.RPD), nullableInt(m.Limits.TPM), nullableInt(m.Limits.TPD),
+				budget, nullableInt(m.ContextWindow), boolArg(m.Enabled), vision, tools); err != nil {
+				return counts, err
+			}
+			counts.Inserted++
+		}
+		if err := applyModelOverrides(ctx, q, m.Platform, m.ModelID); err != nil {
+			return counts, err
+		}
+	}
+	if catalog.Embeddings != nil {
+		for _, m := range catalog.Embeddings {
+			if !routablePlatforms[m.Platform] {
+				counts.SkippedUnknownPlatform++
+				continue
+			}
+			inEmbeddingCatalog[m.Platform+":"+m.ModelID] = true
+			var rowID int64
+			var rowEnabled int
+			var rowSource string
+			err := q.QueryRowContext(ctx, `SELECT id, enabled, source FROM embedding_models WHERE platform = ? AND model_id = ?`, m.Platform, m.ModelID).Scan(&rowID, &rowEnabled, &rowSource)
+			if err != nil && err != sql.ErrNoRows {
+				return counts, err
+			}
+			if err == nil && rowSource == "user" {
+				continue
+			}
+			if err == nil {
+				enabled := rowEnabled
+				if !m.Enabled {
+					enabled = 0
+				}
+				if _, err := q.ExecContext(ctx, `
+					UPDATE embedding_models SET
+						family = ?, display_name = ?, dimensions = ?, max_input_tokens = ?,
+						priority = ?, quota_label = ?, enabled = ?,
+						rpm_limit = ?, rpd_limit = ?, tpm_limit = ?, tpd_limit = ?
+					WHERE id = ?`,
+					m.Family, m.DisplayName, m.Dimensions, nullableInt(m.MaxInputTokens),
+					m.Priority, m.QuotaLabel, enabled,
+					nullableInt(m.RPM), nullableInt(m.RPD), nullableInt(m.TPM), nullableInt(m.TPD), rowID); err != nil {
+					return counts, err
+				}
+				counts.Updated++
+			} else {
+				if _, err := q.ExecContext(ctx, `
+					INSERT INTO embedding_models
+						(family, platform, model_id, display_name, dimensions, max_input_tokens,
+						 priority, enabled, quota_label, rpm_limit, rpd_limit, tpm_limit, tpd_limit, source)
+					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'catalog')`,
+					m.Family, m.Platform, m.ModelID, m.DisplayName, m.Dimensions, nullableInt(m.MaxInputTokens),
+					m.Priority, boolArg(m.Enabled), m.QuotaLabel,
+					nullableInt(m.RPM), nullableInt(m.RPD), nullableInt(m.TPM), nullableInt(m.TPD)); err != nil {
+					return counts, err
+				}
+				counts.Inserted++
+			}
+		}
+	}
+	// Fallback rows for new models, appended at the end; existing
+	// order is never rewritten.
+	rows, err := q.QueryContext(ctx, `SELECT m.id FROM models m LEFT JOIN fallback_config f ON m.id = f.model_db_id WHERE f.id IS NULL ORDER BY m.id`)
+	if err != nil {
+		return counts, err
+	}
+	var missing []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return counts, err
+		}
+		missing = append(missing, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return counts, err
+	}
+	if len(missing) > 0 {
+		var maxPriority int64
+		if err := q.QueryRowContext(ctx, `SELECT COALESCE(MAX(priority), 0) FROM fallback_config`).Scan(&maxPriority); err != nil {
+			return counts, err
+		}
+		for i, id := range missing {
+			if _, err := q.ExecContext(ctx, `INSERT INTO fallback_config (model_db_id, priority, enabled) VALUES (?, ?, 1)`, id, maxPriority+1+int64(i)); err != nil {
+				return counts, err
+			}
+		}
+	}
+	if err := EnsureAllModelsInProfiles(ctx, q); err != nil {
+		return counts, err
+	}
+	// Prune catalog chat rows the catalog no longer lists (only
+	// platforms this binary routes, like hasProvider).
+	candidates, err := q.QueryContext(ctx, `
+		SELECT id, platform, model_id FROM models
+		WHERE platform != 'custom' AND key_id IS NULL AND source = 'catalog'`)
+	if err != nil {
+		return counts, err
+	}
+	type candidate struct {
+		id       int64
+		platform string
+		modelID  string
+	}
+	var prune []candidate
+	for candidates.Next() {
+		var c candidate
+		if err := candidates.Scan(&c.id, &c.platform, &c.modelID); err != nil {
+			candidates.Close()
+			return counts, err
+		}
+		if routablePlatforms[c.platform] && !inCatalog[c.platform+":"+c.modelID] {
+			prune = append(prune, c)
+		}
+	}
+	candidates.Close()
+	if err := candidates.Err(); err != nil {
+		return counts, err
+	}
+	for _, c := range prune {
+		if _, err := q.ExecContext(ctx, `DELETE FROM fallback_config WHERE model_db_id = ?`, c.id); err != nil {
+			return counts, err
+		}
+		if _, err := q.ExecContext(ctx, `DELETE FROM profile_models WHERE model_db_id = ?`, c.id); err != nil {
+			return counts, err
+		}
+		if _, err := q.ExecContext(ctx, `DELETE FROM models WHERE id = ?`, c.id); err != nil {
+			return counts, err
+		}
+		counts.Removed++
+	}
+	if len(catalog.Embeddings) > 0 {
+		embCandidates, err := q.QueryContext(ctx, `
+			SELECT id, platform, model_id FROM embedding_models
+			WHERE platform != 'custom' AND key_id IS NULL AND source = 'catalog'`)
+		if err != nil {
+			return counts, err
+		}
+		var embPrune []candidate
+		for embCandidates.Next() {
+			var c candidate
+			if err := embCandidates.Scan(&c.id, &c.platform, &c.modelID); err != nil {
+				embCandidates.Close()
+				return counts, err
+			}
+			if routablePlatforms[c.platform] && !inEmbeddingCatalog[c.platform+":"+c.modelID] {
+				embPrune = append(embPrune, c)
+			}
+		}
+		embCandidates.Close()
+		if err := embCandidates.Err(); err != nil {
+			return counts, err
+		}
+		for _, c := range embPrune {
+			if _, err := q.ExecContext(ctx, `DELETE FROM embedding_models WHERE id = ?`, c.id); err != nil {
+				return counts, err
+			}
+			counts.Removed++
+		}
+	}
+	// Quirks replace wholesale.
+	if _, err := q.ExecContext(ctx, `DELETE FROM quirk_targets`); err != nil {
+		return counts, err
+	}
+	if _, err := q.ExecContext(ctx, `DELETE FROM quirks`); err != nil {
+		return counts, err
+	}
+	nowMs := time.Now().UnixMilli()
+	for _, quirk := range catalog.Quirks {
+		res, err := q.ExecContext(ctx, `
+			INSERT INTO quirks (slug, title, body, severity, created_at_ms, updated_at_ms)
+			VALUES (?, ?, ?, ?, ?, ?)`, quirk.Slug, quirk.Title, quirk.Body, quirk.Severity, nowMs, nowMs)
+		if err != nil {
+			return counts, err
+		}
+		quirkID, _ := res.LastInsertId()
+		for _, target := range quirk.Targets {
+			var platform, glob any
+			if target.Platform != nil {
+				platform = *target.Platform
+			}
+			if target.ModelGlob != nil {
+				glob = *target.ModelGlob
+			}
+			if _, err := q.ExecContext(ctx, `INSERT INTO quirk_targets (quirk_id, platform, model_glob) VALUES (?, ?, ?)`, quirkID, platform, glob); err != nil {
+				return counts, err
+			}
+		}
+		counts.Quirks++
+	}
+	return counts, nil
+}
+
+var overrideColumns = map[string]string{
+	"displayName": "display_name", "intelligenceRank": "intelligence_rank",
+	"speedRank": "speed_rank", "sizeLabel": "size_label",
+	"rpmLimit": "rpm_limit", "rpdLimit": "rpd_limit",
+	"tpmLimit": "tpm_limit", "tpdLimit": "tpd_limit",
+	"monthlyTokenBudget": "monthly_token_budget", "contextWindow": "context_window",
+	"supportsVision": "supports_vision", "supportsTools": "supports_tools",
+	"enabled": "enabled",
+}
+
+func applyModelOverrides(ctx context.Context, q Querier, platform, modelID string) error {
+	var raw string
+	if err := q.QueryRowContext(ctx, `SELECT overrides_json FROM model_overrides WHERE platform = ? AND model_id = ?`, platform, modelID).Scan(&raw); err != nil {
+		return nil
+	}
+	var patch map[string]any
+	if err := json.Unmarshal([]byte(raw), &patch); err != nil || len(patch) == 0 {
+		return nil
+	}
+	var sets []string
+	var args []any
+	for field, value := range patch {
+		column, ok := overrideColumns[field]
+		if !ok {
+			continue
+		}
+		if b, isBool := value.(bool); isBool {
+			value = boolArg(b)
+		}
+		sets = append(sets, column+" = ?")
+		args = append(args, value)
+	}
+	if len(sets) == 0 {
+		return nil
+	}
+	args = append(args, platform, modelID)
+	_, err := q.ExecContext(ctx, `UPDATE models SET `+strings.Join(sets, ", ")+` WHERE platform = ? AND model_id = ? AND endpoint_scope = ''`, args...)
+	return err
+}
+
+// SyncCatalog fetches, verifies and applies the signed catalog,
+// mirroring syncCatalog's settings bookkeeping. pool is used for
+// the apply transaction.
+func SyncCatalog(ctx context.Context, pool *sql.DB, force bool) CatalogSyncResult {
+	licenseKey, _ := getSetting(ctx, pool, "premium_license_key")
+	applied, _ := getSetting(ctx, pool, "catalog_applied_version")
+	fail := func(err error) CatalogSyncResult {
+		_ = setSetting(ctx, pool, "catalog_last_error", err.Error())
+		return CatalogSyncResult{OK: false, Action: "error", Detail: err.Error()}
+	}
+	url := catalogBaseURL() + "/v1/latest"
+	if applied != "" && !force {
+		url += "?since=" + applied
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, url, nil)
+	if err != nil {
+		return fail(err)
+	}
+	if licenseKey != "" {
+		req.Header.Set("Authorization", "Bearer "+licenseKey)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return fail(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotModified {
+		_ = setSetting(ctx, pool, "catalog_last_sync_ms", fmt.Sprint(time.Now().UnixMilli()))
+		_ = setSetting(ctx, pool, "catalog_last_error", "")
+		return CatalogSyncResult{OK: true, Action: "up_to_date", Version: applied}
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fail(fmt.Errorf("catalog fetch failed: HTTP %d", resp.StatusCode))
+	}
+	signature := resp.Header.Get("x-catalog-signature")
+	if signature == "" {
+		return fail(fmt.Errorf("catalog response missing signature"))
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
+	if err != nil {
+		return fail(err)
+	}
+	pubKey, err := catalogPublicKey()
+	if err != nil {
+		return fail(err)
+	}
+	sigBytes, err := base64.StdEncoding.DecodeString(signature)
+	if err != nil || !ed25519.Verify(pubKey, body, sigBytes) {
+		return fail(fmt.Errorf("catalog signature verification FAILED — discarding response"))
+	}
+	var catalog catalogDocument
+	if err := json.Unmarshal(body, &catalog); err != nil {
+		return fail(fmt.Errorf("catalog payload has unexpected shape: %s", err.Error()))
+	}
+	if catalog.Version == "" || (catalog.Tier != "live" && catalog.Tier != "monthly") || catalog.Models == nil || catalog.Quirks == nil {
+		return fail(fmt.Errorf("catalog payload has unexpected shape: version/tier/models/quirks"))
+	}
+	if catalog.Version < catalogMinVersion {
+		_ = setSetting(ctx, pool, "catalog_last_sync_ms", fmt.Sprint(time.Now().UnixMilli()))
+		_ = setSetting(ctx, pool, "catalog_last_error", "")
+		return CatalogSyncResult{OK: true, Action: "skipped_older", Version: catalog.Version, Tier: catalog.Tier}
+	}
+	appliedTier, _ := getSetting(ctx, pool, "catalog_applied_tier")
+	if applied == catalog.Version && appliedTier == catalog.Tier {
+		_ = setSetting(ctx, pool, "catalog_last_sync_ms", fmt.Sprint(time.Now().UnixMilli()))
+		_ = setSetting(ctx, pool, "catalog_last_error", "")
+		return CatalogSyncResult{OK: true, Action: "up_to_date", Version: catalog.Version, Tier: catalog.Tier}
+	}
+	tx, err := pool.BeginTx(ctx, nil)
+	if err != nil {
+		return fail(err)
+	}
+	counts, err := applyCatalog(ctx, tx, catalog)
+	if err != nil {
+		_ = tx.Rollback()
+		return fail(err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fail(err)
+	}
+	_ = setSetting(ctx, pool, "catalog_applied_version", catalog.Version)
+	_ = setSetting(ctx, pool, "catalog_applied_tier", catalog.Tier)
+	_ = setSetting(ctx, pool, "catalog_applied_json", string(body))
+	_ = setSetting(ctx, pool, "catalog_last_sync_ms", fmt.Sprint(time.Now().UnixMilli()))
+	_ = setSetting(ctx, pool, "catalog_last_error", "")
+	skippedRegistries := len(catalog.TranscriptionModels) + len(catalog.VideoModels) +
+		len(catalog.SearchEngines) + len(catalog.DecisionModels) + len(catalog.SpecialistTextModels)
+	detail := ""
+	if skippedRegistries > 0 {
+		detail = fmt.Sprintf("%d media/search/decision/specialist rows not applied (surfaces not built in gollm-api)", skippedRegistries)
+	}
+	return CatalogSyncResult{OK: true, Action: "applied", Version: catalog.Version, Tier: catalog.Tier, Counts: &counts, Detail: detail}
+}

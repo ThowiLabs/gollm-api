@@ -1,0 +1,208 @@
+// Package analytics aggregates the original requests table for the
+// Uso page: read-only queries over the Level B database, no new
+// tables. created_at is SQLite datetime('now') text (UTC), so day
+// buckets are UTC days, like the dashboard's "today" counters.
+package analytics
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"math"
+	"sort"
+	"time"
+)
+
+// Querier is satisfied by *sql.DB (tests) and the framework's
+// *db.DB (handlers).
+type Querier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// Day is one UTC day bucket.
+type Day struct {
+	Date     string
+	Requests int64
+	Success  int64
+	Tokens   int64
+}
+
+// Group is one platform or model aggregate.
+type Group struct {
+	Name       string
+	Requests   int64
+	Success    int64
+	Tokens     int64
+	AvgLatency float64
+}
+
+// SuccessRate is 0..100, or -1 with no requests.
+func (g Group) SuccessRate() float64 {
+	if g.Requests == 0 {
+		return -1
+	}
+	return 100 * float64(g.Success) / float64(g.Requests)
+}
+
+// RecentError is one failed attempt.
+type RecentError struct {
+	CreatedAt string
+	Platform  string
+	ModelID   string
+	Error     string
+}
+
+// Report is the whole Uso page payload for a window.
+type Report struct {
+	Days        int
+	Requests    int64
+	Success     int64
+	Tokens      int64
+	AvgLatency  float64
+	P95Latency  float64
+	Daily       []Day
+	ByPlatform  []Group
+	TopModels   []Group
+	RecentError []RecentError
+}
+
+// SuccessRate is 0..100, or -1 with no requests.
+func (r Report) SuccessRate() float64 {
+	if r.Requests == 0 {
+		return -1
+	}
+	return 100 * float64(r.Success) / float64(r.Requests)
+}
+
+const successExpr = "SUM(CASE WHEN status = 'success' THEN 1 ELSE 0 END)"
+
+// Load aggregates the last days UTC days (today included).
+func Load(ctx context.Context, q Querier, days int, now time.Time) (*Report, error) {
+	if days != 30 {
+		days = 7
+	}
+	since := fmt.Sprintf("-%d days", days-1)
+	rep := &Report{Days: days}
+
+	err := q.QueryRowContext(ctx, `
+		SELECT COUNT(*), COALESCE(`+successExpr+`, 0),
+		       COALESCE(SUM(input_tokens + output_tokens), 0),
+		       COALESCE(AVG(CASE WHEN latency_ms > 0 THEN latency_ms END), 0)
+		FROM requests WHERE date(created_at) >= date('now', ?)`, since).
+		Scan(&rep.Requests, &rep.Success, &rep.Tokens, &rep.AvgLatency)
+	if err != nil {
+		return nil, err
+	}
+
+	// p95 over the window's latencies, computed in Go: SQLite has
+	// no percentile aggregate and the window is bounded.
+	rows, err := q.QueryContext(ctx, `
+		SELECT latency_ms FROM requests
+		WHERE date(created_at) >= date('now', ?) AND latency_ms > 0`, since)
+	if err != nil {
+		return nil, err
+	}
+	var lat []float64
+	for rows.Next() {
+		var v float64
+		if err := rows.Scan(&v); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		lat = append(lat, v)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+	if len(lat) > 0 {
+		sort.Float64s(lat)
+		idx := int(math.Ceil(0.95*float64(len(lat)))) - 1
+		rep.P95Latency = lat[idx]
+	}
+
+	// Daily buckets, zero-filled so the chart has every day.
+	byDate := map[string]*Day{}
+	rows, err = q.QueryContext(ctx, `
+		SELECT date(created_at), COUNT(*), COALESCE(`+successExpr+`, 0),
+		       COALESCE(SUM(input_tokens + output_tokens), 0)
+		FROM requests WHERE date(created_at) >= date('now', ?)
+		GROUP BY date(created_at)`, since)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var d Day
+		if err := rows.Scan(&d.Date, &d.Requests, &d.Success, &d.Tokens); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		byDate[d.Date] = &d
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+	today := now.UTC().Truncate(24 * time.Hour)
+	for i := days - 1; i >= 0; i-- {
+		key := today.AddDate(0, 0, -i).Format("2006-01-02")
+		if d, ok := byDate[key]; ok {
+			rep.Daily = append(rep.Daily, *d)
+		} else {
+			rep.Daily = append(rep.Daily, Day{Date: key})
+		}
+	}
+
+	groups := func(query string) ([]Group, error) {
+		rows, err := q.QueryContext(ctx, query, since)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		var out []Group
+		for rows.Next() {
+			var g Group
+			if err := rows.Scan(&g.Name, &g.Requests, &g.Success, &g.Tokens, &g.AvgLatency); err != nil {
+				return nil, err
+			}
+			out = append(out, g)
+		}
+		return out, rows.Err()
+	}
+	agg := `COUNT(*), COALESCE(` + successExpr + `, 0),
+		COALESCE(SUM(input_tokens + output_tokens), 0),
+		COALESCE(AVG(CASE WHEN latency_ms > 0 THEN latency_ms END), 0)`
+	if rep.ByPlatform, err = groups(`
+		SELECT platform, ` + agg + ` FROM requests
+		WHERE date(created_at) >= date('now', ?)
+		GROUP BY platform ORDER BY COUNT(*) DESC, platform`); err != nil {
+		return nil, err
+	}
+	if rep.TopModels, err = groups(`
+		SELECT COALESCE(NULLIF(served_model, ''), model_id), ` + agg + ` FROM requests
+		WHERE date(created_at) >= date('now', ?)
+		GROUP BY 1 ORDER BY COUNT(*) DESC, 1 LIMIT 10`); err != nil {
+		return nil, err
+	}
+
+	rows, err = q.QueryContext(ctx, `
+		SELECT created_at, platform, model_id, COALESCE(error, '')
+		FROM requests
+		WHERE date(created_at) >= date('now', ?) AND status <> 'success'
+		ORDER BY id DESC LIMIT 10`, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var e RecentError
+		if err := rows.Scan(&e.CreatedAt, &e.Platform, &e.ModelID, &e.Error); err != nil {
+			return nil, err
+		}
+		rep.RecentError = append(rep.RecentError, e)
+	}
+	return rep, rows.Err()
+}

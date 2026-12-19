@@ -1,0 +1,184 @@
+// Package login is gollm-api's own sign-in page. The Halogen panel
+// runs WithoutLogin(), so guests land here: credentials are verified
+// with scrypt against the original users table (gollmauth), a row is
+// minted in the original sessions table, and the user is bridged into
+// the framework guard the panel reads. There is no public
+// registration; the first account comes from gollm:create-user.
+package login
+
+import (
+	"fmt"
+	"html"
+	"net/http"
+	"strconv"
+	"time"
+
+	"go.laravel.com/auth"
+	"go.laravel.com/config"
+	"go.laravel.com/db"
+	"go.laravel.com/web"
+
+	"halogenhq.dev/halogen/accounts"
+
+	"app/internal/gollmauth"
+	"app/models"
+)
+
+// limiter is process-wide, like the original's in-memory throttle.
+var limiter = gollmauth.NewLimiter()
+
+// Show renders the sign-in form. Already-authenticated visitors (the
+// gollmauth middleware bridges a valid cookie before this runs on
+// other paths; /login itself is excluded, so check the cookie here)
+// go straight to the panel.
+func Show(r *web.Request) *web.Response {
+	if token := r.CookieValue(gollmauth.CookieName); token != "" {
+		session, err := gollmauth.ValidateSession(r, db.From(r), token)
+		if err == nil && session != nil {
+			if auth.User[models.User](r) == nil {
+				_ = auth.Login(r, gollmauth.ToModel(&session.User), false)
+			}
+			return auth.RedirectIntended("/admin")
+		}
+	}
+	return web.HTML(page(r, "", ""))
+}
+
+// Store verifies username + password and starts a session. The
+// username is looked up in the original users.email column.
+func Store(r *web.Request) *web.Response {
+	email := r.FormValue("username")
+	if email == "" {
+		email = r.FormValue("email")
+	}
+	password := r.FormValue("password")
+	ip := r.IP()
+
+	if locked := limiter.LockedFor(email, ip); locked > 0 {
+		res := web.HTML(page(r, email,
+			"Too many failed attempts. Try again in a few minutes."))
+		res.WithStatus(http.StatusTooManyRequests)
+		res.WithHeader("Retry-After", strconv.Itoa(int(locked.Round(time.Second).Seconds())))
+		return res
+	}
+
+	user, err := gollmauth.VerifyCredentials(r, db.From(r), email, password)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if user == nil {
+		limiter.RecordFailure(email, ip)
+		res := web.HTML(page(r, email, "These credentials do not match our records."))
+		res.WithStatus(http.StatusUnauthorized)
+		return res
+	}
+	limiter.Clear(email, ip)
+
+	token, err := gollmauth.CreateSession(r, db.From(r), user.ID)
+	if err != nil {
+		return web.Fail(err)
+	}
+	model := gollmauth.ToModel(user)
+	if err := auth.Login(r, model, false); err != nil {
+		return web.Fail(err)
+	}
+	accounts.RecordLogin(r, *model)
+
+	res := auth.RedirectIntended("/admin")
+	res.WithCookie(sessionCookie(r, token, int(gollmauth.SessionTTL.Seconds())))
+	return res
+}
+
+// Logout revokes the sessions row, clears the cookie and signs the
+// framework guard out.
+func Logout(r *web.Request) *web.Response {
+	if token := r.CookieValue(gollmauth.CookieName); token != "" {
+		if err := gollmauth.DeleteSession(r, db.From(r), token); err != nil {
+			return web.Fail(err)
+		}
+	}
+	_ = auth.Logout(r)
+	res := web.Redirect("/login")
+	res.WithCookie(sessionCookie(r, "", -1))
+	return res
+}
+
+// sessionCookie builds the gollm_session cookie. Secure is set when
+// the request itself is HTTPS or the app runs in production (behind
+// the VPS reverse proxy TLS terminates there and the app sees plain
+// HTTP, but the browser must still only send the cookie over HTTPS).
+// Local development over http://127.0.0.1 stays usable.
+func sessionCookie(r *web.Request, token string, maxAge int) *http.Cookie {
+	secure := r.IsSecure()
+	if cfg := config.From(r); cfg != nil && cfg.App.Env == config.Production {
+		secure = true
+	}
+	return &http.Cookie{
+		Name:     gollmauth.CookieName,
+		Value:    token,
+		Path:     "/",
+		MaxAge:   maxAge,
+		HttpOnly: true,
+		Secure:   secure,
+		SameSite: http.SameSiteLaxMode,
+	}
+}
+
+func page(r *web.Request, email, problem string) string {
+	token := ""
+	if r.HasSession() {
+		token = r.Session().Token()
+	}
+	alert := ""
+	if problem != "" {
+		alert = fmt.Sprintf(`<p class="alert" role="alert">%s</p>`, html.EscapeString(problem))
+	}
+	return fmt.Sprintf(`<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in · GoLLM-API</title>
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+body{font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Inter,Arial,sans-serif;
+background:radial-gradient(800px 400px at 50%% -10%%,rgba(163,230,53,.09),transparent 60%%),#0a0c0a;
+color:#e8ede4;display:grid;place-items:center;min-height:100vh;margin:0;padding:20px}
+main{background:#10130f;border:1px solid #232a20;border-radius:18px;padding:2rem;width:min(23rem,94vw);
+box-shadow:0 24px 60px rgba(0,0,0,.45)}
+.mark{width:46px;height:46px;border-radius:14px;background:linear-gradient(135deg,#a3e635,#65a30d);
+color:#16210a;font-weight:800;font-size:21px;display:grid;place-items:center;margin-bottom:14px}
+h1{font-size:1.35rem;margin:0 0 .25rem;letter-spacing:-.01em}
+p.sub{color:#9aa695;margin:0 0 1.5rem;font-size:.92rem}
+label{display:block;font-size:.85rem;margin:0 0 .35rem;color:#c6cfc0;font-weight:600}
+input{width:100%%;box-sizing:border-box;padding:.68rem .8rem;margin:0 0 1rem;border-radius:11px;
+border:1px solid #232a20;background:#151a14;color:inherit;font:inherit}
+input:focus{outline:2px solid #65a30d;outline-offset:1px;border-color:transparent}
+button{width:100%%;padding:.72rem;border:0;border-radius:11px;background:#a3e635;color:#16210a;
+font-weight:700;cursor:pointer;font:inherit;display:flex;align-items:center;justify-content:center;gap:8px}
+button:hover{background:#b6f04d}
+button .lucide{width:18px;height:18px}
+.alert{background:#2b1416;border:1px solid #6e2430;color:#ffb4c0;border-radius:11px;padding:.6rem .8rem;font-size:.9rem}
+</style>
+</head>
+<body>
+<main>
+<div class="mark">g</div>
+<h1>GoLLM-API</h1>
+<p class="sub">Inicia sesión en el panel de administración.</p>
+%s
+<form method="post" action="/login">
+<input type="hidden" name="_token" value="%s">
+<label for="username">Usuario</label>
+<input id="username" name="username" type="text" autocomplete="username" required value="%s">
+<label for="password">Contraseña</label>
+<input id="password" name="password" type="password" autocomplete="current-password" required>
+<button type="submit"><i data-lucide="log-in"></i> Entrar</button>
+</form>
+</main>
+<script src="https://unpkg.com/lucide@0.525.0/dist/umd/lucide.min.js" defer></script>
+<script>window.addEventListener("DOMContentLoaded",function(){if(window.lucide)lucide.createIcons()});</script>
+</body>
+</html>`, alert, html.EscapeString(token), html.EscapeString(email))
+}
