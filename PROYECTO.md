@@ -4812,3 +4812,93 @@ sección de licencia actualizada. `LICENSE.md` del esqueleto
 Laravel Go (MIT) se conserva como aviso upstream. MITNC-1.0 es
 source-available, no OSI Open Source; GitHub la mostrará como
 licencia personalizada.
+
+## 68. Favicon de providers custom y Docker (2026-12-20)
+
+Al agregar o editar un provider custom (Claves API) y al
+importarlo (import de claves, import-selected y config
+declarativa con `customProviders`/keys custom), GoLLM-API
+descarga su favicon en segundo plano: descubrimiento en el
+origen del `base_url` (`<link rel="icon">`,
+`apple-touch-icon`, `mask-icon` de la home, con `<base href>`;
+para un host `api.*` también el dominio padre) y rutas
+conocidas (`/favicon.ico`, `/apple-touch-icon.png`,
+`/apple-touch-icon-precomposed.png`, `/favicon.svg`,
+`/favicon.png`). Nunca bloquea ni hace fallar el alta: si la
+descarga falla queda la inicial lima generada, y editar el
+provider refresca el icono (si falla, se conserva el
+anterior).
+
+Almacenamiento sin romper Nivel B: sin tablas ni columnas
+nuevas. Una fila de la tabla original `settings`,
+`gollm_provider_favicons`, con un JSON origen ->
+{contentType, data base64, source, version, fetchedAt}, el
+mismo patrón que otros estados propios en settings
+(providers desactivados, proxy, favoritos). El original
+ignora la clave, los backups llevan los iconos con la base de
+datos y borrar la fila solo pierde los iconos descargados.
+Topes: 100 orígenes y 8 MB de imágenes, desalojo del más
+viejo. La identidad es el origen normalizado del `base_url`:
+renombrar el provider conserva el icono; cambiar de origen
+descarga otro. Ruta pública
+`GET /assets/provider-icons/{id}` con id = SHA-256 truncado
+del origen, `?n=` para la inicial de fallback y `?v=` con el
+hash del contenido para caché; sirve con `nosniff` y CSP
+sandbox porque los bytes vienen de un tercero. Se muestra en
+Claves API (tarjeta y drill-down), selector del playground
+(incluido `auto:<provider>` y el icono junto al botón de
+modelo), meta de la burbuja del playground, Modelos y
+Orden auto/perfiles. Los providers oficiales siguen con su
+favicon embebido.
+
+Seguridad SSRF de la descarga: solo http/https, sin
+credenciales en la URL, sin proxy del entorno, máximo 5
+redirecciones sin bajada https->http, timeout total 12 s,
+HTML hasta 512 KB e icono hasta 256 KB. El dialer resuelve y
+valida cada conexión (también en redirecciones): si alguna
+IP resuelta no es pública (privada, loopback, link-local,
+CGNAT, documentación, NAT64/6to4/Teredo y demás rangos
+especiales) se rechaza y se conecta a la IP validada, sin
+ventana de DNS rebinding. Un provider custom en LAN o
+localhost conserva por tanto la inicial generada. El payload
+se valida por contenido, no por Content-Type: png/jpeg
+decodificables hasta 1024x1024, ico con directorio e imagen
+embebida válidos, webp RIFF/VP8 y svg con raíz `<svg>` sin
+script, foreignObject, enlaces, manejadores de eventos,
+referencias externas ni entidades.
+
+Docker: `Dockerfile` multi-stage (Go 1.27, binario estático,
+Alpine, usuario sin privilegios, `ranking-modelos.txt` junto
+al binario), `docker-compose.yml` con puerto 8099, volumen
+persistente `gollm-storage` en `/app/storage` y healthcheck
+contra `/up`, más `.dockerignore` sin `.env` ni bases de
+datos. Sin `APP_URL` definida la app escucha en 0.0.0.0 y
+acepta cualquier Host (IP, localhost o dominio): Configure
+deja `cfg.App.URL` vacío y TrustHosts se abre a `*`; con
+`APP_URL` definida manda el framework (solo ese host y
+subdominios). La cookie `gollm_session` solo lleva `Secure`
+con https real o `APP_URL` https, para que el login por
+http://IP en producción no entre en bucle. `APP_KEY` y
+`ENCRYPTION_KEY` documentadas en el compose: fijarlas en un
+`.env` junto al compose es lo recomendado; si no vienen, el
+entrypoint genera unas en el volumen en el primer arranque y
+las reutiliza.
+
+Verificación: tests con mock local de descubrimiento
+(declarado, rutas conocidas, candidatos inválidos saltados,
+tamaño y svg hostil rechazados), SSRF (origen privado,
+redirección a privada, DNS mixto, tabla de rangos), validación
+de imagen, origen/almacenamiento/fallback y TrustHosts sin
+`APP_URL`. `go vet ./...` y `go test ./...` verdes. En vivo
+con instancia scratch en producción sin `APP_URL`: `/login`
+200 con Host 127.0.0.1, IP LAN, localhost y dominio inventado,
+`/up` 200, ruta de iconos con fallback inicial y cabeceras;
+alta real de provider custom `https://api.numes.ai/v1` con
+clave falsa en la base scratch: favicon SVG descargado y
+guardado, visible en Claves API con versión y servido como
+`image/svg+xml`. Con `APP_URL=https://gollm.example.com`:
+ese Host 200, IP y localhost 400. Docker no está instalado en
+la ThinkPad: compose validado como YAML con sus claves y el
+paso de build del Dockerfile reproducido con cross-compile
+`GOOS=linux CGO_ENABLED=0` (binario de 46 MB); build de imagen
+sin verificar por falta de Docker. Sin cuota real de LLM.

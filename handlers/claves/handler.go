@@ -28,6 +28,7 @@ import (
 
 	"app/internal/freellmdb"
 	"app/internal/llmapi"
+	"app/internal/platformicons"
 	"app/models"
 )
 
@@ -155,6 +156,9 @@ type group struct {
 	// ProviderID/Disabled: interruptor del provider (§52).
 	ProviderID string `json:"providerId,omitempty"`
 	Disabled   bool   `json:"disabled,omitempty"`
+	// IconURL: favicon del provider (descargado en custom,
+	// embebido en el resto, inicial generada si no hay).
+	IconURL string `json:"-"`
 }
 
 // groupKeys aggregates keys per platform. Platforms with keys come
@@ -357,7 +361,16 @@ func Show(r *web.Request) *web.Response {
 	if err := db.From(r).QueryRowContext(r, "SELECT value FROM settings WHERE key = ?", llmapi.DisabledProvidersSetting).Scan(&rawDisabled); err == nil {
 		disabled = llmapi.ParseDisabledProviders(rawDisabled)
 	}
-	res := web.HTML(page(token, groupKeys(keys, disabled), keys, platform, crear, provider))
+	groups := groupKeys(keys, disabled)
+	versions := platformicons.Versions(r, db.From(r))
+	for i := range groups {
+		baseURL := ""
+		if groups[i].EditKey != nil {
+			baseURL = groups[i].EditKey.BaseURL
+		}
+		groups[i].IconURL = platformicons.IconURLFor(groups[i].Platform, baseURL, groups[i].Name, versions)
+	}
+	res := web.HTML(page(token, groups, keys, platform, crear, provider))
 	res.WithHeader("Cache-Control", "no-store")
 	return res
 }
@@ -466,6 +479,11 @@ func Create(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	id, _ := res.LastInsertId()
+	if in.Platform == "custom" {
+		// Favicon del provider en segundo plano: nunca
+		// bloquea ni hace fallar el alta.
+		platformicons.EnsureAsync(db.From(r), in.BaseURL, false)
+	}
 	return web.JSON(map[string]any{"ok": true, "id": id, "platform": in.Platform, "provider": providerNameOf(in)})
 }
 
@@ -537,6 +555,9 @@ func Update(r *web.Request) *web.Response {
 		_, _ = db.From(r).ExecContext(r,
 			`UPDATE models SET endpoint_scope = ? WHERE platform = 'custom' AND key_id = ?`,
 			strings.TrimSpace(in.BaseURL), id)
+		// Editar el provider refresca su favicon; si la
+		// descarga falla queda el anterior o la inicial.
+		platformicons.EnsureAsync(db.From(r), in.BaseURL, true)
 	}
 	return web.JSON(map[string]any{"ok": true, "id": id, "platform": in.Platform, "provider": providerNameOf(in)})
 }

@@ -185,6 +185,23 @@ CGO_ENABLED=0 go build -ldflags "-s -w" -o gollm-api .
 En el primer arranque las migraciones se aplican solas sobre la base de
 datos indicada en `DATABASE_URL` y se genera la clave unificada `sk-...`.
 
+## Docker
+
+```sh
+docker compose up -d --build
+docker compose run --rm gollm-api ./gollm-api gollm:create-admin --username admin --password <contraseña>
+```
+
+Queda en `http://localhost:8099` (o la IP del servidor). Sin
+`APP_URL` definida acepta cualquier Host, así que funciona por
+IP o localhost sin dominio; define `APP_URL` solo tras un proxy
+inverso con dominio fijo, y entonces TrustHosts rechaza
+cualquier otro Host. La base de datos, los backups y las claves
+generadas viven en el volumen `gollm-storage`. `APP_KEY` y
+`ENCRYPTION_KEY` se pueden fijar en un `.env` junto al compose
+(`openssl rand -hex 32` y `base64:$(openssl rand -base64 32)`);
+si no se definen, el entrypoint genera unas en el volumen en el
+primer arranque. Healthcheck contra `/up`.
 ## Configuración
 
 Variables relevantes de `.env` (ver `.env.example` para la lista completa):
@@ -194,7 +211,7 @@ Variables relevantes de `.env` (ver `.env.example` para la lista completa):
 | `APP_KEY` | Clave del framework (sesión cookie). |
 | `DATABASE_URL` | `sqlite:storage/gollm.db` por defecto. |
 | `ENCRYPTION_KEY` | 64 hex. Cifra las claves de proveedor. Obligatoria en producción; en local, si falta, se usa `.encryption-key` junto a la base de datos. |
-| `APP_ENV`, `APP_DEBUG`, `APP_URL` | En un VPS: `production`, `false` y la URL pública https. |
+| `APP_ENV`, `APP_DEBUG`, `APP_URL` | En un VPS: `production` y `false`. `APP_URL` es opcional: sin ella se acepta cualquier Host (IP/localhost); con ella, TrustHosts solo acepta ese host. |
 
 ## Conectar un cliente
 
@@ -240,7 +257,7 @@ internal/
   shell/       Sidebar compartido de las páginas propias
   brand/       Identidad visual embebida
   icons/       Iconos Lucide embebidos como SVG inline
-  platformicons/ Favicons de plataformas embebidos
+  platformicons/ Favicons embebidos y descargados de providers custom
 routes/      Definición de rutas web y /v1
 tests/       Tests de feature
 ```

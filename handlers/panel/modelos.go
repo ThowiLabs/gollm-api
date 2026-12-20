@@ -11,6 +11,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/internal/llmapi"
+	"app/internal/platformicons"
 )
 
 type modelRow struct {
@@ -26,6 +27,7 @@ type modelRow struct {
 	Favorite      bool
 	Rating        llmapi.Rating
 	Vigente       string
+	IconURL       string
 }
 
 // Modelos es /modelos: catálogo con búsqueda, filtros, favorito,
@@ -78,7 +80,7 @@ func Modelos(r *web.Request) *web.Response {
 	var total int64
 	_ = db.From(r).QueryRowContext(r, "SELECT COUNT(*) FROM models WHERE "+whereSQL, args...).Scan(&total)
 	rows, err := db.From(r).QueryContext(r, `
-		SELECT id, platform, model_id, display_name, enabled, context_window,
+		SELECT id, platform, model_id, display_name, enabled, context_window, COALESCE(endpoint_scope, ''),
 		       rpm_limit, rpd_limit, tpm_limit, tpd_limit, supports_tools, supports_vision
 		FROM models WHERE `+whereSQL+`
 		ORDER BY platform ASC, display_name ASC, id ASC LIMIT ? OFFSET ?`,
@@ -87,18 +89,21 @@ func Modelos(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	defer rows.Close()
+	versions := platformicons.Versions(r, db.From(r))
 	var models []modelRow
 	for rows.Next() {
 		var m modelRow
 		var enabled, tools, vision int
 		var ctxWin, rpm, rpd, tpm, tpd sql.NullInt64
-		if err := rows.Scan(&m.ID, &m.Platform, &m.ModelID, &m.DisplayName, &enabled,
-			&ctxWin, &rpm, &rpd, &tpm, &tpd, &tools, &vision); err != nil {
+		var endpointScope string
+		if err := rows.Scan(&m.ID, &m.Platform, &m.ModelID, &m.DisplayName, &enabled, &ctxWin, &endpointScope,
+			&rpm, &rpd, &tpm, &tpd, &tools, &vision); err != nil {
 			return web.Fail(err)
 		}
 		m.Enabled, m.Tools, m.Vision = enabled == 1, tools == 1, vision == 1
 		m.ContextWindow = nullPtr(ctxWin)
 		m.RPM, m.RPD, m.TPM, m.TPD = nullPtr(rpm), nullPtr(rpd), nullPtr(tpm), nullPtr(tpd)
+		m.IconURL = platformicons.IconURLFor(m.Platform, endpointScope, platformicons.HostOf(endpointScope), versions)
 		m.Favorite = favorites[m.ID]
 		m.Rating = ratings[m.ID]
 		if m.Platform == "tokenharbor" {
@@ -187,7 +192,7 @@ func modelosHTML(r *web.Request, models []modelRow, q, platform, enabledFilter s
 			enabledLabel = "Deshabilitar"
 		}
 		fmt.Fprintf(&b, `<tr><td>%s</td>
-<td><span class="platform-cell"><img src="/assets/platforms/%s" alt="" width="20" height="20">%s</span>%s</td>
+<td><span class="platform-cell"><img src="%s" alt="" width="20" height="20">%s</span>%s</td>
 <td><code>%s</code></td><td class="n">%s</td><td class="n">%s</td><td class="n">%s</td>
 <td>%s</td><td>%s</td>
 <td>
@@ -208,7 +213,7 @@ func modelosHTML(r *web.Request, models []modelRow, q, platform, enabledFilter s
 <button type="submit" class="btn small">Guardar</button>
 </form></details>
 </td></tr>`,
-			stars, esc(m.Platform), esc(m.DisplayName), vigente, esc(m.ModelID),
+			stars, esc(m.IconURL), esc(m.DisplayName), vigente, esc(m.ModelID),
 			intVal(m.ContextWindow), intVal(m.RPM), intVal(m.RPD),
 			siNo(m.Tools), siNo(m.Vision),
 			m.ID, csrfField(r), favClass, favLabel, favLabel,

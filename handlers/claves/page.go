@@ -544,6 +544,15 @@ func toggleButton(g group) string {
 		html.EscapeString(g.ProviderID), dis, label)
 }
 
+// iconURL: favicon ya resuelto en el handler (descargado
+// para custom); en tests sin resolver, el embebido/inicial.
+func iconURL(g group) string {
+	if g.IconURL != "" {
+		return g.IconURL
+	}
+	return platformicons.URL(g.Platform)
+}
+
 func cardHTML(g group, compact bool) string {
 	cls := "card"
 	if compact {
@@ -577,7 +586,7 @@ func cardHTML(g group, compact bool) string {
 <div class="row"><a class="btn-ghost" href="%s">Ver claves</a>
 <button type="button" class="btn-ghost" %s><i data-lucide="plus"></i>Agregar clave API</button>%s%s%s</div>
 </article>`,
-		cls, html.EscapeString(search), platformicons.URL(g.Platform),
+		cls, html.EscapeString(search), html.EscapeString(iconURL(g)),
 		link, html.EscapeString(g.Name),
 		html.EscapeString(g.Platform), html.EscapeString(g.Kind),
 		countsLine(g)+disabledBadge(g), link, agregarAttrs, edit+toggleButton(g), ccButtons, signupLink(g.Platform))
@@ -677,6 +686,9 @@ func drillView(platform string, groups []group, keys []keyRow, provider string) 
 			g = candidate
 		}
 	}
+	if g.Platform == "" {
+		g.Platform = platform
+	}
 	drillName := platformName(platform)
 	if provider != "" {
 		drillName = provider
@@ -699,7 +711,7 @@ func drillView(platform string, groups []group, keys []keyRow, provider string) 
 <div><h2>%s</h2><span class="muted mono">%s · %s</span></div></div>
 <p class="counts">%s</p>
 <div class="row">%s</div>
-`, platformicons.URL(platform), html.EscapeString(drillName),
+`, html.EscapeString(iconURL(g)), html.EscapeString(drillName),
 		html.EscapeString(platform), html.EscapeString(g.Kind), countsLine(g)+disabledBadge(g),
 		agregarBtn+toggleButton(g)))
 	if platform == "custom" && len(mine) > 0 {

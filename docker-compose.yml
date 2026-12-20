@@ -1,0 +1,57 @@
+# GoLLM-API con Docker Compose.
+#
+# Arranque:
+#   docker compose up -d --build
+#   docker compose run --rm gollm-api ./gollm-api gollm:create-admin --username admin --password <contraseña>
+#   http://localhost:8099/login   (o http://<IP-del-servidor>:8099/login)
+#
+# Sin APP_URL la app acepta cualquier Host: funciona por IP,
+# localhost o dominio sin tocar nada. Define APP_URL solo si
+# va tras un proxy inverso con dominio fijo; entonces
+# TrustHosts rechaza cualquier otro Host.
+#
+# Claves (recomendado en producción): genera las dos y ponlas
+# en un archivo .env junto a este compose (nunca en la imagen):
+#   ENCRYPTION_KEY=$(openssl rand -hex 32)
+#   APP_KEY=base64:$(openssl rand -base64 32)
+# ENCRYPTION_KEY cifra las claves de proveedor guardadas:
+# perderla las deja indescifrables; debe ser la misma que
+# cifró una base de datos existente si restauras una.
+# APP_KEY firma/cifra la sesión cookie del panel.
+# Si no se definen, el entrypoint genera unas en el volumen
+# storage en el primer arranque y las reutiliza.
+#
+# El volumen gollm-storage guarda la base de datos SQLite,
+# backups y las claves generadas: es lo que hay que respaldar.
+
+services:
+  gollm-api:
+    build: .
+    image: gollm-api:local
+    container_name: gollm-api
+    restart: unless-stopped
+    ports:
+      - "${GOLLM_PORT:-8099}:8099"
+    environment:
+      APP_ENV: production
+      APP_DEBUG: "false"
+      # Vacío = cualquier Host (IP/localhost/dominio).
+      APP_URL: "${APP_URL:-}"
+      APP_KEY: "${APP_KEY:-}"
+      ENCRYPTION_KEY: "${ENCRYPTION_KEY:-}"
+      DATABASE_URL: sqlite:storage/gollm.db
+      SESSION_DRIVER: cookie
+      SESSION_LIFETIME: "43200"
+      CACHE_STORE: memory
+      LOG_CHANNEL: stderr
+    volumes:
+      - gollm-storage:/app/storage
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8099/up"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+
+volumes:
+  gollm-storage:

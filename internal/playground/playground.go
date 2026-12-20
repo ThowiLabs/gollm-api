@@ -29,6 +29,7 @@ import (
 
 	"app/internal/freellmdb"
 	"app/internal/llmapi"
+	"app/internal/platformicons"
 )
 
 // Meta is the routing info stored on an assistant bubble, mirroring
@@ -47,6 +48,9 @@ type Meta struct {
 	// (gollm-api extra; the original tolerates unknown meta
 	// fields and round-trips them via Extra). Never the key.
 	KeyLabel string `json:"keyLabel,omitempty"`
+	// IconURL: favicon del provider que sirvió (descargado
+	// en custom, embebido en el resto); extra de gollm-api.
+	IconURL string `json:"iconUrl,omitempty"`
 	// Input/OutputTokens persist so the bubble meta (tokens and
 	// tok/s) survives reload; gollm-api extras like KeyLabel.
 	InputTokens  int64                      `json:"inputTokens,omitempty"`
@@ -65,7 +69,7 @@ func (m *Meta) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &all); err != nil {
 		return err
 	}
-	for _, known := range []string{"platform", "model", "latency", "keyLabel", "inputTokens", "outputTokens", "fusionStreaming"} {
+	for _, known := range []string{"platform", "model", "latency", "keyLabel", "iconUrl", "inputTokens", "outputTokens", "fusionStreaming"} {
 		delete(all, known)
 	}
 	if len(all) > 0 {
@@ -191,6 +195,9 @@ type ModelOption struct {
 	// ContextWindow: ventana máxima conocida (0 = desconocida,
 	// no se inventa en el selector).
 	ContextWindow int64 `json:"contextWindow,omitempty"`
+	// IconURL: favicon a mostrar en el selector (descargado
+	// para custom, embebido para el resto, vacío en auto).
+	IconURL string `json:"iconUrl,omitempty"`
 }
 
 // ChatFunc runs one completion through the gateway engine.
@@ -248,6 +255,8 @@ func (s *Service) Models(ctx context.Context) ([]ModelOption, error) {
 	// longer decrypts must not make its models look selectable.
 	usablePlatforms, usableKeyIDs := map[string]bool{}, map[int64]bool{}
 	providerByKey := map[int64]string{}
+	baseByKey := map[int64]string{}
+	versions := platformicons.Versions(ctx, s.Q)
 	if krows, err := s.Q.QueryContext(ctx, `
 		SELECT id, platform, COALESCE(label,''), COALESCE(group_label,''),
 		       COALESCE(base_url,''), encrypted_key, iv, auth_tag
@@ -260,13 +269,14 @@ func (s *Service) Models(ctx context.Context) ([]ModelOption, error) {
 					usablePlatforms[platform] = true
 					usableKeyIDs[id] = true
 					providerByKey[id] = visibleProvider(platform, label, groupLabel, baseURL)
+					baseByKey[id] = baseURL
 				}
 			}
 		}
 		krows.Close()
 	}
 	rows, err := s.Q.QueryContext(ctx, `
-		SELECT m.id, m.platform, m.model_id, m.display_name, m.supports_vision, m.key_id, m.context_window
+		SELECT m.id, m.platform, m.model_id, m.display_name, m.supports_vision, m.key_id, m.context_window, COALESCE(m.endpoint_scope, '')
 		FROM models m WHERE m.enabled = 1
 		ORDER BY m.platform, m.display_name`)
 	if err != nil {
@@ -282,10 +292,10 @@ func (s *Service) Models(ctx context.Context) ([]ModelOption, error) {
 	var order []string
 	for rows.Next() {
 		var dbID int64
-		var platform, modelID, display string
+		var platform, modelID, display, endpointScope string
 		var vision int64
 		var keyID, contextWindow sql.NullInt64
-		if err := rows.Scan(&dbID, &platform, &modelID, &display, &vision, &keyID, &contextWindow); err != nil {
+		if err := rows.Scan(&dbID, &platform, &modelID, &display, &vision, &keyID, &contextWindow, &endpointScope); err != nil {
 			return nil, err
 		}
 		hasKey := usablePlatforms[platform]
@@ -299,8 +309,13 @@ func (s *Service) Models(ctx context.Context) ([]ModelOption, error) {
 		if !hasKey {
 			continue // sin key usable no es realmente disponible
 		}
+		baseURL := endpointScope
+		if keyID.Valid && baseByKey[keyID.Int64] != "" {
+			baseURL = baseByKey[keyID.Int64]
+		}
 		opt := ModelOption{ID: modelID, DisplayName: display, Platform: platform, Provider: provider,
-			Favorite: favorites[dbID], HasKey: true, Vision: vision != 0}
+			Favorite: favorites[dbID], HasKey: true, Vision: vision != 0,
+			IconURL: platformicons.IconURLFor(platform, baseURL, provider, versions)}
 		if contextWindow.Valid && contextWindow.Int64 > 0 {
 			opt.ContextWindow = contextWindow.Int64
 		}
@@ -370,6 +385,7 @@ func (s *Service) Models(ctx context.Context) ([]ModelOption, error) {
 		out = append(out, ModelOption{
 			ID: autoID, DisplayName: "Auto · " + opt.Provider + " (solo este provider)",
 			Platform: opt.Platform, Provider: opt.Provider, HasKey: true,
+			IconURL: opt.IconURL,
 		})
 	}
 	opts := make([]ModelOption, 0, len(order))
@@ -712,6 +728,7 @@ type Event struct {
 	Platform       string `json:"platform,omitempty"`
 	Model          string `json:"model,omitempty"`
 	KeyLabel       string `json:"keyLabel,omitempty"`
+	IconURL        string `json:"iconUrl,omitempty"`
 	LatencyMs      int64  `json:"latencyMs,omitempty"`
 	InputTokens    int64  `json:"inputTokens,omitempty"`
 	OutputTokens   int64  `json:"outputTokens,omitempty"`
@@ -728,6 +745,23 @@ func keyLabel(result llmapi.Result) string {
 		return fmt.Sprintf("%s #%d", result.Platform, result.KeyID)
 	}
 	return ""
+}
+
+// iconURLForResult resuelve el favicon del provider que
+// sirvió: en custom, el descargado de su origen (o la inicial
+// con su nombre visible); en el resto, el embebido.
+func (s *Service) iconURLForResult(ctx context.Context, result llmapi.Result) string {
+	if result.Platform != "custom" {
+		return platformicons.URL(result.Platform)
+	}
+	var label, groupLabel, baseURL string
+	if result.KeyID > 0 {
+		_ = s.Q.QueryRowContext(ctx,
+			"SELECT COALESCE(label,''), COALESCE(group_label,''), COALESCE(base_url,'') FROM api_keys WHERE id = ?",
+			result.KeyID).Scan(&label, &groupLabel, &baseURL)
+	}
+	name := visibleProvider(result.Platform, label, groupLabel, baseURL)
+	return platformicons.IconURLFor(result.Platform, baseURL, name, platformicons.Versions(ctx, s.Q))
 }
 
 // Send appends the user turn, streams the assistant reply through
@@ -886,7 +920,7 @@ func (s *Service) Send(ctx context.Context, req SendRequest, emit func(Event) er
 	if result.Finish != nil {
 		result.Finish(inTok, outTok, streamErr)
 	}
-	meta := &Meta{Platform: result.Platform, Model: result.ServedModel, Latency: latency(), KeyLabel: keyLabel(result), InputTokens: inTok, OutputTokens: outTok}
+	meta := &Meta{Platform: result.Platform, Model: result.ServedModel, Latency: latency(), KeyLabel: keyLabel(result), IconURL: s.iconURLForResult(ctx, result), InputTokens: inTok, OutputTokens: outTok}
 	if streamErr != nil {
 		// A cut stream is an error even when some text arrived:
 		// saving the partial answer as a normal reply made a
@@ -901,14 +935,14 @@ func (s *Service) Send(ctx context.Context, req SendRequest, emit func(Event) er
 		conv.Messages = append(conv.Messages, Message{Role: "assistant", Content: bubble, Reasoning: reasoning, IsError: true, Meta: meta})
 		_ = s.save(ctx, conv)
 		return emit(Event{Type: "error", ConversationID: conv.ID, Message: msg,
-			Platform: result.Platform, Model: result.ServedModel, KeyLabel: meta.KeyLabel, LatencyMs: meta.Latency})
+			Platform: result.Platform, Model: result.ServedModel, KeyLabel: meta.KeyLabel, IconURL: meta.IconURL, LatencyMs: meta.Latency})
 	}
 	if content == "" && reasoning == "" {
 		msg := "El modelo devolvió una respuesta vacía. Prueba de nuevo o elige otro modelo."
 		conv.Messages = append(conv.Messages, Message{Role: "assistant", Content: msg, IsError: true, Meta: meta})
 		_ = s.save(ctx, conv)
 		return emit(Event{Type: "error", ConversationID: conv.ID, Message: msg,
-			Platform: result.Platform, Model: result.ServedModel, KeyLabel: meta.KeyLabel, LatencyMs: meta.Latency})
+			Platform: result.Platform, Model: result.ServedModel, KeyLabel: meta.KeyLabel, IconURL: meta.IconURL, LatencyMs: meta.Latency})
 	}
 	conv.Messages = append(conv.Messages, Message{
 		Role: "assistant", Content: content, Reasoning: reasoning, Meta: meta,
@@ -917,7 +951,7 @@ func (s *Service) Send(ctx context.Context, req SendRequest, emit func(Event) er
 		return err
 	}
 	return emit(Event{Type: "done", ConversationID: conv.ID, Title: conv.Title,
-		Platform: result.Platform, Model: result.ServedModel, KeyLabel: meta.KeyLabel, LatencyMs: meta.Latency,
+		Platform: result.Platform, Model: result.ServedModel, KeyLabel: meta.KeyLabel, IconURL: meta.IconURL, LatencyMs: meta.Latency,
 		InputTokens: inTok, OutputTokens: outTok})
 }
 

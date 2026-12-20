@@ -538,7 +538,7 @@ function refreshSettingsDot(){
   $("settingsBtn").classList.toggle("on", settingsTemp !== "" || settingsSystem.trim() !== "");
 } // {kind:"image",name,size,dataUrl} | {kind:"file",name,size,text} | {kind:"pdf",name,size,data}
 const modelVision = new Map();
-const modelPlatform = new Map(); // id del modelo -> plataforma (favicon del picker)
+const modelIcon = new Map(); // id del modelo -> URL del favicon (descargado en custom, embebido en el resto)
 const modelLabels = new Map(); // id del modelo -> etiqueta del botón
 let allModels = [];
 function platformIcon(platform, cls) {
@@ -549,10 +549,18 @@ function platformIcon(platform, cls) {
   img.width = 18; img.height = 18;
   return img;
 }
+function iconImg(src, cls) {
+  const img = document.createElement("img");
+  img.className = "picon" + (cls ? " " + cls : "");
+  img.src = src;
+  img.alt = "";
+  img.width = 18; img.height = 18;
+  return img;
+}
 function updateModelIcon() {
-  const platform = modelPlatform.get($("model").value);
+  const iconUrl = modelIcon.get($("model").value);
   const icon = $("modelIcon");
-  if (platform) { icon.src = "/assets/platforms/" + encodeURIComponent(platform); icon.hidden = false; }
+  if (iconUrl) { icon.src = iconUrl; icon.hidden = false; }
   else icon.hidden = true; // auto: aún no hay provider
   $("modelBtnLabel").textContent = modelLabels.get($("model").value) || $("model").value || "Auto";
 }
@@ -573,6 +581,7 @@ async function loadModels() {
   const sel = $("model");
   sel.innerHTML = "";
   modelLabels.clear();
+  modelIcon.clear();
   for (const m of allModels) {
     const o = document.createElement("option");
     o.value = m.id;
@@ -583,7 +592,7 @@ async function loadModels() {
     o.textContent = label;
     modelLabels.set(m.id, label);
     modelVision.set(m.id, !!m.vision);
-    if (m.platform && !m.id.startsWith("auto")) modelPlatform.set(m.id, m.platform);
+    if (m.iconUrl) modelIcon.set(m.id, m.iconUrl);
     sel.appendChild(o);
   }
   const saved = localStorage.getItem("playground.model");
@@ -630,7 +639,7 @@ function renderModelList() {
       btn.setAttribute("role", "option");
       btn.setAttribute("aria-selected", m.id === $("model").value ? "true" : "false");
       if (!m.hasKey && !m.id.startsWith("auto")) btn.disabled = true;
-      if (m.platform && !m.id.startsWith("auto")) btn.appendChild(platformIcon(m.platform));
+      if (m.iconUrl) btn.appendChild(iconImg(m.iconUrl));
       const lbl = document.createElement("span");
       lbl.className = "lbl";
       lbl.textContent = modelLabels.get(m.id) || m.id;
@@ -766,7 +775,7 @@ function enhanceCodeBlocks(root) {
   });
 }
 
-function bubble(role, content, meta, reasoning, isError, images, index, metaPlatform) {
+function bubble(role, content, meta, reasoning, isError, images, index, metaPlatform, metaIconUrl) {
   const hero = $("hero");
   if (hero) hero.remove();
   const row = document.createElement("div");
@@ -803,7 +812,7 @@ function bubble(role, content, meta, reasoning, isError, images, index, metaPlat
   body.textContent = content;
   div.appendChild(body);
   if (role === "assistant" && !isError && content) renderMarkdownInto(body, content);
-  if (meta) div.appendChild(metaEl(meta, metaPlatform));
+  if (meta) div.appendChild(metaEl(meta, metaPlatform, metaIconUrl));
   const col = document.createElement("div");
   col.className = "msg-col";
   col.appendChild(div);
@@ -850,11 +859,11 @@ function bubble(role, content, meta, reasoning, isError, images, index, metaPlat
   return {div, body};
 }
 
-function metaEl(text, platform) {
+function metaEl(text, platform, iconUrl) {
   const m = document.createElement("div");
   m.className = "meta";
   text.split(" · ").forEach((part, i) => {
-    if (platform && part === platform) m.appendChild(platformIcon(platform));
+    if (platform && part === platform) m.appendChild(iconUrl ? iconImg(iconUrl) : platformIcon(platform));
     if (i > 0) {
       const dot = document.createElement("span");
       dot.className = "dot";
@@ -894,7 +903,7 @@ async function openConversation(id) {
   $("thread").innerHTML = "";
   messages = c.messages || [];
   messages.forEach((m, i) => {
-    bubble(m.role, m.content, m.meta ? metaText({model: m.meta.model, platform: m.meta.platform, keyLabel: m.meta.keyLabel, latencyMs: m.meta.latency, inputTokens: m.meta.inputTokens, outputTokens: m.meta.outputTokens}) : "", m.reasoning || "", !!m.isError, m.images || [], i, m.meta ? m.meta.platform : "");
+    bubble(m.role, m.content, m.meta ? metaText({model: m.meta.model, platform: m.meta.platform, keyLabel: m.meta.keyLabel, latencyMs: m.meta.latency, inputTokens: m.meta.inputTokens, outputTokens: m.meta.outputTokens}) : "", m.reasoning || "", !!m.isError, m.images || [], i, m.meta ? m.meta.platform : "", m.meta ? (m.meta.iconUrl || "") : "");
   });
 }
 
@@ -1223,7 +1232,7 @@ async function streamReply(payload) {
             renderSeq++;
             if (renderTimer) { clearTimeout(renderTimer); renderTimer = null; }
             if (text) await renderMarkdownInto(out.body, text);
-            if (metaText(event)) out.div.appendChild(metaEl(metaText(event), event.platform));
+            if (metaText(event)) out.div.appendChild(metaEl(metaText(event), event.platform, event.iconUrl || ""));
           } else if (event.type === "error") {
             out.div.classList.add("error");
             out.body.classList.remove("md");

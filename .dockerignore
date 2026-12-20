@@ -1,0 +1,15 @@
+.git
+.env
+.env.*
+!.env.example
+.encryption-key
+storage/*
+!storage/.gitkeep
+node_modules
+*.exe
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.log

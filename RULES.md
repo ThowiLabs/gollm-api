@@ -23,7 +23,11 @@ commitear, no después.
 
 - Binario estático: `CGO_ENABLED=0`, sin dependencias de sistema.
 - Sin CDN. Todo asset que la interfaz necesita viaja embebido en el
-  binario con `go:embed` o como SVG inline en el HTML.
+  binario con `go:embed` o como SVG inline en el HTML. Única
+  excepción: el favicon de un provider custom se descarga de su
+  origen al agregarlo/editarlo/importarlo (con guardas SSRF y
+  validación de imagen) y se guarda en `settings`, sin tablas ni
+  columnas nuevas; si la descarga falla, inicial generada.
 - Iconos de la librería en uso: Lucide embebido como SVG
   (`internal/icons`, el playground y el panel) y los favicons de cada
   plataforma (`internal/platformicons`). Los iconos nunca desaparecen:

@@ -15,6 +15,7 @@ import (
 
 	"app/internal/freellmdb"
 	"app/internal/llmapi"
+	"app/internal/platformicons"
 )
 
 // Key export/import replicated from the original routes/keys.ts
@@ -676,6 +677,9 @@ func importCustom(ctx context.Context, q Querier, keyName, keyValue, baseURL str
 		*errs = append(*errs, ImportError{Key: keyName, Error: err.Error()})
 		return false, 0
 	}
+	// Favicon del provider importado, en segundo plano:
+	// la importación no espera ni falla por él.
+	platformicons.EnsureAsync(q, normalized, false)
 	registered := 0
 	if len(models) > 0 {
 		registered = registerImportedModels(ctx, q, normalized, resolved.keyID, resolved.storedKey, keyName, models, errs)

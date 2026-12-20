@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"os"
+	"strings"
 	"time"
 
 	laravel "go.laravel.com"
@@ -26,6 +27,18 @@ import (
 	"app/services"
 )
 
+// Sin APP_URL definida (Docker sin dominio, acceso por IP o
+// localhost en la LAN) no hay host que confiar: TrustHosts se
+// abre a cualquier Host y la app funciona en 0.0.0.0 tal cual.
+// Con APP_URL definida manda el comportamiento del framework:
+// solo ese host y sus subdominios (producción tras proxy con
+// dominio). Configure deja cfg.App.URL vacío cuando APP_URL no
+// viene en el entorno; el defecto del framework
+// (http://localhost) bloquearía la IP de la LAN con 400.
+func trustAllHosts(cfg *config.Config) bool {
+	return cfg != nil && strings.TrimSpace(cfg.App.URL) == ""
+}
+
 func Options() laravel.Options {
 	return laravel.Options{
 		Routes: laravel.Routes{
@@ -47,6 +60,9 @@ func Options() laravel.Options {
 			// framework's cookie encryption so the value stays the
 			// token itself.
 			m.Replace(middleware.EncryptCookies{Except: []string{gollmauth.CookieName}})
+			if trustAllHosts(cfg) {
+				m.Replace(middleware.TrustHosts{Hosts: []string{"*"}})
+			}
 		},
 		Views: resources.Views,
 
@@ -75,6 +91,9 @@ func Options() laravel.Options {
 		Services: laravel.BuildServices(services.New),
 
 		Configure: func(cfg *config.Config, env *config.Env) {
+			if strings.TrimSpace(env.String("APP_URL", "")) == "" {
+				cfg.App.URL = ""
+			}
 			// Framework tables, if a database driver ever asks for
 			// them, live under gollm_* names so they never collide
 			// with the original's sessions/cache tables. The default
@@ -207,7 +226,7 @@ func Options() laravel.Options {
 				portability.StartBackupScheduler(path, freellmdb.Open)
 				llmapi.StartHealthScheduler(path, freellmdb.Open)
 				llmapi.StartCooldownProbeScheduler(path, freellmdb.Open)
-			llmapi.StartDiscoveryScheduler(path, freellmdb.Open)
+				llmapi.StartDiscoveryScheduler(path, freellmdb.Open)
 			}
 			return nil
 		},

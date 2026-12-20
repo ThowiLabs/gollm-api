@@ -10,6 +10,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/internal/llmapi"
+	"app/internal/platformicons"
 )
 
 type chainRow struct {
@@ -20,6 +21,7 @@ type chainRow struct {
 	Platform  string
 	ModelID   string
 	Name      string
+	IconURL   string
 }
 
 // moveChain swaps priority with the neighbour in the same chain
@@ -67,7 +69,7 @@ func chainRows(r *web.Request, table string, profileID int64, pageNum, perPage i
 	var total int64
 	_ = db.From(r).QueryRowContext(r, "SELECT COUNT(*) FROM "+table+" c "+where, args...).Scan(&total)
 	rows, err := db.From(r).QueryContext(r, `
-		SELECT c.id, c.priority, c.enabled, c.model_db_id, m.platform, m.model_id, m.display_name
+		SELECT c.id, c.priority, c.enabled, c.model_db_id, m.platform, m.model_id, m.display_name, COALESCE(m.endpoint_scope, '')
 		FROM `+table+` c JOIN models m ON m.id = c.model_db_id `+where+`
 		ORDER BY c.priority ASC, c.id ASC LIMIT ? OFFSET ?`,
 		append(args, perPage, (pageNum-1)*perPage)...)
@@ -75,14 +77,17 @@ func chainRows(r *web.Request, table string, profileID int64, pageNum, perPage i
 		return nil, 0, err
 	}
 	defer rows.Close()
+	versions := platformicons.Versions(r, db.From(r))
 	var out []chainRow
 	for rows.Next() {
 		var c chainRow
 		var enabled int
-		if err := rows.Scan(&c.ID, &c.Priority, &enabled, &c.ModelDBID, &c.Platform, &c.ModelID, &c.Name); err != nil {
+		var endpointScope string
+		if err := rows.Scan(&c.ID, &c.Priority, &enabled, &c.ModelDBID, &c.Platform, &c.ModelID, &c.Name, &endpointScope); err != nil {
 			return nil, 0, err
 		}
 		c.Enabled = enabled == 1
+		c.IconURL = platformicons.IconURLFor(c.Platform, endpointScope, platformicons.HostOf(endpointScope), versions)
 		out = append(out, c)
 	}
 	return out, total, rows.Err()
@@ -100,7 +105,7 @@ func chainTableHTML(r *web.Request, rows []chainRow, basePath string, extra stri
 			toggle = "Deshabilitar"
 		}
 		fmt.Fprintf(&b, `<tr><td class="n">%d</td>
-<td><span class="platform-cell"><img src="/assets/platforms/%s" alt="" width="20" height="20">%s · %s</span><br><code>%s</code></td>
+<td><span class="platform-cell"><img src="%s" alt="" width="20" height="20">%s · %s</span><br><code>%s</code></td>
 <td>%s</td>
 <td>
 <form class="inline" method="post" action="%s/%d/subir%s">%s<button type="submit" class="iconbtn" title="Subir" aria-label="Subir"><i data-lucide="arrow-up"></i></button></form>
@@ -112,7 +117,7 @@ func chainTableHTML(r *web.Request, rows []chainRow, basePath string, extra stri
 <button type="submit" class="btn small">Guardar</button></form></details>
 %s
 </td></tr>`,
-			c.Priority, esc(c.Platform), esc(c.Name), esc(c.Platform), esc(c.ModelID), siNo(c.Enabled),
+			c.Priority, esc(c.IconURL), esc(c.Name), esc(c.Platform), esc(c.ModelID), siNo(c.Enabled),
 			basePath, c.ID, extra, csrfField(r),
 			basePath, c.ID, extra, csrfField(r),
 			basePath, c.ID, extra, csrfField(r), toggle,

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"app/internal/freellmdb"
+	"app/internal/platformicons"
 )
 
 // Declarative config: the original's boot-time config-as-code
@@ -224,7 +225,13 @@ func declUpsertKey(ctx context.Context, q Querier, input declKey) (int64, error)
 		if baseURL == "" {
 			return 0, fmt.Errorf("baseUrl is required for custom keys")
 		}
-		return declUpsertCustomKey(ctx, q, baseURL, keyValue, label, enabled)
+		id, err := declUpsertCustomKey(ctx, q, baseURL, keyValue, label, enabled)
+		if err == nil {
+			// Favicon del provider declarado, en segundo
+			// plano; no bloquea la aplicación del documento.
+			platformicons.EnsureAsync(q, baseURL, false)
+		}
+		return id, err
 	}
 	keyToStore := keyValue
 	if keyToStore == "" && keylessPlatforms[platform] {

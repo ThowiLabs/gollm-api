@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"go.laravel.com/auth"
+	"go.laravel.com/db"
 
 	"go.laravel.com/config"
 	"go.laravel.com/middleware"
@@ -61,6 +62,31 @@ func Web(route *routing.Router, cfg *config.Config) {
 		})
 		res.WithHeader("Content-Type", contentType)
 		res.WithHeader("Cache-Control", "public, max-age=86400")
+		return res
+	})
+
+	// Downloaded favicons of custom providers
+	// (internal/platformicons store): fetched from the provider
+	// origin when it was added, edited or imported, validated as
+	// an image and kept in settings. The id is a hash of the
+	// origin; without a stored icon the route serves the
+	// generated initial (?n=name), so it never 404s either.
+	// Public like the embedded favicons, with nosniff and a
+	// sandbox CSP because the bytes came from a third party.
+	route.Get("/assets/provider-icons/{id}", func(r *web.Request) *web.Response {
+		data, contentType, cache := []byte(platformicons.FallbackSVG(r.URL.Query().Get("n"))),
+			"image/svg+xml", "public, max-age=60"
+		if icon, ok := platformicons.Lookup(r, db.From(r), r.PathValue("id")); ok {
+			data, contentType, cache = icon.Data, icon.ContentType, "public, max-age=86400"
+		}
+		res := web.Stream(func(w io.Writer) error {
+			_, err := w.Write(data)
+			return err
+		})
+		res.WithHeader("Content-Type", contentType)
+		res.WithHeader("Cache-Control", cache)
+		res.WithHeader("X-Content-Type-Options", "nosniff")
+		res.WithHeader("Content-Security-Policy", "default-src 'none'; sandbox")
 		return res
 	})
 

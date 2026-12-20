@@ -33,7 +33,7 @@ func testDeps(t *testing.T) {
 			title TEXT NOT NULL DEFAULT '', messages_json TEXT NOT NULL DEFAULT '[]',
 			model TEXT, system_prompt TEXT, created_at_ms INTEGER NOT NULL, updated_at_ms INTEGER NOT NULL)`,
 		`CREATE TABLE models (id INTEGER PRIMARY KEY, platform TEXT, model_id TEXT,
-			display_name TEXT, enabled INTEGER, key_id INTEGER, supports_vision INTEGER, context_window INTEGER)`,
+			display_name TEXT, enabled INTEGER, key_id INTEGER, supports_vision INTEGER, context_window INTEGER, endpoint_scope TEXT DEFAULT '')`,
 		`CREATE TABLE playground_attachments (sha256 TEXT PRIMARY KEY, mime TEXT, data BLOB, size INTEGER, created_at_ms INTEGER)`,
 		`CREATE TABLE api_keys (id INTEGER PRIMARY KEY, platform TEXT, enabled INTEGER)`,
 		`CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)`,

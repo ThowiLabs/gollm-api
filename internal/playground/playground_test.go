@@ -32,17 +32,17 @@ func testDB(t *testing.T) *sql.DB {
 			model TEXT, system_prompt TEXT,
 			created_at_ms INTEGER NOT NULL, updated_at_ms INTEGER NOT NULL)`,
 		`CREATE TABLE models (id INTEGER PRIMARY KEY, platform TEXT, model_id TEXT,
-			display_name TEXT, enabled INTEGER, key_id INTEGER, supports_vision INTEGER, context_window INTEGER)`,
+			display_name TEXT, enabled INTEGER, key_id INTEGER, supports_vision INTEGER, context_window INTEGER, endpoint_scope TEXT DEFAULT '')`,
 		`CREATE TABLE playground_attachments (
 			sha256 TEXT PRIMARY KEY, mime TEXT NOT NULL, data BLOB NOT NULL,
 			size INTEGER NOT NULL, created_at_ms INTEGER NOT NULL)`,
 		`CREATE TABLE api_keys (id INTEGER PRIMARY KEY, platform TEXT, label TEXT, group_label TEXT, base_url TEXT, enabled INTEGER, encrypted_key TEXT, iv TEXT, auth_tag TEXT)`,
 		`CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)`,
 		`CREATE TABLE requests (model_db_id INTEGER, status TEXT, latency_ms INTEGER, created_at TEXT)`,
-		`INSERT INTO models VALUES (1,'tokenharbor','deepseek-v4-flash:free','DeepSeek V4 Flash',1,NULL,0,1048576)`,
-		`INSERT INTO models VALUES (2,'groq','llama-3.3-70b','Llama 3.3 70B',1,NULL,1,128000)`,
-		`INSERT INTO models VALUES (3,'groq','off-model','Off',0,NULL,0,NULL)`,
-		`INSERT INTO models VALUES (4,'custom','deepseek/deepseek-v4.1-flash:free','DeepSeek V4.1 Flash',1,3,0,NULL)`,
+		`INSERT INTO models VALUES (1,'tokenharbor','deepseek-v4-flash:free','DeepSeek V4 Flash',1,NULL,0,1048576,'')`,
+		`INSERT INTO models VALUES (2,'groq','llama-3.3-70b','Llama 3.3 70B',1,NULL,1,128000,'')`,
+		`INSERT INTO models VALUES (3,'groq','off-model','Off',0,NULL,0,NULL,'')`,
+		`INSERT INTO models VALUES (4,'custom','deepseek/deepseek-v4.1-flash:free','DeepSeek V4.1 Flash',1,3,0,NULL,'https://api.numes.ai/api/v1')`,
 
 		`INSERT INTO settings VALUES ('gollm_favorite_models','[1]')`,
 	}
@@ -217,6 +217,15 @@ func TestModelsPicker(t *testing.T) {
 	}
 	// Contexto máximo para el selector: conocido viaja, NULL
 	// queda 0 (desconocido, no se inventa).
+	// Favicon del selector: custom por su origen (inicial si
+	// aún no se descargó), oficial embebido, auto sin icono.
+	if !strings.HasPrefix(options[4].IconURL, "/assets/provider-icons/") ||
+		options[1].IconURL != options[4].IconURL ||
+		options[3].IconURL != "/assets/platforms/tokenharbor" ||
+		options[0].IconURL != "" {
+		t.Fatalf("iconUrls auto=%q autoProvider=%q oficial=%q custom=%q",
+			options[0].IconURL, options[1].IconURL, options[3].IconURL, options[4].IconURL)
+	}
 	if options[3].ContextWindow != 1048576 || options[4].ContextWindow != 0 {
 		t.Fatalf("contextWindow %+v / %+v", options[3], options[4])
 	}

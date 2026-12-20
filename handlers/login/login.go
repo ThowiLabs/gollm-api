@@ -11,6 +11,7 @@ import (
 	"html"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"go.laravel.com/auth"
@@ -103,13 +104,15 @@ func Logout(r *web.Request) *web.Response {
 }
 
 // sessionCookie builds the gollm_session cookie. Secure is set when
-// the request itself is HTTPS or the app runs in production (behind
-// the VPS reverse proxy TLS terminates there and the app sees plain
-// HTTP, but the browser must still only send the cookie over HTTPS).
-// Local development over http://127.0.0.1 stays usable.
+// the request itself is HTTPS, or APP_URL is https (behind the VPS
+// reverse proxy TLS terminates there and the app sees plain HTTP,
+// but the browser must still only send the cookie over HTTPS).
+// Production over plain http by IP/localhost (Docker sin dominio)
+// stays usable: a Secure cookie would never come back over http
+// and login would loop.
 func sessionCookie(r *web.Request, token string, maxAge int) *http.Cookie {
 	secure := r.IsSecure()
-	if cfg := config.From(r); cfg != nil && cfg.App.Env == config.Production {
+	if cfg := config.From(r); cfg != nil && strings.HasPrefix(strings.ToLower(cfg.App.URL), "https://") {
 		secure = true
 	}
 	return &http.Cookie{
