@@ -4557,3 +4557,34 @@ cuota real, headers del provider, sonda o estimación local.
   cards nuevas se verificaron con tests y con el probe de solo
   lectura. Sigue `APP_ENV=local`/`APP_DEBUG=true` y contraseña
   demo: cambiar antes de exponer fuera de la LAN.
+
+## 59. Ollama Cloud ya no es free (2026-12-20)
+
+El dueño avisó que Ollama ya no ofrece API free. Verificado en la
+página oficial ollama.com/pricing (consultada 2026-12-20): el plan
+$0 es «Pay as you go», pago por token de cada modelo cloud, sin
+créditos incluidos; Pro/Max/Team incluyen créditos mensuales. Lo
+gratis sigue siendo correr Ollama en hardware propio. Las docs
+oficiales confirman que cloud requiere plan de pago o créditos
+comprados, y que `GET ollama.com/api/balance` devuelve créditos
+incluidos/comprados (o ventanas session/weekly de planes legacy).
+
+Estado encontrado: sin key de Ollama en la BD real, pero sus 11
+modelos del catálogo (8 habilitados) estaban en fallback en
+posiciones altas (27, 41, 48, 49…) tratados como free-tier, con
+`monthly_token_budget` ~5-30M de la época free.
+
+Corrección, sin borrar modelos (sirven de pago):
+- `LikelyPaidRoute` marca ollama siempre de pago: en `auto` va tras
+  todas las rutas free, como los créditos de CommandCode. La nota
+  de `ranking-modelos.txt` no cambia: es calidad, no precio.
+- `EnsureCatalogoVigente` limpia el `monthly_token_budget` ~… de
+  las filas ollama en cada arranque/tras sync, sin tocar enabled.
+  Las migraciones Nivel B no se tocan.
+- «Revisar modelos» nunca etiqueta ni preselecciona free en ollama,
+  aunque un metadato lo diga.
+- Claves API avisa en la ficha de Ollama que cloud es de pago, con
+  enlace a precios; el botón de clave se mantiene.
+- El lector de cuota `/api/balance` ya era el correcto para pago:
+  saldo incluido+comprado, sin saldo = agotado en todas sus rutas,
+  error de lectura = desconocido sin bloquear.

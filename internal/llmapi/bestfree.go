@@ -36,8 +36,12 @@ import (
 //     audio) al final del todo: importarlos no debe meterlos en
 //     la cadena de chat por delante de un modelo de texto.
 //  3. Rutas probablemente de pago antes que eso pero tras las
-//     free: TokenHarbor sin sufijo :free y OpenRouter sin :free
-//     cobran; el resto del catálogo es free-tier del original.
+//     free: TokenHarbor/OpenRouter/Numes/Naga/CommandCode sin
+//     sufijo :free cobran, y Ollama Cloud cobra siempre (pay
+//     per token o plan con créditos, ollama.com/pricing
+//     2026-12-20; lo gratis de Ollama es correrlo local, que
+//     entra como custom); el resto del catálogo es free-tier
+//     del original.
 //  4. Puntuación 0..1: ranking global editable
 //     (ranking-modelos.txt, una nota por nombre de modelo
 //     heredada por cada provider; sin línea, calidad del
@@ -62,6 +66,10 @@ import (
 func LikelyPaidRoute(m Model) bool {
 	id := strings.ToLower(m.ModelID)
 	switch m.Platform {
+	case "ollama":
+		// Ollama Cloud ya no tiene API free: pay as you go por
+		// token o plan con créditos. Nunca va delante de lo free.
+		return true
 	case "tokenharbor", "openrouter", "numes", "naga", "commandcode":
 		return !strings.HasSuffix(id, ":free")
 	case "xkiro":

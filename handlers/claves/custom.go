@@ -495,7 +495,7 @@ func DiscoverModels(r *web.Request) *web.Response {
 			ctxLen = up.ContextAlt
 		}
 		usable, reason := usableChat(up)
-		d := discovered{ID: up.ID, DisplayName: up.ID, ContextWindow: ctxLen, Tools: true, Imported: imported[up.ID], Free: upstreamFree(up), Usable: usable, Reason: reason, Vision: llmapi.ModeloConVisionConocida(up.ID)}
+		d := discovered{ID: up.ID, DisplayName: up.ID, ContextWindow: ctxLen, Tools: true, Imported: imported[up.ID], Free: upstreamFree(up) && k.Platform != "ollama", Usable: usable, Reason: reason, Vision: llmapi.ModeloConVisionConocida(up.ID)}
 		if known := matchKnown(catalog, up.ID); known != nil {
 			d.Known = true
 			d.KnownAs = known.ModelID
@@ -506,7 +506,9 @@ func DiscoverModels(r *web.Request) *web.Response {
 			d.RPM, d.RPD, d.TPM, d.TPD = known.RPM, known.RPD, known.TPM, known.TPD
 			d.Vision, d.Tools = known.Vision || d.Vision, known.Tools
 		}
-		if up.Free != nil && *up.Free {
+		if up.Free != nil && *up.Free && k.Platform != "ollama" {
+			// Ollama Cloud es de pago aunque un metadato diga
+			// free: no preseleccionar como gratis al importar.
 			d.Free = true
 		}
 		for _, in := range up.Input {

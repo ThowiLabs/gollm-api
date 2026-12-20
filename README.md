@@ -102,7 +102,9 @@ Aplica en chat, Messages, Responses y `count_tokens`; la respuesta lleva
 
 ## Proveedores
 
-Chat: Groq, Cerebras, NVIDIA, Mistral, OpenRouter, Hugging Face, Ollama,
+Chat: Groq, Cerebras, NVIDIA, Mistral, OpenRouter, Hugging Face, Ollama
+Cloud (de pago: pay as you go por token o plan con créditos; lo gratis
+es correr Ollama local como endpoint custom),
 Kilo, LLM7, OpenCode, Cohere, Zhipu, Pollinations, TokenHarbor, Numes.ai,
 XKiro, NagaAI, CommandCode, Google
 (Gemini por su endpoint compatible con OpenAI), Cloudflare Workers AI,

@@ -204,7 +204,8 @@ func TestOfficialProvidersRegistered(t *testing.T) {
 	if !LikelyPaidRoute(Model{Platform: "numes", ModelID: "deepseek/x"}) ||
 		LikelyPaidRoute(Model{Platform: "numes", ModelID: "deepseek/x:free"}) ||
 		LikelyPaidRoute(Model{Platform: "xkiro", ModelID: "deepseek/x-free"}) ||
-		!LikelyPaidRoute(Model{Platform: "naga", ModelID: "z-ai/glm"}) {
+		!LikelyPaidRoute(Model{Platform: "naga", ModelID: "z-ai/glm"}) ||
+		!LikelyPaidRoute(Model{Platform: "ollama", ModelID: "gpt-oss:120b"}) {
 		t.Error("LikelyPaidRoute oficiales incorrecto")
 	}
 }

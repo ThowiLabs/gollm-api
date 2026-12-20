@@ -721,6 +721,9 @@ func drillView(platform string, groups []group, keys []keyRow, provider string) 
 		}
 		b.WriteString(fmt.Sprintf(`<button type="button" class="btn" data-modelos="%d"><i data-lucide="search"></i>Revisar modelos</button>`, probe.ID))
 	}
+	if platform == "ollama" {
+		b.WriteString(`<p class="muted">Ollama Cloud es de pago: pay as you go por token o plan con créditos (lo gratis es correr Ollama en tu máquina, como provider custom local). Sus modelos van tras las rutas free en auto y el saldo se lee de /api/balance. Precios: <a href="https://ollama.com/pricing" target="_blank" rel="noopener noreferrer">ollama.com/pricing</a>.</p>`)
+	}
 	if platform == "google" {
 		b.WriteString(`<p class="muted">Pega tu API key de Google AI Studio: los modelos Gemini free del catálogo (Flash, Flash-Lite, Gemma y previews) ya traen los límites free rpm/rpd/tpm del original y la ventana diaria de Pacífico.</p>`)
 	}

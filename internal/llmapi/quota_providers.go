@@ -28,7 +28,9 @@ import (
 //     limit_remaining, usage diario/semanal/mensual). /credits
 //     exige management key, no se usa.
 //   - ollama: GET ollama.com/api/balance (créditos incluidos +
-//     comprados, o ventanas session/weekly legacy).
+//     comprados, o ventanas session/weekly legacy). Cloud de
+//     pago (pay per token/plan, ollama.com/pricing 2026-12-20):
+//     sin saldo = agotado en todas sus rutas.
 //   - pollinations: GET gen.pollinations.ai/account/balance.
 //   - huggingface: GET huggingface.co/api/settings/billing/credits
 //     (tokens fine-grained pueden necesitar permiso de billing;

@@ -268,6 +268,15 @@ func EnsureCatalogoVigente(ctx context.Context, q Querier) (int, error) {
 			return inserted, err
 		}
 	}
+	// Ollama Cloud de pago (ollama.com/pricing, 2026-12-20):
+	// las filas del catálogo traían monthly_token_budget de la
+	// época free (~5-30M) y eso inventaba holgura gratuita en
+	// el orden auto. Se limpia sin borrar modelos: sirven con
+	// créditos/plan y LikelyPaidRoute los pone tras lo free.
+	if _, err := q.ExecContext(ctx,
+		"UPDATE models SET monthly_token_budget = '' WHERE platform = 'ollama' AND monthly_token_budget LIKE '~%'"); err != nil {
+		return inserted, err
+	}
 	// TokenHarbor: contexto real de su /models 2026-12-19
 	// (mimo-v2.5:free 1048576, deepseek-v4-flash:free 1000000).
 	for _, fix := range []struct {

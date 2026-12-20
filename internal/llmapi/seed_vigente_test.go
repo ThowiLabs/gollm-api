@@ -38,6 +38,8 @@ func TestEnsureCatalogoVigente(t *testing.T) {
 		('naga','google/gemma-4-31b-it:free','Gemma Naga',1),
 		('xkiro','qwen/qwen3-vl-plus:free','Qwen VL',1),
 		('naga','meta/muse-ember-1.1:free','Ember Naga',1)`,
+		`INSERT INTO models (platform,model_id,display_name,enabled,monthly_token_budget) VALUES ('ollama','gpt-oss:120b','GPT-OSS 120B (Ollama)',1,'~10-20M')`,
+		`INSERT INTO fallback_config (model_db_id,priority,enabled) SELECT id,99,1 FROM models WHERE platform='ollama'`,
 		`INSERT INTO fallback_config (model_db_id,priority,enabled) SELECT id,id,1 FROM models`,
 	}
 	for _, s := range stmts {
@@ -70,6 +72,12 @@ func TestEnsureCatalogoVigente(t *testing.T) {
 		if err != nil || enabled != 0 || fenabled != 0 {
 			t.Fatalf("%s enabled=%d fallback=%d err=%v, quiero 0/0 sin borrar", dead, enabled, fenabled, err)
 		}
+	}
+	// Ollama Cloud de pago: budget free limpio, modelo vivo.
+	var ollamaBudget string
+	var ollamaEnabled int
+	if err := db.QueryRow("SELECT monthly_token_budget, enabled FROM models WHERE platform='ollama'").Scan(&ollamaBudget, &ollamaEnabled); err != nil || ollamaBudget != "" || ollamaEnabled != 1 {
+		t.Fatalf("ollama budget=%q enabled=%d err=%v", ollamaBudget, ollamaEnabled, err)
 	}
 	var thEnabled, vision int
 	var ctxWin int64
