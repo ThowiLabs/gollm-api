@@ -4902,3 +4902,44 @@ la ThinkPad: compose validado como YAML con sus claves y el
 paso de build del Dockerfile reproducido con cross-compile
 `GOOS=linux CGO_ENABLED=0` (binario de 46 MB); build de imagen
 sin verificar por falta de Docker. Sin cuota real de LLM.
+
+
+## 69. Falsas alarmas por red inestable (2026-12-20)
+
+Reporte del dueño: con red inestable, claves de Google y TokenHarbor quedaban
+en estado `error` por `context deadline exceeded` en `/models` y en la lectura
+free-tier; la cuota no leída se presentaba como bloqueada o agotada y el Panel
+levantaba alerta roja. Corrección: timeout, DNS/TLS, conexión cortada y
+respuestas transitorias 408/425/429/5xx se clasifican como fallo transitorio
+en sondeos de salud y lecturas de cuota. Se reintenta hasta tres veces con
+backoff (400 ms y 1,2 s), se conserva el estado anterior de la clave y la
+cuota desconocida no bloquea el routing ni se muestra como agotada. Solo el
+tercer fallo seguido degrada la clave a `error` o levanta la alerta de cuota;
+un 401/403 real invalida o alerta al instante. Las filas legacy en `error`
+con diagnóstico de timeout se tratan como sin confirmar, no como clave rota.
+El contador de salud vive en una fila `settings`
+(`gollm_health_transient_failures`), sin tablas ni columnas nuevas; el de
+cuota es en memoria por provider, clave y endpoint, y solo cuenta lecturas
+reales, no aciertos de caché.
+
+Verificación: tests permanentes de reintento y recuperación en sondeo,
+401 sin reintento, conservación de estado y degradación al tercer fallo,
+legacy en error, allowance TokenHarbor y cuota curada transitorias,
+repetidas y auth, y cards/clasificación sin alerta hasta repetirse.
+`go vet ./...` y `go test ./...` verdes. Sin cuota real de LLM.
+
+## 70. Capturas del README y licencia (2026-12-20)
+
+Se retira el `LICENSE.md` viejo del esqueleto Laravel Go y queda `LICENSE`
+como única licencia del proyecto: MITNC-1.0. Los avisos MIT upstream de
+FreeLLMAPI y Laravel Go se conservan en `THIRD_PARTY_NOTICES.md`, enlazado
+desde el README, sin implicar que GoLLM-API sea MIT.
+
+Capturas destacadas en `docs/capturas/`: Panel, Claves API, Playground,
+Modelos y Orden auto, enlazadas desde una sección propia al inicio del
+README. Se tomaron en una instancia demo aislada en 127.0.0.1:8100 con base
+scratch, claves ficticias, health scheduler apagado y conversación sembrada
+abierta en el Playground; sin claves reales, emails ni IP LAN. Verificación
+en Chrome headless 1440x1000: Panel sin alertas, Claves API con 6 claves
+funcionando, Playground con la conversación visible y no el hero vacío,
+0 errores de consola y PNG de 1440x1000 legibles por texto DOM y tamaño.

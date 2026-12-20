@@ -8,6 +8,45 @@ reimplementación de [FreeLLMAPI](https://github.com/freellmapi/freellmapi)
 pensada para ejecutarse como un único binario estático junto a un archivo
 `.env` y un directorio `storage/` persistente.
 
+## Capturas
+
+Datos de demostración con claves ficticias. No se muestra ninguna clave real.
+
+### Panel
+
+![Panel de GoLLM-API con cuota por provider y mejores modelos](docs/capturas/panel.png)
+
+Estado general, cuota por provider con su fuente (real, headers, sonda o
+estimación local), mejores modelos y alertas solo cuando hay un fallo real.
+
+### Claves API
+
+![Claves API agrupadas por provider](docs/capturas/claves-api.png)
+
+Claves agrupadas por provider, con favicon, estado, alta de clave, interruptor
+para `auto` y revisión del catálogo de modelos.
+
+### Playground
+
+![Playground con una conversación sobre el enrutado auto](docs/capturas/playground.png)
+
+Chat con el mismo routing que `/v1`: selector de modelos enrutables, markdown,
+metadatos del modelo servido, latencia, tokens y velocidad.
+
+### Modelos
+
+![Catálogo de modelos con contexto, límites y capacidades](docs/capturas/modelos.png)
+
+Catálogo buscable con contexto, límites, herramientas, visión, favoritos y
+habilitación por modelo.
+
+### Orden auto
+
+![Orden de fallback de auto por prioridad](docs/capturas/orden-auto.png)
+
+Cadena de fallback editable por prioridad, con reordenación por calidad desde
+`ranking-modelos.txt`.
+
 ## Compatibilidad con FreeLLMAPI
 
 La igualdad con el original se limita a dos cosas, deliberadamente:
@@ -165,6 +204,11 @@ de 7 días (20 %), la holgura de límites free (15 %), el contexto
 (10 %) y la velocidad (5 %); un modelo sin línea cae a la calidad del
 catálogo. Editar el archivo no exige reiniciar.
 
+Un timeout o fallo de red al sondear una clave o leer su cuota no la marca
+como errónea ni se presenta como cupo agotado: se reintenta con backoff, se
+conserva el estado anterior y solo se alerta tras fallos seguidos o un
+401/403 real.
+
 El acceso es con usuario y contraseña contra las tablas `users`/`sessions`
 del original. No hay registro público: el administrador se crea por CLI.
 
@@ -301,5 +345,6 @@ licencia source-available, no OSI Open Source.
 
 El esquema de base de datos y los formatos de exportación se reimplementaron
 a partir de FreeLLMAPI, publicado bajo licencia MIT. El esqueleto inicial
-proviene de Laravel Go, también MIT (ver `LICENSE.md`); esos avisos
-upstream se conservan.
+proviene de Laravel Go, también MIT. Esos avisos upstream se conservan en
+[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md); no cambian la licencia
+de GoLLM-API.
