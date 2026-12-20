@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"app/internal/version"
 )
 
 // Servidor MCP streamable HTTP (§66): JSON-RPC 2.0 sobre POST
@@ -182,7 +184,7 @@ func (s *Service) mcpOne(ctx context.Context, req mcpRequest) []byte {
 		return mcpResult(req.ID, map[string]any{
 			"protocolVersion": mcpNegotiateVersion(req.Params),
 			"capabilities":    map[string]any{"tools": map[string]any{"listChanged": false}},
-			"serverInfo":      map[string]any{"name": "gollm-api", "version": "1.0.0"},
+			"serverInfo":      map[string]any{"name": "gollm-api", "version": version.Version},
 		})
 	case "notifications/initialized", "notifications/cancelled":
 		return nil

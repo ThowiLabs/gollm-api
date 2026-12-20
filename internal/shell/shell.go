@@ -14,6 +14,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/internal/icons"
+	"app/internal/version"
 )
 
 // Page envuelve un documento HTML propio con no-store: páginas
@@ -113,7 +114,7 @@ var MenuButton = `<button type="button" class="g-menu" onclick="gToggleSide()" t
 func Sidebar(active, csrfToken string) string {
 	var b strings.Builder
 	b.WriteString(`<aside class="g-side" id="gSide">
-<div class="g-brand"><button type="button" class="g-logo-toggle" onclick="gToggleSide()" title="Ocultar menú" aria-label="Ocultar o mostrar el menú" aria-expanded="true" aria-controls="gSide"><img class="g-mark" src="/favicon.svg" alt="" width="32" height="32"><span class="g-logo-icon" aria-hidden="true">` + icons.SVG("panel-left") + `</span></button><div class="g-brand-text"><div class="g-name">GoLLM-API</div><div class="g-sub">gateway de providers free</div></div></div>
+<div class="g-brand"><button type="button" class="g-logo-toggle" onclick="gToggleSide()" title="Ocultar menú" aria-label="Ocultar o mostrar el menú" aria-expanded="true" aria-controls="gSide"><img class="g-mark" src="/favicon.svg" alt="" width="32" height="32"><span class="g-logo-icon" aria-hidden="true">` + icons.SVG("panel-left") + `</span></button><div class="g-brand-text"><div class="g-name">GoLLM-API</div><div class="g-sub">gateway de providers free · ` + version.String() + `</div></div></div>
 <nav class="g-nav" aria-label="Principal">`)
 	for _, it := range Items {
 		cls, current := "", ""

@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"app/internal/version"
 )
 
 // Text surfaces the original exposes that GoLLM-API lacked
@@ -599,7 +601,7 @@ func (s *Service) OpenAPI() Result {
 	body, _ := json.Marshal(map[string]any{
 		"openapi": "3.1.0",
 		"info": map[string]any{
-			"title": "GoLLM-API", "version": "1.0.0",
+			"title": "GoLLM-API", "version": version.Version,
 			"description": "Gateway OpenAI/Anthropic/Gemini/Ollama compatible sobre proveedores gratuitos.",
 		},
 		"paths": paths,

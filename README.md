@@ -348,3 +348,9 @@ a partir de FreeLLMAPI, publicado bajo licencia MIT. El esqueleto inicial
 proviene de Laravel Go, también MIT. Esos avisos upstream se conservan en
 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md); no cambian la licencia
 de GoLLM-API.
+
+## Releases
+
+Versionado SemVer `vMAJOR.MINOR.PATCH`, como gopencode: el tag de git es la única fuente de verdad de la versión. El workflow `.github/workflows/release.yml` compila binarios estáticos (linux amd64/arm64, windows amd64) inyectando la versión del tag con `-X app/internal/version.Version=<version>`, verifica que `--version` coincida y publica la Release con `ranking-modelos.txt` y `SHA256SUMS`. Un build local sin flags muestra `dev`.
+
+Para publicar: `git tag vX.Y.Z && git push origin vX.Y.Z`, o lanzar el workflow a mano (workflow_dispatch) con la versión sin `v`.

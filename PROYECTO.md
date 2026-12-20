@@ -4943,3 +4943,8 @@ abierta en el Playground; sin claves reales, emails ni IP LAN. Verificación
 en Chrome headless 1440x1000: Panel sin alertas, Claves API con 6 claves
 funcionando, Playground con la conversación visible y no el hero vacío,
 0 errores de consola y PNG de 1440x1000 legibles por texto DOM y tamaño.
+
+
+## §71 Workflow de release y versionado (2026-12-20)
+
+Patrón de ThowiLabs/gopencode: SemVer, tag como única fuente de verdad, `internal/version.Version` inyectada por ldflags en el workflow `.github/workflows/release.yml` (dispatch con versión o push de tag `v*.*.*`, `permissions: contents: write`), binarios linux amd64/arm64 y windows amd64 + `ranking-modelos.txt` + `SHA256SUMS`, paso que verifica `--version` contra el tag antes de publicar con softprops/action-gh-release. Versión visible en `--version`, `gollm:version`, sidebar del panel, MCP serverInfo y OpenAPI; build local = `dev`. Dockerfile acepta `ARG VERSION`.

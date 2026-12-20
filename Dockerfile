@@ -19,9 +19,10 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY . .
+ARG VERSION=dev
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /out/gollm-api .
+    CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X app/internal/version.Version=${VERSION}" -o /out/gollm-api .
 
 FROM alpine:3.22
 RUN apk add --no-cache ca-certificates tzdata \

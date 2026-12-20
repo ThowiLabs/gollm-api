@@ -9,4 +9,5 @@ var All = []laravel.Command{
 	&GollmDoctor{},
 	&GollmCreateUser{},
 	&GollmOrdenAuto{},
+	&GollmVersion{},
 }
