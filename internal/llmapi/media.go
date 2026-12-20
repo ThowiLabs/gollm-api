@@ -313,7 +313,7 @@ func (s *Service) mediaCall(ctx context.Context, row MediaModel, method, url str
 			req.Header.Set(name, value)
 		}
 	}
-	resp, err := s.client().Do(req)
+	resp, err := s.clientCtx(ctx).Do(req)
 	if err != nil {
 		return 0, nil, nil, &mediaFailure{status: 502, message: fmt.Sprintf("%s %s request failed: %s", row.Platform, row.Modality, err.Error())}
 	}
@@ -481,7 +481,7 @@ func (s *Service) imageURLToBase64(ctx context.Context, rawURL string) (string, 
 	if err != nil {
 		return "", err
 	}
-	resp, err := s.client().Do(req)
+	resp, err := s.clientCtx(ctx).Do(req)
 	if err != nil {
 		return "", fmt.Errorf("image download failed: %s", err.Error())
 	}

@@ -99,7 +99,7 @@ func (s *Service) probeSearchKey(ctx context.Context, key Key, plain string) Pro
 	for name, value := range headers {
 		req.Header.Set(name, value)
 	}
-	client := s.client()
+	client := s.clientCtx(ctx)
 	noRedirect := *client
 	noRedirect.CheckRedirect = func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
@@ -142,7 +142,7 @@ func (s *Service) probeBraveKey(ctx context.Context, key Key, plain string) Prob
 	}
 	req.Header.Set("X-Subscription-Token", plain)
 	req.Header.Set("Accept", "application/json")
-	client := s.client()
+	client := s.clientCtx(ctx)
 	noRedirect := *client
 	noRedirect.CheckRedirect = func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse

@@ -449,7 +449,7 @@ func (s *Service) embedAttempt(ctx context.Context, row EmbeddingModel, key Key,
 	for name, value := range platform.Headers {
 		httpReq.Header.Set(name, value)
 	}
-	resp, err := s.client().Do(httpReq)
+	resp, err := s.clientCtx(ctx).Do(httpReq)
 	if err != nil {
 		record("error", 0, err.Error())
 		return nil, 0, 502, "upstream unreachable: " + err.Error(), true

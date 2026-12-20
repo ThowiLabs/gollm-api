@@ -219,6 +219,11 @@ type Key struct {
 	// GroupLabel es api_keys.group_label: nombre visible del
 	// provider custom distinto.
 	GroupLabel string
+	// Proxy cifrado por key (§64): columnas proxy_* del original.
+	// Vacío = hereda global/modelo según precedencia.
+	ProxyEncrypted string
+	ProxyIV        string
+	ProxyAuthTag   string
 }
 
 // Attempt is one upstream try, recorded in the original requests
@@ -1355,6 +1360,7 @@ type attemptOpts struct {
 // through to the next key/model: 429, 401/403 (dead key), 5xx,
 // timeout and network errors. A provider 400 returns as-is.
 func (s *Service) attempt(ctx context.Context, raw []byte, req chatRequest, model Model, platform Platform, key Key, opts attemptOpts) (attemptResult, bool, bool) {
+	ctx = s.withEgressFor(ctx, &model, &key)
 	start := s.now()
 	var ttfbMs *int64
 	recordOrdinal := (*int)(nil)
@@ -1596,7 +1602,7 @@ func (s *Service) attempt(ctx context.Context, raw []byte, req chatRequest, mode
 		if model.Platform == CommandCodePlatform {
 			commandCodeHeaders(httpReq, bearer)
 		}
-		resp, err = s.client().Do(httpReq)
+		resp, err = s.clientCtx(ctx).Do(httpReq)
 		if headerTimer != nil {
 			headerTimer.Stop()
 		}

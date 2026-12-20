@@ -174,7 +174,7 @@ func (s *Service) fetchAllowance(ctx context.Context, url, plain string) (*Token
 	}
 	req.Header.Set("Authorization", "Bearer "+plain)
 	req.Header.Set("Accept", "application/json")
-	resp, err := s.client().Do(req)
+	resp, err := s.clientCtx(ctx).Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("TokenHarbor no responde: %w", err)
 	}

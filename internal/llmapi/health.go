@@ -35,6 +35,7 @@ type ProbeResult struct {
 
 // ProbeKey checks one stored key. It never returns the clear key.
 func (s *Service) ProbeKey(ctx context.Context, key Key) ProbeResult {
+	ctx = s.withEgressFor(ctx, nil, &key)
 	plain, err := s.decrypt(key)
 	if err != nil || plain == "" {
 		return ProbeResult{Status: "error", Error: "la key guardada no descifra (¿clave de cifrado distinta?)"}
@@ -87,7 +88,7 @@ func (s *Service) ProbeKey(ctx context.Context, key Key) ProbeResult {
 			return ProbeResult{Status: "error", Error: err.Error()}
 		}
 		req.Header.Set("Authorization", "Bearer "+plain)
-		resp, err := s.client().Do(req)
+		resp, err := s.clientCtx(ctx).Do(req)
 		if err != nil {
 			return ProbeResult{Status: "error", Error: "sin respuesta del proveedor: " + err.Error()}
 		}
@@ -136,7 +137,7 @@ func (s *Service) ProbeKey(ctx context.Context, key Key) ProbeResult {
 	for name, value := range platform.Headers {
 		req.Header.Set(name, value)
 	}
-	resp, err := s.client().Do(req)
+	resp, err := s.clientCtx(ctx).Do(req)
 	if err != nil {
 		return ProbeResult{Status: "error", Error: "sin respuesta del proveedor: " + err.Error()}
 	}

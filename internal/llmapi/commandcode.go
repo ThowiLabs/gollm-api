@@ -849,7 +849,7 @@ func (s *Service) CommandCodeWhoamiFor(ctx context.Context, plain string) (*Comm
 	req.Header.Set("Authorization", "Bearer "+plain)
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "cli")
-	resp, err := s.client().Do(req)
+	resp, err := s.clientCtx(ctx).Do(req)
 	if err != nil {
 		return nil, "Command Code no responde: " + err.Error()
 	}

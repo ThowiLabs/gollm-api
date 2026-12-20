@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -22,13 +23,23 @@ func (s *Service) listedModelIDs(ctx context.Context, pool *sql.DB, platform str
 	var key Key
 	var baseURL sql.NullString
 	err := pool.QueryRowContext(ctx, `
-		SELECT id, platform, label, encrypted_key, iv, auth_tag, base_url, status
+		SELECT id, platform, label, encrypted_key, iv, auth_tag, base_url, status,
+		       COALESCE(proxy_encrypted,''), COALESCE(proxy_iv,''), COALESCE(proxy_auth_tag,'')
 		FROM api_keys WHERE platform = ? AND enabled = 1 AND status != 'invalid'
 		ORDER BY id ASC LIMIT 1`, platform).
-		Scan(&key.ID, &key.Platform, &key.Label, &key.EncryptedKey, &key.IV, &key.AuthTag, &baseURL, &key.Status)
+		Scan(&key.ID, &key.Platform, &key.Label, &key.EncryptedKey, &key.IV, &key.AuthTag, &baseURL, &key.Status, &key.ProxyEncrypted, &key.ProxyIV, &key.ProxyAuthTag)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		// BD sin columnas proxy_* (esquema parcial): sin proxy por key.
+		err = pool.QueryRowContext(ctx, `
+			SELECT id, platform, label, encrypted_key, iv, auth_tag, base_url, status
+			FROM api_keys WHERE platform = ? AND enabled = 1 AND status != 'invalid'
+			ORDER BY id ASC LIMIT 1`, platform).
+			Scan(&key.ID, &key.Platform, &key.Label, &key.EncryptedKey, &key.IV, &key.AuthTag, &baseURL, &key.Status)
+	}
 	if err != nil {
 		return nil, false
 	}
+	ctx = s.withEgressFor(ctx, nil, &key)
 	plain, err := s.decrypt(key)
 	if err != nil || plain == "" {
 		return nil, false
@@ -56,7 +67,7 @@ func (s *Service) listedModelIDs(ctx context.Context, pool *sql.DB, platform str
 	for name, value := range platformDef.Headers {
 		req.Header.Set(name, value)
 	}
-	resp, err := s.client().Do(req)
+	resp, err := s.clientCtx(ctx).Do(req)
 	if err != nil {
 		return nil, false
 	}

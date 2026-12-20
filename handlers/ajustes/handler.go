@@ -219,7 +219,7 @@ h2 .lucide{width:19px;height:19px;color:#a3e635}
 .card{background:#10130f;border:1px solid #232a20;border-radius:16px;padding:18px 20px;margin:0 0 16px}
 label{display:block;font-size:.85rem;margin:0 0 .35rem;color:#c6cfc0;font-weight:600}
 .help{color:#9aa695;font-size:.82rem;margin:-.6rem 0 1rem}
-input,textarea{width:100%;padding:.68rem .8rem;margin:0 0 1rem;border-radius:11px;border:1px solid #232a20;background:#151a14;color:inherit;font:inherit}
+input,textarea,select{width:100%;padding:.68rem .8rem;margin:0 0 1rem;border-radius:11px;border:1px solid #232a20;background:#151a14;color:inherit;font:inherit}
 input:focus,textarea:focus{outline:2px solid #65a30d;outline-offset:1px;border-color:transparent}
 button{padding:.62rem 1.15rem;border:0;border-radius:11px;background:#a3e635;color:#16210a;font-weight:700;cursor:pointer;font:inherit;display:inline-flex;align-items:center;gap:8px}
 button:hover{background:#b6f04d}button .lucide{width:17px;height:17px}
@@ -310,6 +310,7 @@ func page(r *web.Request, problem, notice string) string {
 %s
 <button type="submit"><i data-lucide="save"></i> Guardar ajustes</button>
 </form></div>
+%s
 <div class="card"><h2><i data-lucide="users"></i> Perfiles de cliente</h2>
 <p class="sub">Segunda credencial solo-inferencia (sk-cp-…) con system prompt forzado por el servidor. La key completa se muestra solo al crearla o rotarla.</p>
 <table><tr><th>Nombre</th><th>Estado</th><th>System prompt</th><th></th></tr>%s</table>
@@ -329,6 +330,6 @@ func page(r *web.Request, problem, notice string) string {
 </form></div>
 </main></div>%s</body></html>`,
 		shell.Style, styleBlock, shell.Sidebar("ajustes", csrf(r)),
-		shell.MenuButton, alert, csrf(r), fields.String(),
+		shell.MenuButton, alert, csrf(r), fields.String(), proxyCard(r),
 		profiles.String(), csrf(r), tokens.String(), csrf(r), shell.Script))
 }

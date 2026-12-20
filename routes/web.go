@@ -204,6 +204,9 @@ func Web(route *routing.Router, cfg *config.Config) {
 	aj.Post("/client-profiles/{id}/rotate", ajustes.RotateClientProfile)
 	aj.Post("/url-tokens", ajustes.CreateURLToken)
 	aj.Post("/url-tokens/{id}/revoke", ajustes.RevokeURLToken)
+	aj.Post("/proxy/global", ajustes.SaveGlobalProxy)
+	aj.Post("/proxy/key", ajustes.SaveKeyProxy)
+	aj.Post("/proxy/model", ajustes.SaveModelProxy)
 
 	// The OpenAI-compatible gateway. It lives in the web group
 	// because the API group mounts under /api and clients expect

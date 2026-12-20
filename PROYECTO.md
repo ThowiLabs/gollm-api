@@ -4702,3 +4702,36 @@ modelo no fijado 400, generateContent y stream SSE Google,
 saneo Cohere), `go vet ./...` y `go test ./...` verdes. Sin
 cuota real: ningún provider real fue llamado. Vista autenticada
 no comprobada sin sesión del dueño.
+
+## 64. Egress proxy global, por key y por modelo (2026-12-20)
+
+Tarjeta «Proxy de salida» en Ajustes con las tres superficies:
+global, por key (selector de keys) y por modelo (selector de
+modelos, modos heredar/directo/proxy). Precedencia modelo > key
+> global; modelo `direct` ignora key y global; modelo `proxy`
+sin URL usa el global, como el original. Sin proxy configurado
+no se toca el transporte histórico.
+
+Credenciales: por key en las columnas `proxy_*` del original,
+por modelo en `model_egress`, global como JSON cifrado en
+settings `gollm_proxy_global` (al guardar se borra el
+`proxy_url` en claro heredado, que se sigue honrando si una BD
+importada lo trae). También se honran `PROXY_URL`, `ALL_PROXY`,
+`HTTPS_PROXY` y `HTTP_PROXY` sin global guardado. La UI solo
+muestra `esquema://host`; los campos van en password y vacío
+conserva. Un proxy configurado pero indescifrable o inválido no
+cae a directo: el intento falla con error saneado.
+
+Esquemas http, https, socks4, socks4a, socks5 y socks5h
+(SOCKS5 con DNS en el proxy vía x/net/proxy; SOCKS4/4a con
+dial propio). La selección viaja en el contexto del intento, así
+chat, adaptadores nativos, CommandCode, salud, descubrimiento y
+lectura de modelos salen por la misma ruta; el resto de
+superficies usa el global. Transportes cacheados por hash de la
+URL, sin credenciales en claves de caché ni logs.
+
+Verificación: tests de validación/máscara/saneo, precedencia
+modelo>key>global, directo, sin-proxy intacto, proxy inválido
+sin fallback y proxy HTTP mock con Proxy-Authorization y URL
+absoluta. `go vet ./...` y `go test ./...` verdes. Sin cuota
+real. Vista autenticada no comprobada sin sesión del dueño.

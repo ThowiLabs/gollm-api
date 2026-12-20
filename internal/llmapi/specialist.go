@@ -306,7 +306,7 @@ func (s *Service) Specialist(ctx context.Context, task string, raw []byte) Resul
 		return specialistError(502, "Specialist request failed.")
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
-	client := s.client()
+	client := s.clientCtx(ctx)
 	noRedirect := *client
 	noRedirect.CheckRedirect = func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse

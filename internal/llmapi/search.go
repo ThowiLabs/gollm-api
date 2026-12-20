@@ -619,7 +619,7 @@ func (s *Service) searchUpstream(ctx context.Context, platform, method, rawURL s
 	for name, value := range headers {
 		req.Header.Set(name, value)
 	}
-	client := s.client()
+	client := s.clientCtx(ctx)
 	// Search adapters never follow redirects (the original sets
 	// redirect:'error' on the GET engines; a redirecting search API
 	// is a misconfiguration, not a result).

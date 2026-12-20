@@ -143,6 +143,7 @@ func parseDiscoveredEntries(body []byte) []discoveredEntry {
 }
 
 func (s *Service) fetchDiscovered(ctx context.Context, key Key) ([]discoveredEntry, bool) {
+	ctx = s.withEgressFor(ctx, nil, &key)
 	platformDef, ok := Platforms[key.Platform]
 	if !ok {
 		return nil, false
@@ -177,7 +178,7 @@ func (s *Service) fetchDiscovered(ctx context.Context, key Key) ([]discoveredEnt
 	for name, value := range platformDef.Headers {
 		req.Header.Set(name, value)
 	}
-	resp, err := s.client().Do(req)
+	resp, err := s.clientCtx(ctx).Do(req)
 	if err != nil {
 		return nil, false
 	}

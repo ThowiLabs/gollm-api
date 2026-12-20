@@ -131,7 +131,7 @@ func (s *Service) nativePost(ctx context.Context, url, bearer string, payload an
 	if bearer != "" && bearer != "no-key" && bearer != "none" {
 		httpReq.Header.Set("Authorization", "Bearer "+bearer)
 	}
-	resp, err := s.client().Do(httpReq)
+	resp, err := s.clientCtx(ctx).Do(httpReq)
 	if err != nil {
 		return 0, nil, nil, err
 	}
@@ -366,7 +366,7 @@ func (s *Service) sailAttempt(ctx context.Context, body []byte, req chatRequest,
 				return nativeOutcome{status: 502, errMsg: err.Error()}
 			}
 			pollReq.Header.Set("Authorization", "Bearer "+bearer)
-			resp, err := s.client().Do(pollReq)
+			resp, err := s.clientCtx(ctx).Do(pollReq)
 			if err != nil {
 				return nativeOutcome{status: 502, errMsg: err.Error()}
 			}
@@ -704,7 +704,7 @@ func (s *Service) googleNativeAttempt(ctx context.Context, body []byte, req chat
 		}
 		httpReq.Header.Set("Content-Type", "application/json")
 		httpReq.Header.Set("x-goog-api-key", bearer)
-		resp, err := s.client().Do(httpReq)
+		resp, err := s.clientCtx(ctx).Do(httpReq)
 		if err != nil {
 			return nativeOutcome{status: 502, errMsg: err.Error()}
 		}
@@ -730,7 +730,7 @@ func (s *Service) googleNativeAttempt(ctx context.Context, body []byte, req chat
 		defer cancel()
 		httpReq = httpReq.WithContext(timeoutCtx)
 	}
-	resp, err := s.client().Do(httpReq)
+	resp, err := s.clientCtx(ctx).Do(httpReq)
 	if err != nil {
 		return nativeOutcome{status: 502, errMsg: err.Error()}
 	}

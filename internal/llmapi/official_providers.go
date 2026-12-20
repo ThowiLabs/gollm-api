@@ -431,7 +431,7 @@ func (s *Service) fetchQuotaJSONOpts(ctx context.Context, platform, url string, 
 			// Cloudflare responde 403/1010 a lecturas solo-key.
 			req.Header.Set("User-Agent", "cli")
 		}
-		resp, err := s.client().Do(req)
+		resp, err := s.clientCtx(ctx).Do(req)
 		if err != nil {
 			entry.err = platform + " no responde: " + err.Error()
 		} else {

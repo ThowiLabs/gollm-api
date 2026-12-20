@@ -516,7 +516,7 @@ func (s *Service) postJSONAuth(ctx context.Context, url string, payload []byte, 
 	if bearer != "" && bearer != "no-key" {
 		httpReq.Header.Set("Authorization", "Bearer "+bearer)
 	}
-	resp, err := s.client().Do(httpReq)
+	resp, err := s.clientCtx(ctx).Do(httpReq)
 	if err != nil {
 		return 0, nil, err
 	}

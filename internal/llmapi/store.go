@@ -111,7 +111,7 @@ func (DBStore) FavoriteIDs(ctx context.Context) ([]int64, error) {
 // keys, oldest first, skipping keys in cooldown for this model.
 func (DBStore) KeysFor(ctx context.Context, model Model) ([]Key, error) {
 	nowMs := time.Now().UnixMilli()
-	cols := "k.id, k.platform, k.label, COALESCE(k.group_label,''), k.encrypted_key, k.iv, k.auth_tag, k.base_url, k.monthly_request_cap, k.monthly_token_cap, k.status, k.model_scope_json"
+	cols := "k.id, k.platform, k.label, COALESCE(k.group_label,''), k.encrypted_key, k.iv, k.auth_tag, k.base_url, k.monthly_request_cap, k.monthly_token_cap, k.status, k.model_scope_json, COALESCE(k.proxy_encrypted,''), COALESCE(k.proxy_iv,''), COALESCE(k.proxy_auth_tag,'')"
 	cooldown := `
 		  AND NOT EXISTS (
 			SELECT 1 FROM rate_limit_cooldowns c
@@ -142,7 +142,7 @@ func (DBStore) KeysFor(ctx context.Context, model Model) ([]Key, error) {
 	for rows.Next() {
 		var k Key
 		var baseURL, scope sql.NullString
-		if err := rows.Scan(&k.ID, &k.Platform, &k.Label, &k.GroupLabel, &k.EncryptedKey, &k.IV, &k.AuthTag, &baseURL, &k.MonthlyRequestCap, &k.MonthlyTokenCap, &k.Status, &scope); err != nil {
+		if err := rows.Scan(&k.ID, &k.Platform, &k.Label, &k.GroupLabel, &k.EncryptedKey, &k.IV, &k.AuthTag, &baseURL, &k.MonthlyRequestCap, &k.MonthlyTokenCap, &k.Status, &scope, &k.ProxyEncrypted, &k.ProxyIV, &k.ProxyAuthTag); err != nil {
 			return nil, err
 		}
 		if baseURL.Valid {
@@ -543,7 +543,8 @@ func (DBStore) TokenHarborKeys(ctx context.Context) ([]Key, error) {
 func (DBStore) PlatformKeys(ctx context.Context, platform string) ([]Key, error) {
 	rows, err := db.From(ctx).QueryContext(ctx, `
 		SELECT id, platform, label, encrypted_key, iv, auth_tag, base_url,
-		       COALESCE(group_label, '')
+		       COALESCE(group_label, ''), COALESCE(proxy_encrypted, ''),
+		       COALESCE(proxy_iv, ''), COALESCE(proxy_auth_tag, '')
 		FROM api_keys
 		WHERE enabled = 1 AND platform = ?
 		ORDER BY id ASC`, platform)
@@ -555,7 +556,7 @@ func (DBStore) PlatformKeys(ctx context.Context, platform string) ([]Key, error)
 	for rows.Next() {
 		var k Key
 		var baseURL, scope sql.NullString
-		if err := rows.Scan(&k.ID, &k.Platform, &k.Label, &k.EncryptedKey, &k.IV, &k.AuthTag, &baseURL, &k.GroupLabel); err != nil {
+		if err := rows.Scan(&k.ID, &k.Platform, &k.Label, &k.EncryptedKey, &k.IV, &k.AuthTag, &baseURL, &k.GroupLabel, &k.ProxyEncrypted, &k.ProxyIV, &k.ProxyAuthTag); err != nil {
 			return nil, err
 		}
 		if baseURL.Valid {
@@ -981,4 +982,22 @@ func nullIfEmpty(s string) any {
 		return nil
 	}
 	return s
+}
+
+// ModelEgress lee la fila model_egress del original (§64).
+func (DBStore) ModelEgress(ctx context.Context, modelDBID int64) (ModelEgressRow, error) {
+	var row ModelEgressRow
+	err := db.From(ctx).QueryRowContext(ctx, `
+		SELECT mode, COALESCE(proxy_encrypted,''), COALESCE(proxy_iv,''),
+		       COALESCE(proxy_auth_tag,'')
+		FROM model_egress WHERE model_db_id = ?`, modelDBID).
+		Scan(&row.Mode, &row.Encrypted, &row.IV, &row.AuthTag)
+	if errors.Is(err, sql.ErrNoRows) {
+		return row, nil
+	}
+	if err != nil {
+		return row, err
+	}
+	row.Found = true
+	return row, nil
 }
