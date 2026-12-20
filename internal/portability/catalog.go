@@ -1061,6 +1061,7 @@ func SyncCatalog(ctx context.Context, pool *sql.DB, force bool) CatalogSyncResul
 	// key nueva recibe 404 de Google: reaplicar la lista
 	// vigente/muerta tras cada sync (§42).
 	_, _ = llmapi.EnsureGoogleModels(ctx, pool)
+	_, _ = llmapi.EnsureCatalogoVigente(ctx, pool)
 	_ = setSetting(ctx, pool, "catalog_applied_version", catalog.Version)
 	_ = setSetting(ctx, pool, "catalog_applied_tier", catalog.Tier)
 	_ = setSetting(ctx, pool, "catalog_applied_json", string(body))

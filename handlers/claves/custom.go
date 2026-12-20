@@ -65,8 +65,102 @@ func isFreeModelID(id string) bool {
 }
 
 type upstreamModel struct {
-	ID            string `json:"id"`
-	ContextLength int64  `json:"context_length"`
+	ID               string   `json:"id"`
+	ContextLength    int64    `json:"context_length"`
+	ContextWindow    int64    `json:"context_window"`
+	Kinds            []string `json:"kinds"`
+	PrimaryOperation string   `json:"primary_operation"`
+	Operations       []struct {
+		Operation string `json:"operation"`
+		Kind      string `json:"kind"`
+	} `json:"operations"`
+	Availability *struct {
+		Status string `json:"status"`
+	} `json:"availability"`
+	Modality         string   `json:"modality"`
+	InputModalities  []string `json:"input_modalities"`
+	OutputModalities []string `json:"output_modalities"`
+	Architecture     *struct {
+		Modality         string   `json:"modality"`
+		InputModalities  []string `json:"input_modalities"`
+		OutputModalities []string `json:"output_modalities"`
+	} `json:"architecture"`
+	Embeddings bool  `json:"embeddings"`
+	Active     *bool `json:"active"`
+	Access     *struct {
+		Available *bool  `json:"available"`
+		Reason    string `json:"reason"`
+	} `json:"access"`
+}
+
+// usableChat decide si un modelo del /models real sirve para
+// chat de texto (§54): metadatos del provider primero (kinds,
+// modalidad, acceso, disponibilidad) y patrón de nombre como
+// red de seguridad (TTS/embed/rerank/clasificador fuera).
+func usableChat(up upstreamModel) (bool, string) {
+	if up.Access != nil && up.Access.Available != nil && !*up.Access.Available {
+		reason := strings.TrimSpace(up.Access.Reason)
+		if reason == "" {
+			reason = "sin acceso"
+		}
+		return false, "sin acceso en el provider (" + reason + ")"
+	}
+	if up.Availability != nil {
+		switch strings.ToLower(up.Availability.Status) {
+		case "out_of_stock", "discontinued", "unavailable", "deprecated":
+			return false, "no disponible en el provider (" + up.Availability.Status + ")"
+		}
+	}
+	if up.Active != nil && !*up.Active {
+		return false, "inactivo en el provider"
+	}
+	if len(up.Kinds) > 0 {
+		chat := false
+		for _, kind := range up.Kinds {
+			if strings.EqualFold(kind, "chat") {
+				chat = true
+			}
+		}
+		if !chat {
+			return false, "no es chat (" + strings.Join(up.Kinds, ", ") + ")"
+		}
+	}
+	modality := strings.ToLower(strings.TrimSpace(up.Modality))
+	if modality != "" && modality != "chat" && modality != "text" {
+		return false, "modalidad " + modality + ", no chat"
+	}
+	outputs := up.OutputModalities
+	if up.Architecture != nil && len(outputs) == 0 {
+		outputs = up.Architecture.OutputModalities
+	}
+	if len(outputs) > 0 {
+		text := false
+		for _, out := range outputs {
+			if strings.EqualFold(out, "text") {
+				text = true
+			}
+		}
+		if !text {
+			return false, "salida " + strings.Join(outputs, ", ") + ", no chat"
+		}
+	}
+	if up.Embeddings {
+		return false, "embeddings, no chat"
+	}
+	if reason := llmapi.ModeloNoChat(up.ID); reason != "" {
+		return false, reason
+	}
+	return true, ""
+}
+
+// normalizeUpstreamID: Google lista «models/gemini-…» y el
+// catálogo guarda «gemini-…»; sin normalizar, todo Google
+// parecería ausente y la importación duplicaría filas.
+func normalizeUpstreamID(platform, id string) string {
+	if platform == "google" {
+		return strings.TrimPrefix(id, "models/")
+	}
+	return id
 }
 
 // fetchUpstreamModels lista los modelos reales del endpoint
@@ -296,10 +390,18 @@ func DiscoverModels(r *web.Request) *web.Response {
 		Vision        bool   `json:"vision"`
 		Tools         bool   `json:"tools"`
 		Imported      bool   `json:"imported"`
+		Usable        bool   `json:"usable"`
+		Reason        string `json:"reason,omitempty"`
 	}
 	out := make([]discovered, 0, len(upstream))
 	for _, up := range upstream {
-		d := discovered{ID: up.ID, DisplayName: up.ID, ContextWindow: up.ContextLength, Tools: true, Imported: imported[up.ID], Free: isFreeModelID(up.ID)}
+		up.ID = normalizeUpstreamID(k.Platform, up.ID)
+		ctxLen := up.ContextLength
+		if ctxLen == 0 {
+			ctxLen = up.ContextWindow
+		}
+		usable, reason := usableChat(up)
+		d := discovered{ID: up.ID, DisplayName: up.ID, ContextWindow: ctxLen, Tools: true, Imported: imported[up.ID], Free: isFreeModelID(up.ID), Usable: usable, Reason: reason}
 		if known := matchKnown(catalog, up.ID); known != nil {
 			d.Known = true
 			d.KnownAs = known.ModelID
@@ -312,7 +414,150 @@ func DiscoverModels(r *web.Request) *web.Response {
 		}
 		out = append(out, d)
 	}
-	return web.JSON(map[string]any{"ok": true, "provider": providerDisplayName(k), "models": out})
+	stale, reactivables, err := auditUpstream(r, k, upstream)
+	if err != nil {
+		return web.Fail(err)
+	}
+	return web.JSON(map[string]any{"ok": true, "provider": providerDisplayName(k), "models": out,
+		"stale": stale, "reactivables": reactivables})
+}
+
+type staleModel struct {
+	ID          string `json:"id"`
+	DisplayName string `json:"displayName"`
+	Reason      string `json:"reason"`
+}
+
+// auditUpstream cruza el /models real con el catálogo del
+// provider (§54): stale = habilitados que ya no aparecen o no
+// son chat usable; reactivables = marcados sin acceso que
+// vuelven a aparecer usables.
+func auditUpstream(r *web.Request, k keyRow, upstream []upstreamModel) ([]staleModel, []staleModel, error) {
+	present := map[string]upstreamModel{}
+	for _, up := range upstream {
+		up.ID = normalizeUpstreamID(k.Platform, up.ID)
+		present[up.ID] = up
+	}
+	query := "SELECT model_id, display_name, enabled FROM models WHERE platform = ? AND endpoint_scope = ''"
+	args := []any{k.Platform}
+	if k.Platform == "custom" {
+		query = "SELECT model_id, display_name, enabled FROM models WHERE platform = 'custom' AND key_id = ?"
+		args = []any{k.ID}
+	}
+	rows, err := db.From(r).QueryContext(r, query, args...)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	var raw string
+	_ = db.From(r).QueryRowContext(r,
+		"SELECT value FROM settings WHERE key = ?", llmapi.SinAccesoSetting).Scan(&raw)
+	marks := llmapi.ParseSinAcceso(raw)
+	stale := []staleModel{}
+	reactivables := []staleModel{}
+	for rows.Next() {
+		var modelID, displayName string
+		var enabled int
+		if err := rows.Scan(&modelID, &displayName, &enabled); err != nil {
+			return nil, nil, err
+		}
+		up, ok := present[modelID]
+		if enabled == 1 {
+			if !ok {
+				stale = append(stale, staleModel{modelID, displayName, "ya no aparece en /models del provider"})
+			} else if usable, reason := usableChat(up); !usable {
+				stale = append(stale, staleModel{modelID, displayName, reason})
+			}
+			continue
+		}
+		if ok {
+			if usable, _ := usableChat(up); usable {
+				if mark, marked := marks[llmapi.SinAccesoKey(k.Platform, modelID)]; marked {
+					reactivables = append(reactivables, staleModel{modelID, displayName, mark.Reason})
+				}
+			}
+		}
+	}
+	return stale, reactivables, rows.Err()
+}
+
+// clearSinAccesoMark quita la marca de un modelo reactivado.
+func clearSinAccesoMark(r *web.Request, platform, modelID string) {
+	var raw string
+	_ = db.From(r).QueryRowContext(r,
+		"SELECT value FROM settings WHERE key = ?", llmapi.SinAccesoSetting).Scan(&raw)
+	marks := llmapi.ParseSinAcceso(raw)
+	if _, ok := marks[llmapi.SinAccesoKey(platform, modelID)]; !ok {
+		return
+	}
+	delete(marks, llmapi.SinAccesoKey(platform, modelID))
+	encoded, err := json.Marshal(marks)
+	if err != nil {
+		return
+	}
+	_, _ = db.From(r).ExecContext(r, `
+		INSERT INTO settings (key, value) VALUES (?, ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+		llmapi.SinAccesoSetting, string(encoded))
+}
+
+// LimpiarModels: POST /claves-api/keys/{id}/modelos/limpiar —
+// aplica la limpieza propuesta por Revisar modelos: deshabilita
+// los no usables/ausentes y reactiva los marcados sin acceso
+// que vuelven a aparecer usables. Sin borrar filas.
+func LimpiarModels(r *web.Request) *web.Response {
+	if denied := requireUser(r); denied != nil {
+		return denied
+	}
+	k, plain, denied := loadCustomKey(r)
+	if denied != nil {
+		return denied
+	}
+	base, bearer, err := discoveryTarget(k, plain)
+	if err != nil {
+		return jsonError(http.StatusBadRequest, err.Error())
+	}
+	upstream, err := fetchUpstreamModels(r, base, bearer)
+	if err != nil {
+		return jsonError(http.StatusBadGateway, err.Error())
+	}
+	stale, reactivables, err := auditUpstream(r, k, upstream)
+	if err != nil {
+		return web.Fail(err)
+	}
+	disabled, reactivated := 0, 0
+	for _, m := range stale {
+		if _, err := db.From(r).ExecContext(r,
+			"UPDATE models SET enabled = 0 WHERE platform = ? AND model_id = ?",
+			k.Platform, m.ID); err != nil {
+			return web.Fail(err)
+		}
+		if _, err := db.From(r).ExecContext(r, `
+			UPDATE fallback_config SET enabled = 0
+			WHERE model_db_id IN (SELECT id FROM models WHERE platform = ? AND model_id = ?)`,
+			k.Platform, m.ID); err != nil {
+			return web.Fail(err)
+		}
+		disabled++
+	}
+	for _, m := range reactivables {
+		if _, err := db.From(r).ExecContext(r,
+			"UPDATE models SET enabled = 1 WHERE platform = ? AND model_id = ?",
+			k.Platform, m.ID); err != nil {
+			return web.Fail(err)
+		}
+		if _, err := db.From(r).ExecContext(r, `
+			UPDATE fallback_config SET enabled = 1
+			WHERE model_db_id IN (SELECT id FROM models WHERE platform = ? AND model_id = ?)`,
+			k.Platform, m.ID); err != nil {
+			return web.Fail(err)
+		}
+		clearSinAccesoMark(r, k.Platform, m.ID)
+		reactivated++
+	}
+	return web.JSON(map[string]any{"ok": true, "provider": providerDisplayName(k),
+		"disabled": disabled, "reactivated": reactivated,
+		"stale": stale, "reactivables": reactivables})
 }
 
 type importModel struct {
@@ -358,10 +603,16 @@ func ImportModels(r *web.Request) *web.Response {
 		keyID = k.ID
 		sizeLabel = "Custom"
 	}
-	inserted, updated := 0, 0
+	inserted, updated, skipped := 0, 0, 0
 	for _, m := range payload.Models {
-		m.ID = strings.TrimSpace(m.ID)
+		m.ID = normalizeUpstreamID(k.Platform, strings.TrimSpace(m.ID))
 		if m.ID == "" {
+			continue
+		}
+		// No-chat (TTS/embed/rerank/clasificador) nunca entra
+		// al catálogo de chat por importación (§54).
+		if llmapi.ModeloNoChat(m.ID) != "" {
+			skipped++
 			continue
 		}
 		name := strings.TrimSpace(m.DisplayName)
@@ -419,8 +670,10 @@ func ImportModels(r *web.Request) *web.Response {
 		if err := llmapi.EnsureModelInProfiles(r, db.From(r), existingID); err != nil {
 			return web.Fail(err)
 		}
+		// Importar un marcado sin acceso lo reactiva (§54).
+		clearSinAccesoMark(r, k.Platform, m.ID)
 	}
-	return web.JSON(map[string]any{"ok": true, "inserted": inserted, "updated": updated, "provider": providerDisplayName(k)})
+	return web.JSON(map[string]any{"ok": true, "inserted": inserted, "updated": updated, "skipped": skipped, "provider": providerDisplayName(k)})
 }
 
 func nullIfZero(v int64) any {

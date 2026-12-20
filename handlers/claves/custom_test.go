@@ -158,3 +158,46 @@ func TestEditarProviderCustomVisible(t *testing.T) {
 		t.Fatalf("providerNameOf = %q, quiero Numes", got)
 	}
 }
+
+// §54: metadatos reales de Naga/XKiro/Groq clasifican no-chat y
+// sin acceso; Google se normaliza sin prefijo models/.
+func TestUsableChatMetadata(t *testing.T) {
+	no := []upstreamModel{
+		{ID: "google/gemini-3.8-flash-lite-tts:free", Kinds: []string{"speech"}, PrimaryOperation: "speech"},
+		{ID: "nvidia/nemotron-3.5-embed-1b:free", Kinds: []string{"embeddings"}},
+		{ID: "particle-ai/particle-1:free", Kinds: []string{}},
+		{ID: "whisper-large-v3", InputModalities: []string{"audio"}, OutputModalities: []string{"transcription"}},
+	}
+	// particle-1: kinds vacío pero availability out_of_stock.
+	no[2].Availability = &struct {
+		Status string `json:"status"`
+	}{Status: "out_of_stock"}
+	discontinued := upstreamModel{ID: "deepseek/deepseek-v4.1-flash-free", Modality: "chat"}
+	available := false
+	discontinued.Access = &struct {
+		Available *bool  `json:"available"`
+		Reason    string `json:"reason"`
+	}{Available: &available, Reason: "discontinued"}
+	no = append(no, discontinued)
+	for _, up := range no {
+		if usable, reason := usableChat(up); usable || reason == "" {
+			t.Errorf("%s usable=%v reason=%q, quiero no usable con motivo", up.ID, usable, reason)
+		}
+	}
+	yes := []upstreamModel{
+		{ID: "z-ai/glm-5.3:free", Kinds: []string{"chat"}},
+		{ID: "qwen/qwen3.8-27b", InputModalities: []string{"text", "image"}, OutputModalities: []string{"text"}},
+		{ID: "deepseek/deepseek-v4.1-flash:free"},
+	}
+	for _, up := range yes {
+		if usable, reason := usableChat(up); !usable {
+			t.Errorf("%s no usable: %s", up.ID, reason)
+		}
+	}
+	if got := normalizeUpstreamID("google", "models/gemini-3.8-flash"); got != "gemini-3.8-flash" {
+		t.Fatalf("normalize google = %q", got)
+	}
+	if got := normalizeUpstreamID("naga", "google/gemini-3.8-flash-tts:free"); got != "google/gemini-3.8-flash-tts:free" {
+		t.Fatalf("normalize naga = %q", got)
+	}
+}

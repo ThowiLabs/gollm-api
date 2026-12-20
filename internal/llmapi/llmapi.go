@@ -1445,6 +1445,9 @@ func (s *Service) attempt(ctx context.Context, raw []byte, req chatRequest, mode
 			RecordModelFailure(model.DBID, penaltyPerFail, s.now())
 		}
 		record("error", 0, 0, msg)
+		// 404/403 de modelo: descarte automático de
+		// auto/picker con marca (§54), luego failover.
+		s.markSinAcceso(ctx, model, status, msg)
 		s.benchKey(ctx, model, key.ID, status,
 			parseRetryAfterSec(retryAfter, errBody, s.now()))
 		retryable := status == 429 || status == 401 || status == 403 ||

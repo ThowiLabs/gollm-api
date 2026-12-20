@@ -143,6 +143,13 @@ func Options() laravel.Options {
 					inserted += pInserted
 				}
 				if err == nil {
+					// Catálogo vigente (§54): muertos/no-chat
+					// fuera de auto y Groq vigente sembrado.
+					var vInserted int
+					vInserted, err = llmapi.EnsureCatalogoVigente(context.Background(), seedDB)
+					inserted += vInserted
+				}
+				if err == nil {
 					// Repair profile chains that predate a seeded
 					// or synced model (Default follows the whole
 					// catalog): without this, auto:Default misses

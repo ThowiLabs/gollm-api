@@ -3,6 +3,7 @@ package llmapi
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"math"
 	"time"
@@ -483,6 +484,43 @@ func (DBStore) Cooldown(ctx context.Context, platform, modelID string, keyID int
 		ON CONFLICT(platform, model_id, key_id)
 		DO UPDATE SET expires_at_ms = excluded.expires_at_ms, set_at_ms = excluded.set_at_ms`,
 		platform, modelID, keyID, untilMs, time.Now().UnixMilli())
+}
+
+// MarkModelSinAcceso descarta un modelo que el provider ya no
+// sirve a esta cuenta (404/403 de modelo, §54): enabled=0 en la
+// fila y en fallback para que salga de auto y del picker sin
+// borrar nada, y marca en settings con motivo y fecha para que
+// «Revisar modelos» pueda proponer reactivarlo si vuelve.
+func (DBStore) MarkModelSinAcceso(ctx context.Context, model Model, reason string) {
+	q := db.From(ctx)
+	if model.DBID > 0 {
+		_, _ = q.ExecContext(ctx, "UPDATE models SET enabled = 0 WHERE id = ?", model.DBID)
+		_, _ = q.ExecContext(ctx, "UPDATE fallback_config SET enabled = 0 WHERE model_db_id = ?", model.DBID)
+	} else {
+		_, _ = q.ExecContext(ctx,
+			"UPDATE models SET enabled = 0 WHERE platform = ? AND model_id = ?",
+			model.Platform, model.ModelID)
+		_, _ = q.ExecContext(ctx, `
+			UPDATE fallback_config SET enabled = 0
+			WHERE model_db_id IN (SELECT id FROM models WHERE platform = ? AND model_id = ?)`,
+			model.Platform, model.ModelID)
+	}
+	var raw string
+	_ = q.QueryRowContext(ctx,
+		"SELECT value FROM settings WHERE key = ?", SinAccesoSetting).Scan(&raw)
+	marks := ParseSinAcceso(raw)
+	marks[SinAccesoKey(model.Platform, model.ModelID)] = SinAccesoMark{
+		Reason: sinAccesoReason(reason),
+		At:     time.Now().UTC().Format(time.RFC3339),
+	}
+	encoded, err := json.Marshal(marks)
+	if err != nil {
+		return
+	}
+	_, _ = q.ExecContext(ctx, `
+		INSERT INTO settings (key, value) VALUES (?, ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+		SinAccesoSetting, string(encoded))
 }
 
 // TokenHarborKeys returns the enabled tokenharbor keys, oldest

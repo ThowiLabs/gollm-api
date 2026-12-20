@@ -283,13 +283,21 @@ document.querySelectorAll("button[data-borrar]").forEach(el => {
 });
 let modelosKeyId = null;
 let modelosData = [];
+let modelosStale = [];
+let modelosReactivables = [];
 function renderModelos(provider) {
   const box = $("modelosBox");
   box.classList.remove("oculto");
-  const freeCount = modelosData.filter(m => m.free && !m.imported).length;
+  const freeCount = modelosData.filter(m => m.free && m.usable && !m.imported).length;
   let html = "<h2>Modelos de " + provider + "</h2>" +
     "<p class=\"muted\">Detectados con GET /models en el provider. Los free van marcados y preseleccionados; el contexto es editable antes de importar.</p>";
   if (freeCount > 0) html += '<div class="row"><button type="button" class="btn" id="importFreeBtn">Importar ' + freeCount + ' free detectados</button></div>';
+  if (modelosStale.length > 0 || modelosReactivables.length > 0) {
+    html += '<h3>Limpieza propuesta</h3>';
+    modelosStale.forEach(m => { html += '<p class="muted">Deshabilitar <code>' + m.id + '</code>: ' + m.reason + '</p>'; });
+    modelosReactivables.forEach(m => { html += '<p class="muted">Reactivar <code>' + m.id + '</code>: vuelve a aparecer usable (antes: ' + m.reason + ')</p>'; });
+    html += '<div class="row"><button type="button" class="btn" id="limpiarBtn">Aplicar limpieza</button></div>';
+  }
   html += '<div class="tabla"><table><tr><th></th><th>Modelo</th><th>Contexto</th><th>Datos</th></tr>';
   modelosData.forEach((m, i) => {
     const datos = [];
@@ -297,7 +305,8 @@ function renderModelos(provider) {
     if (m.known) datos.push("catálogo: " + m.knownAs);
     if (m.rpm || m.rpd) datos.push(m.rpm + " rpm · " + m.rpd + " rpd");
     if (m.imported) datos.push('<span class="badge warn">ya importado</span>');
-    html += '<tr><td><input type="checkbox" data-modelo="' + i + '"' + (m.free && !m.imported ? " checked" : "") + '></td>' +
+    if (!m.usable) datos.push('<span class="badge bad">' + (m.reason || "no usable") + '</span>');
+    html += '<tr><td><input type="checkbox" data-modelo="' + i + '"' + (m.free && m.usable && !m.imported ? " checked" : "") + (m.usable ? "" : " disabled") + '></td>' +
       '<td><code>' + m.id + '</code><br><span class="muted">' + m.displayName + '</span></td>' +
       '<td><input type="number" min="0" data-contexto="' + i + '" value="' + (m.contextWindow || "") + '" placeholder="desconocido"></td>' +
       '<td>' + datos.join(" · ") + '</td></tr>';
@@ -309,6 +318,7 @@ function renderModelos(provider) {
     const sel = [];
     modelosData.forEach((m, i) => {
       const check = box.querySelector('[data-modelo="' + i + '"]');
+      if (!m.usable) return;
       if (soloFree ? !(m.free && !m.imported) : !(check && check.checked)) return;
       const ctx = box.querySelector('[data-contexto="' + i + '"]');
       sel.push({id: m.id, displayName: m.displayName, contextWindow: ctx && ctx.value ? Number(ctx.value) : 0,
@@ -325,6 +335,15 @@ function renderModelos(provider) {
   $("importBtn").onclick = () => importar(false);
   const fb = $("importFreeBtn");
   if (fb) fb.onclick = () => importar(true);
+  const lb = $("limpiarBtn");
+  if (lb) lb.onclick = async () => {
+    lb.disabled = true;
+    try {
+      const data = await apiJSON("/claves-api/keys/" + modelosKeyId + "/modelos/limpiar", {method: "POST", body: "{}"});
+      show("Limpieza aplicada en " + data.provider + ": " + data.disabled + " deshabilitados, " + data.reactivated + " reactivados.");
+      setTimeout(() => location.reload(), 1200);
+    } catch (e) { show(e.message, true); lb.disabled = false; }
+  };
 }
 document.querySelectorAll("button[data-modelos]").forEach(el => {
   el.addEventListener("click", async () => {
@@ -333,6 +352,8 @@ document.querySelectorAll("button[data-modelos]").forEach(el => {
       const data = await apiJSON("/claves-api/keys/" + el.dataset.modelos + "/modelos", {method: "POST", body: "{}"});
       modelosKeyId = el.dataset.modelos;
       modelosData = data.models || [];
+      modelosStale = data.stale || [];
+      modelosReactivables = data.reactivables || [];
       renderModelos(data.provider);
       show(modelosData.length + " modelos detectados en " + data.provider + ".");
     } catch (e) { show(e.message, true); }
