@@ -287,6 +287,11 @@ type Service struct {
 	// CommandCodeBaseURL overrides the CommandCode alpha API
 	// root (tests point it at a mock). Empty means the real one.
 	CommandCodeBaseURL string
+	// QuotaURLs overrides quota endpoints by platform (tests
+	// point them at mocks; for the generic probe it overrides
+	// the base URL). Empty means the real ones. See
+	// quota_providers.go (§58).
+	QuotaURLs map[string]string
 	// SampleBeta draws profile-strategy reliability; nil means
 	// Thompson sampling (tests inject a deterministic draw).
 	SampleBeta func(alpha, beta float64) float64
@@ -1169,6 +1174,17 @@ loop:
 						}
 					}
 				}
+				// Cuota real del resto de providers (§58):
+				// lectores curados (openrouter, ollama, ...),
+				// CommandCode sin créditos, Google aprendido de
+				// su 429, headers rate-limit frescos y sonda
+				// genérica ya cacheada por el Panel. Error de
+				// lectura = desconocido, nunca bloquea.
+				if blocked, why := s.providerQuotaBlocked(ctx, model, key); blocked {
+					allowanceNote = why
+					allowanceCode = "provider_allowance_exhausted"
+					continue
+				}
 				if qs, ok := s.Store.(QuotaStore); ok {
 					verdict, err := qs.CheckQuota(ctx, model, key, estimatedTokens, s.now())
 					if err != nil {
@@ -1548,12 +1564,22 @@ func (s *Service) attempt(ctx context.Context, raw []byte, req chatRequest, mode
 			return attemptResult{status: 502, body: ErrorBody("proveedor inalcanzable: "+err.Error(), "server_error", "upstream_error"), message: err.Error()}, true, false
 		}
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			// Cuota real en headers (§58): Groq/Cerebras/
+			// Cohere/OpenAI/Reka declaran remaining aquí; se
+			// guarda para la card y el skip del router.
+			s.RecordRateLimitHeaders(ctx, model, key, resp.Header, resp.StatusCode)
 			if !req.Stream {
 				firstByte()
 			}
 			break
 		}
+		s.RecordRateLimitHeaders(ctx, model, key, resp.Header, resp.StatusCode)
 		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		if model.Platform == "google" && resp.StatusCode == 429 {
+			// Google no expone cuota (§42); su 429 trae
+			// quotaId/retryDelay: se aprende hasta cuándo.
+			s.LearnGoogleQuota429(ctx, model, key, errBody)
+		}
 		msg := upstreamMessage(errBody, resp.StatusCode)
 		if model.Platform == CommandCodePlatform {
 			msg = commandCodeErrorText(errBody, resp.StatusCode)

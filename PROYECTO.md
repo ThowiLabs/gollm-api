@@ -4468,3 +4468,92 @@ de login vive en `settings`).
   clave guardada cifrada y `healthy`, listener cerrado tras
   guardar y estado conectado sin intento pendiente. La BD real no
   se tocó en la prueba.
+
+## 58. Cuota real por provider: inventario, lectores y headers (2026-12-20)
+
+Investigación de cuota consultable con la key de inferencia
+guardada, sin credenciales extra, para todo el catálogo,
+priorizando los providers en uso (tokenharbor, google, groq,
+numes, naga, xkiro, commandcode). Pruebas en vivo solo con GET
+gratuitos y keys guardadas sin imprimirlas; no se gastó cuota
+de chat. Regla de la ronda: error de lectura = desconocido que
+nunca bloquea; solo una lectura positiva de agotado salta la
+key en el router. Caché 60 s por key, salvo la sonda genérica
+(5 min, ver abajo). Cada card del Panel etiqueta su fuente:
+cuota real, headers del provider, sonda o estimación local.
+
+### Evidencia por provider
+
+| Provider | Endpoint con la key guardada | Estado |
+|---|---|---|
+| TokenHarbor | `GET /api/cli/free-tier` | ya estaba; en vivo OK (una key al 100 % agotada, otra al 17 %) |
+| XKiro | `GET /v1/usage` | ya estaba; en vivo OK y además trae `wallet` USD, ahora en la card |
+| Numes | `GET /api/v1/key` | ya estaba; en vivo OK, sin límite, gasto 0 |
+| CommandCode | `/alpha/billing/credits` etc. | corregido: whoami trae `org=null` en cuenta personal y credits/subscriptions/summary responden sin `orgId`; exigirlo dejaba la card en «sin datos». En vivo: $6.88 mensuales, ventana semanal $0.56/$6 |
+| Google | no hay API pública ni headers (foro oficial 2026-12-01; `GET /models` en vivo sin headers) | estimación Pacífico + aprendizaje de 429 reales (`quotaId`/`retryDelay`) con skip hasta el reinicio |
+| Groq | sin endpoint; headers `x-ratelimit-*` solo en respuestas de chat (docs; `GET /models` en vivo sin headers) | captura de headers + card; skip solo con observación fresca y remaining 0 |
+| NagaAI | `/v1/account/balance` exige provisioning key; en vivo 401 `invalid_provisioning_key` con la key de inferencia | estimación local, sin cambios |
+| OpenRouter | `GET /api/v1/key` con cualquier key (`/credits` exige management key) | lector nuevo; límite agotado bloquea rutas de pago, `:free` sigue |
+| Ollama Cloud | `GET ollama.com/api/balance` documentado | lector nuevo, formas créditos y ventanas legacy |
+| Pollinations | `GET gen.pollinations.ai/account/balance` | lector nuevo; sin scope/budget degrada a desconocido |
+| HuggingFace | `GET /api/settings/billing/credits` | lector nuevo tolerante; 403 sin permiso de billing degrada |
+| AI Horde | `GET aihorde.net/api/v2/find_user` con header `apikey` | lector nuevo; kudos es prioridad, nunca bloquea |
+| OrcaRouter | `GET /v1/tools/balance` (`spendable_usd`, misma wallet) | lector nuevo |
+| Zhipu | `GET /api/monitor/usage/quota/limit` (monitor del plugin oficial de coding plan) | lector nuevo; sin plan = no-aplica sin alerta |
+| OpenCode | Zen sin balance con API key; `GET /zen/go/v1/usage` solo con suscripción Go | lector nuevo; 403 = no-aplica sin alerta |
+| SiliconFlow | `GET /v1/user/info` en docs, con reportes de retirada 410 | lector nuevo que degrada solo ante 410 |
+| Cerebras, Cohere, OpenAI, Reka | headers rate-limit en respuestas (familias `x-ratelimit-*-day/-minute`, `ratelimit-*` epoch, `x-ratelimit-requests-*`) | captura genérica de headers |
+| Mistral, NVIDIA, Cloudflare, Kilo, Requesty, Routeway, LLM7, JamAI, ModelScope, OVH, Qianfan, Volcengine, LongCat, Sea Lion, Typhoon, XFYun | sin cuota usable con la key guardada (admin/management/provisioning key, OAuth, GraphQL con permiso extra o solo dashboard) | headers si aparecen; si no, estimación local etiquetada |
+| Resto de gateways pequeños y custom | familia one-api/new-api: `/v1/dashboard/billing/subscription`+`/usage` y `/api/usage/token/` con la key | sonda genérica sobre el origen de la propia key, solo desde el Panel, caché 5 min porque new-api limita ese endpoint por IP; el router usa el resultado cacheado, nunca sondea en caliente |
+
+### Implementación
+
+- `internal/llmapi/quota_providers.go`: lectura normalizada
+  (conocido/no-aplica/agotado, alcance all/paid/free, %, valor,
+  detalle, fuente), lectores curados, sonda genérica, parseo de
+  headers rate-limit de las familias documentadas y aprendizaje
+  Google 429. Override de endpoints por plataforma en
+  `Service.QuotaURLs` para mocks.
+- Captura de headers en `attempt` (éxito y error) y aprendizaje
+  Google en el 429, persistidos en `provider_quota_state` y
+  `provider_quota_observations` del original, que existían
+  vacías: sin tablas ni columnas nuevas, Nivel B intacto. La
+  persistencia de headers va como mucho una vez por minuto y
+  key/modelo; el aprendizaje Google sobrevive reinicios.
+- Router: skip por cuota real en lectores curados, CommandCode
+  sin créditos o con ventana agotada (una lectura cacheada de
+  credits), Google confirmado agotado, headers frescos con
+  remaining 0 y reset futuro, y sonda genérica ya cacheada.
+  Headers viejos nunca bloquean.
+- Panel: card por todo provider con keys habilitadas, no solo
+  los seis fijos; Groq entra con headers/estimación, Google
+  enseña los 429 confirmados sobre la estimación y XKiro el
+  wallet cuando hay saldo. La nota de cada card dice la fuente.
+- `fetchQuotaJSON` gana variantes con TTL y header de auth
+  propio (AI Horde); `PlatformKeys` trae `group_label` para
+  agrupar custom.
+
+### Verificación
+
+- Tests nuevos `internal/llmapi/quota_providers_test.go`: mocks
+  de cada lector (agotado, alcance pago/free, no-aplica sin
+  alerta, 410 degrada), headers Groq/Cerebras/Cohere, bloqueo
+  solo con headers frescos, aprendizaje Google 429 con
+  `retryDelay` y PerDay, sonda one-api/new-api/desconocida y
+  CommandCode con la forma real `org=null`.
+- En vivo sin gastar chat: probe de solo lectura con las 14
+  keys guardadas (shapes y campos de cuota, sin imprimir keys).
+- `gofmt -l .` sin archivos, `go vet ./...` limpio y
+  `go test ./... -count=1` verde completo.
+- Binario estático nuevo (46.319.616 bytes) desplegado en
+  `storage/gollm-api.exe` y servidor real reiniciado desde la
+  carpeta del proyecto, escuchando en `0.0.0.0:8099`: `/up` y
+  `/login` 200 en 127.0.0.1 y en la LAN actual 192.168.10.193
+  (`APP_URL` coincide). Conteos de la BD real intactos tras el
+  despliegue: models 257, api_keys 14, profiles 1, requests 67,
+  settings 14, users 1, rate_limit_usage 104,
+  provider_quota_state/observations 0. La vista autenticada del
+  Panel no se revisó en vivo (sin sesión del dueño a mano); las
+  cards nuevas se verificaron con tests y con el probe de solo
+  lectura. Sigue `APP_ENV=local`/`APP_DEBUG=true` y contraseña
+  demo: cambiar antes de exponer fuera de la LAN.

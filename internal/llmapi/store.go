@@ -533,7 +533,8 @@ func (DBStore) TokenHarborKeys(ctx context.Context) ([]Key, error) {
 // first, for the dashboard quota cards (§48).
 func (DBStore) PlatformKeys(ctx context.Context, platform string) ([]Key, error) {
 	rows, err := db.From(ctx).QueryContext(ctx, `
-		SELECT id, platform, label, encrypted_key, iv, auth_tag, base_url
+		SELECT id, platform, label, encrypted_key, iv, auth_tag, base_url,
+		       COALESCE(group_label, '')
 		FROM api_keys
 		WHERE enabled = 1 AND platform = ?
 		ORDER BY id ASC`, platform)
@@ -545,7 +546,7 @@ func (DBStore) PlatformKeys(ctx context.Context, platform string) ([]Key, error)
 	for rows.Next() {
 		var k Key
 		var baseURL, scope sql.NullString
-		if err := rows.Scan(&k.ID, &k.Platform, &k.Label, &k.EncryptedKey, &k.IV, &k.AuthTag, &baseURL); err != nil {
+		if err := rows.Scan(&k.ID, &k.Platform, &k.Label, &k.EncryptedKey, &k.IV, &k.AuthTag, &baseURL, &k.GroupLabel); err != nil {
 			return nil, err
 		}
 		if baseURL.Valid {

@@ -312,6 +312,14 @@ type XKiroUsage struct {
 		UsedPct  float64 `json:"used_pct"`
 		ResetsAt string  `json:"resets_at"`
 	} `json:"windows"`
+	// Wallet verificado en vivo 2026-12-20: saldos USD como
+	// string decimal junto a free_tokens.
+	Wallet *struct {
+		BalanceUSD          string `json:"balance_usd"`
+		HeldUSD             string `json:"held_usd"`
+		AvailableUSD        string `json:"available_usd"`
+		AvailablePremiumUSD string `json:"available_premium_usd"`
+	} `json:"wallet"`
 }
 
 // FreeExhausted reports the daily free-token allowance spent.
@@ -369,6 +377,22 @@ const quotaCacheTTL = 60 * time.Second
 // cached 60s per key like the TokenHarbor allowance. Errors
 // degrade to "unknown", never to blocked.
 func (s *Service) fetchQuotaJSON(ctx context.Context, platform, url string, key Key, out any) string {
+	return s.fetchQuotaJSONOpts(ctx, platform, url, key, quotaCacheTTL, "", out)
+}
+
+// fetchQuotaJSONTTL es fetchQuotaJSON con TTL propio (sonda
+// genérica new-api, §58: su endpoint limita por IP).
+func (s *Service) fetchQuotaJSONTTL(ctx context.Context, platform, url string, key Key, ttl time.Duration, out any) string {
+	return s.fetchQuotaJSONOpts(ctx, platform, url, key, ttl, "", out)
+}
+
+// fetchQuotaJSONAuth manda la key en el header nombrado en vez de
+// Authorization: Bearer (AI Horde usa apikey).
+func (s *Service) fetchQuotaJSONAuth(ctx context.Context, platform, url string, key Key, header string, out any) string {
+	return s.fetchQuotaJSONOpts(ctx, platform, url, key, quotaCacheTTL, header, out)
+}
+
+func (s *Service) fetchQuotaJSONOpts(ctx context.Context, platform, url string, key Key, ttl time.Duration, authHeader string, out any) string {
 	plain, err := s.decrypt(key)
 	if err != nil || plain == "" {
 		return "la key guardada no descifra"
@@ -377,7 +401,7 @@ func (s *Service) fetchQuotaJSON(ctx context.Context, platform, url string, key 
 	cacheKey := platform + "|" + url + "|" + fmt.Sprint(key.ID) + "|" + hex.EncodeToString(sum[:8])
 	now := s.now()
 	quotaCache.Lock()
-	if entry, ok := quotaCache.entries[cacheKey]; ok && now.Sub(entry.at) < quotaCacheTTL {
+	if entry, ok := quotaCache.entries[cacheKey]; ok && now.Sub(entry.at) < ttl {
 		quotaCache.Unlock()
 		if entry.err != "" {
 			return entry.err
@@ -396,7 +420,11 @@ func (s *Service) fetchQuotaJSON(ctx context.Context, platform, url string, key 
 	if err != nil {
 		entry.err = err.Error()
 	} else {
-		req.Header.Set("Authorization", "Bearer "+plain)
+		if authHeader != "" {
+			req.Header.Set(authHeader, plain)
+		} else {
+			req.Header.Set("Authorization", "Bearer "+plain)
+		}
 		req.Header.Set("Accept", "application/json")
 		if platform == CommandCodePlatform {
 			// El CLI lee billing con User-Agent cli; sin él,

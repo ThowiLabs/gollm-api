@@ -984,10 +984,14 @@ func (s *Service) CommandCodeUsageFor(ctx context.Context, key Key) (*CommandCod
 	if errText := s.fetchQuotaJSON(ctx, CommandCodePlatform, base+"/alpha/whoami?limits=1", key, &who); errText != "" {
 		return nil, errText
 	}
-	if who.Org.ID == "" {
-		return nil, "commandcode cuota: whoami no trae org id"
+	// Verificado en vivo 2026-12-20 (§58): la cuenta personal
+	// trae org=null en whoami y credits/subscriptions/summary
+	// responden sin orgId; exigirlo dejaba la card siempre en
+	// «sin datos». El orgId solo se añade si whoami lo trae.
+	orgQuery := ""
+	if who.Org.ID != "" {
+		orgQuery = "?orgId=" + url.QueryEscape(who.Org.ID)
 	}
-	org := url.QueryEscape(who.Org.ID)
 	var credits struct {
 		Credits struct {
 			PlanID           string  `json:"planId"`
@@ -1009,7 +1013,7 @@ func (s *Service) CommandCodeUsageFor(ctx context.Context, key Key) (*CommandCod
 			} `json:"weekly"`
 		} `json:"windowLimits"`
 	}
-	if errText := s.fetchQuotaJSON(ctx, CommandCodePlatform, base+"/alpha/billing/credits?orgId="+org, key, &credits); errText != "" {
+	if errText := s.fetchQuotaJSON(ctx, CommandCodePlatform, base+"/alpha/billing/credits"+orgQuery, key, &credits); errText != "" {
 		return nil, errText
 	}
 	usage := &CommandCodeUsage{
@@ -1034,7 +1038,7 @@ func (s *Service) CommandCodeUsageFor(ctx context.Context, key Key) (*CommandCod
 			CurrentPeriodEnd   any    `json:"currentPeriodEnd"`
 		} `json:"data"`
 	}
-	if errText := s.fetchQuotaJSON(ctx, CommandCodePlatform, base+"/alpha/billing/subscriptions?orgId="+org, key, &sub); errText != "" {
+	if errText := s.fetchQuotaJSON(ctx, CommandCodePlatform, base+"/alpha/billing/subscriptions"+orgQuery, key, &sub); errText != "" {
 		usage.PartialErr = errText
 	} else if sub.Data != nil {
 		usage.Status = sub.Data.Status
@@ -1056,7 +1060,7 @@ func (s *Service) CommandCodeUsageFor(ctx context.Context, key Key) (*CommandCod
 			TotalCount int64   `json:"totalCount"`
 		}
 		since := url.QueryEscape(usage.PeriodStart.Format(time.RFC3339))
-		if errText := s.fetchQuotaJSON(ctx, CommandCodePlatform, base+"/alpha/usage/summary?orgId="+org+"&since="+since, key, &summary); errText != "" {
+		if errText := s.fetchQuotaJSON(ctx, CommandCodePlatform, base+"/alpha/usage/summary?since="+since+strings.Replace(orgQuery, "?", "&", 1), key, &summary); errText != "" {
 			usage.PartialErr = firstNonEmpty(usage.PartialErr, errText)
 		} else {
 			usage.Spent, usage.SpentKnown, usage.Requests = summary.TotalCost, true, summary.TotalCount

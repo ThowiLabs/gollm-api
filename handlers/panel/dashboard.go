@@ -238,7 +238,30 @@ func googleCards(r *web.Request) []usageCard {
 	if pct >= 90 {
 		card.Alert = fmt.Sprintf("Google AI Studio: cuota estimada al %d%% de hoy.", pct)
 	}
-	return []usageCard{card}
+	cards := []usageCard{card}
+	// Aprendizaje de 429 reales (§58): lo que Google confirmó
+	// agotado, con su quotaId y reinicio, por encima de la
+	// estimación.
+	for _, st := range llmapi.LearnedQuotaStates(r, db.From(r), "google", time.Now()) {
+		if st.Metric != "google_429" {
+			continue
+		}
+		detail := "Google confirmó cuota agotada"
+		if st.Notes != "" {
+			detail += " (" + st.Notes + ")"
+		}
+		if !st.ResetAt.IsZero() {
+			detail += " · se reinicia " + llmapi.FormatCountdown(time.Now(), st.ResetAt)
+		}
+		cards = append(cards, usageCard{
+			Label:  fmt.Sprintf("%s · key #%d", st.PoolKey, st.KeyID),
+			Value:  "agotado",
+			Level:  "danger",
+			Detail: detail,
+			Alert:  "Google AI Studio · " + st.PoolKey + ": cuota confirmada agotada por Google.",
+		})
+	}
+	return cards
 }
 
 // Cards de cuota de los providers oficiales del dueño (§48):
@@ -309,6 +332,10 @@ func xkiroCards(r *web.Request) []usageCard {
 		}
 		if ft.UsedThisMonth != nil && ft.LimitPerMonth != nil {
 			parts = append(parts, fmt.Sprintf("mes %d/%d", *ft.UsedThisMonth, *ft.LimitPerMonth))
+		}
+		if usage.Wallet != nil && usage.Wallet.AvailableUSD != "" &&
+			usage.Wallet.AvailableUSD != "0.000000" {
+			parts = append(parts, "wallet disponible $"+usage.Wallet.AvailableUSD)
 		}
 		parts = append(parts, "se reinicia 00:00 UTC")
 		card := usageCard{Label: label, Value: value, Level: level,
@@ -514,7 +541,135 @@ func platformDisplay(platform, groupLabel string) string {
 		}
 		return "custom"
 	}
+	if p, ok := llmapi.Platforms[platform]; ok && p.Name != "" {
+		return p.Name
+	}
 	return platform
+}
+
+// Cards dinámicas de cuota (§58): todo provider con keys
+// habilitadas que no tenga card fija entra aquí — lector curado
+// si existe (openrouter, ollama, ...), headers rate-limit si se
+// vieron (groq y familia), sonda one-api/new-api para gateways
+// pequeños y custom, y si nada de eso, estimación local
+// etiquetada. La nota de la card dice la fuente: real, headers,
+// sonda o estimación; nunca se presenta una estimación como
+// dato del provider.
+func readingCard(provider, label string, reading llmapi.ProviderQuotaReading, curated bool) usageCard {
+	card := usageCard{Label: label, Value: reading.Value, Level: "ok",
+		Pct: reading.Pct, Hint: reading.Hint}
+	detail := reading.Source
+	if reading.Detail != "" {
+		detail += " · " + reading.Detail
+	}
+	switch {
+	case reading.NotApplicable:
+		card.Level = "gray"
+	case !reading.Known:
+		card.Value = "sin datos"
+		if curated {
+			card.Level = "danger"
+			detail += " · no se pudo leer: " + reading.Err
+			card.Alert = provider + " · " + label + ": no se pudo leer la cuota."
+		} else {
+			card.Level = "gray"
+		}
+	case reading.Exhausted:
+		card.Level = "danger"
+		card.Alert = provider + " · " + label + ": cuota agotada según el provider."
+	case reading.Pct != nil:
+		card.Level = levelForPct(*reading.Pct)
+		if *reading.Pct >= 90 {
+			card.Alert = fmt.Sprintf("%s · %s: cuota al %d%%.", provider, label, *reading.Pct)
+		}
+	case reading.Value == "sin límite" || reading.Value == "sin plan":
+		card.Level = "gray"
+	}
+	card.Detail = detail
+	return card
+}
+
+func localUsage24h(r *web.Request, platform string) int64 {
+	var n int64
+	_ = db.From(r).QueryRowContext(r, `
+		SELECT COUNT(*) FROM rate_limit_usage
+		WHERE platform = ? AND kind = 'request' AND created_at_ms > ?`,
+		platform, time.Now().Add(-24*time.Hour).UnixMilli()).Scan(&n)
+	return n
+}
+
+func extraQuotaCards(r *web.Request) []providerQuota {
+	rows, err := db.From(r).QueryContext(r, `
+		SELECT DISTINCT platform, COALESCE(group_label, '')
+		FROM api_keys WHERE enabled = 1 ORDER BY platform, group_label`)
+	if err != nil {
+		return nil
+	}
+	type providerRef struct{ platform, group string }
+	var refs []providerRef
+	for rows.Next() {
+		var ref providerRef
+		if err := rows.Scan(&ref.platform, &ref.group); err == nil {
+			refs = append(refs, ref)
+		}
+	}
+	rows.Close()
+	fixed := map[string]bool{"tokenharbor": true, "xkiro": true, "numes": true,
+		"naga": true, "google": true, "commandcode": true}
+	svc := llmapi.DBService()
+	var quotas []providerQuota
+	for _, ref := range refs {
+		if fixed[ref.platform] {
+			continue
+		}
+		keys, err := llmapi.DBStore{}.PlatformKeys(r, ref.platform)
+		if err != nil {
+			continue
+		}
+		provider := platformDisplay(ref.platform, ref.group)
+		var lines []usageCard
+		for _, key := range keys {
+			if ref.platform == "custom" && key.GroupLabel != ref.group {
+				continue
+			}
+			label := keyLabel(key)
+			reading := svc.ProviderQuotaFor(r, key, true)
+			card := readingCard(provider, label, reading, llmapi.CuratedQuotaPlatform(ref.platform))
+			if !reading.Known && !reading.NotApplicable &&
+				!llmapi.CuratedQuotaPlatform(ref.platform) {
+				// Sin endpoint ni headers todavía: estimación
+				// local etiquetada, sin alerta (no es un fallo).
+				used := localUsage24h(r, ref.platform)
+				card.Value = "sin endpoint"
+				card.Hint = fmt.Sprintf("%d pet. 24 h vía GoLLM-API", used)
+				card.Detail = "estimación local · este provider no expone cuota con la key guardada; " +
+					fmt.Sprintf("vía GoLLM-API van %d peticiones en 24 h", used)
+				if ref.platform == "groq" {
+					card.Detail = "headers del provider · Groq declara remaining en las respuestas de chat " +
+						"(GET /models no los trae, verificado 2026-12-20); aún no se ha visto ninguna. " +
+						fmt.Sprintf("Estimación local: %d peticiones en 24 h vía GoLLM-API", used)
+				}
+			}
+			lines = append(lines, card)
+		}
+		if len(lines) == 0 {
+			continue
+		}
+		note := "estimación local · sin endpoint de cuota"
+		switch {
+		case llmapi.CuratedQuotaPlatform(ref.platform):
+			note = "cuota real del provider · caché 60 s"
+		case ref.platform == "groq" || ref.platform == "cerebras" ||
+			ref.platform == "cohere" || ref.platform == "openai" || ref.platform == "reka":
+			note = "headers rate-limit del provider"
+		case ref.platform == "custom":
+			note = "sonda one-api/new-api · caché 5 min"
+		default:
+			note = "sonda one-api/new-api · caché 5 min"
+		}
+		quotas = append(quotas, providerQuota{Name: provider, Note: note, Lines: lines})
+	}
+	return quotas
 }
 
 func truncateText(text string, max int) string {
@@ -663,13 +818,16 @@ func Dashboard(r *web.Request) *web.Response {
 	// Cuota agrupada por provider (datos reales existentes,
 	// cache 60 s en cada lector); sin keys, sin card.
 	quotas := []providerQuota{
-		{Name: "TokenHarbor", Note: "cupo free 7 días", Lines: tokenHarborCards(r)},
-		{Name: "XKiro", Note: "tokens free · se reinicia 00:00 UTC", Lines: xkiroCards(r)},
-		{Name: "Numes.ai", Note: "límite y gasto de la key", Lines: numesCards(r)},
+		{Name: "TokenHarbor", Note: "cuota real · cupo free 7 días", Lines: tokenHarborCards(r)},
+		{Name: "XKiro", Note: "cuota real · tokens free, se reinicia 00:00 UTC", Lines: xkiroCards(r)},
+		{Name: "Numes.ai", Note: "cuota real · límite y gasto de la key", Lines: numesCards(r)},
 		{Name: "NagaAI", Note: "estimación local · free compartido", Lines: nagaCards(r)},
-		{Name: "Google AI Studio", Note: "estimación local · se reinicia medianoche Pacífico", Lines: googleCards(r)},
-		{Name: "CommandCode", Note: "créditos del plan · lectura alpha/billing", Lines: commandCodeCards(r)},
+		{Name: "Google AI Studio", Note: "estimación local + 429 confirmados · medianoche Pacífico", Lines: googleCards(r)},
+		{Name: "CommandCode", Note: "cuota real · créditos del plan, alpha/billing", Lines: commandCodeCards(r)},
 	}
+	// Resto de providers con keys (§58): lector curado, headers,
+	// sonda one-api/new-api o estimación local etiquetada.
+	quotas = append(quotas, extraQuotaCards(r)...)
 	alerts := panelAlerts(r, conn, quotas)
 
 	var b strings.Builder

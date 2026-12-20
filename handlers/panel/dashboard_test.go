@@ -3,6 +3,8 @@ package panel
 import (
 	"strings"
 	"testing"
+
+	"app/internal/llmapi"
 )
 
 // Panel desaturado (§49): una card por provider con las keys en
@@ -68,5 +70,33 @@ func TestAlertsHTMLSoloConFallos(t *testing.T) {
 	}
 	if !strings.Contains(html, `role="alert"`) {
 		t.Fatalf("falta role=alert: %s", html)
+	}
+}
+
+// Cards dinámicas (§58): agotado alerta, no-aplica y desconocido
+// sin lector no alertan; desconocido con lector curado sí.
+func TestReadingCardAlertas(t *testing.T) {
+	agotado := readingCard("Ollama Cloud", "principal", llmapi.ProviderQuotaReading{
+		Known: true, Exhausted: true, Value: "sin saldo", Source: "real · /api/balance"}, true)
+	if agotado.Level != "danger" || agotado.Alert == "" {
+		t.Fatalf("agotado debe alertar: %+v", agotado)
+	}
+	sinGo := readingCard("OpenCode Zen", "principal", llmapi.ProviderQuotaReading{
+		NotApplicable: true, Value: "sin Go", Source: "real · zen/go usage"}, true)
+	if sinGo.Level != "gray" || sinGo.Alert != "" {
+		t.Fatalf("no-aplica no debe alertar: %+v", sinGo)
+	}
+	desconocido := readingCard("Groq", "principal", llmapi.ProviderQuotaReading{
+		Source: "sin endpoint"}, false)
+	if desconocido.Alert != "" || desconocido.Level != "gray" {
+		t.Fatalf("desconocido sin lector no debe alertar: %+v", desconocido)
+	}
+	ilegible := readingCard("OpenRouter", "principal", llmapi.ProviderQuotaReading{
+		Source: "real · /key", Err: "openrouter cuota: HTTP 500"}, true)
+	if ilegible.Alert == "" || ilegible.Level != "danger" {
+		t.Fatalf("lector curado ilegible debe alertar: %+v", ilegible)
+	}
+	if got := platformDisplay("groq", ""); got != "Groq" {
+		t.Fatalf("platformDisplay groq = %q", got)
 	}
 }
