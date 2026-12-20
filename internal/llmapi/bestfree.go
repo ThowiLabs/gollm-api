@@ -65,8 +65,17 @@ func LikelyPaidRoute(m Model) bool {
 	case "tokenharbor", "openrouter", "numes", "naga":
 		return !strings.HasSuffix(id, ":free")
 	case "xkiro":
-		// XKiro marca free con :free y también con -free.
-		return !strings.HasSuffix(id, ":free") && !strings.HasSuffix(id, "-free")
+		// XKiro marca free con :free y también con -free, y
+		// hay free sin sufijo con precio 0 y acceso (§55).
+		if strings.HasSuffix(id, ":free") || strings.HasSuffix(id, "-free") {
+			return false
+		}
+		for _, m := range XKiroFreeSinSufijo {
+			if strings.EqualFold(m.ModelID, id) {
+				return false
+			}
+		}
+		return true
 	}
 	return false
 }

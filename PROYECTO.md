@@ -4139,3 +4139,61 @@ su veredicto visual, sin tocar routing ni datos.
 - Descarte automático: un 404 «modelo no encontrado» o 403 «sin acceso a este modelo» en un intento de chat deshabilita el modelo al momento (fila + fallback) y lo marca en settings `gollm_modelos_sin_acceso` con motivo y fecha. No descarta por saturación, key inválida ni «no endpoints found that support image input».
 - «Revisar modelos» clasifica con los metadatos reales del provider (kinds, modalidad, acceso, disponibilidad, modalidades de salida) más patrón de nombre: los no-chat salen marcados, sin preseleccionar y no importables. Propone «Limpieza propuesta»: deshabilitar habilitados ausentes/no usables y reactivar marcados sin acceso que vuelven a aparecer usables; el botón «Aplicar limpieza» (`POST /claves-api/keys/{id}/modelos/limpiar`) lo aplica sin borrar filas. Importar un marcado también lo reactiva y quita la marca.
 - Tests: `TestEnsureCatalogoVigente`, `TestIsModelNoAccess`, `TestModeloNoChat`, `TestUsableChatMetadata`.
+
+## 55. Errores distinguidos, routing con visión y providers vigentes
+
+- **Clasificador** (`internal/llmapi/clasificacion.go`): cada error de
+  intento se clasifica y el cliente recibe `error.clase` en español
+  (y `error.code` igual, salvo los históricos `provider_saturated` y
+  `quota_exceeded`), con su HTTP y su acción: `modelo_no_encontrado`
+  (404, descartar modelo de auto/picker + failover),
+  `sin_acceso_modelo` (403 «do not have access», descartar +
+  failover), `sin_vision_con_imagen` (400, failover a un modelo con
+  visión, sin descartar: el modelo sirve para texto), `saturado`
+  (503, reintentar misma key + failover, cooldown corto §47),
+  `key_invalida` (401, bench de la key 1 h + failover),
+  `cuota_agotada` (429, bench largo 12 h/Retry-After + failover; un
+  429 de cuota diaria ya no se confunde con saturación de relay),
+  `peticion_invalida` (400, aviso sin reintento) y `proveedor_error`
+  (502, failover). Si todos los intentos fallan por la misma clase,
+  esa es la respuesta, no un 502 genérico. El intento queda en
+  `requests` con prefijo `[clase] ` (saturado conserva su prefijo
+  histórico), así Uso/panel y el playground lo distinguen de un
+  vistazo; Messages conserva la clase en su envelope.
+- **Visión**: con imagen, `auto`, `auto:<provider>` y perfiles solo
+  prueban modelos con `supports_vision` y key utilizable; sin
+  ninguno, 400 `sin_vision_con_imagen` sin gastar cuota (antes la
+  visión era preferencia y la imagen caía en un modelo sin visión).
+  Modelo exacto sin visión con imagen: mismo error claro antes de
+  llamar al provider; si el mismo `model_id` vive en varios
+  providers y alguno tiene visión, solo se prueban esos. Si el
+  upstream rechaza la imagen pese a la marca, failover al siguiente
+  con visión sin descartar el modelo.
+- **Providers configurados** (auditoría 2026-12-19, solo
+  `GET /models` con las 13 keys guardadas, sin cuota de chat:
+  google 75, groq 11, naga 805, numes 321, tokenharbor 101,
+  xkiro 148 modelos listados): todo lo habilitado sigue presente
+  salvo Naga `meta/muse-ember-1.1:free` y
+  `nvidia/nemotron-3-ultra-550b-a55b:free`, ahora `out_of_stock` y
+  deshabilitados sin borrar (ember sigue disponible en XKiro).
+  Groq: chat vigente gpt-oss-120b/20b, qwen/qwen3.8-27b (visión,
+  text+image, 131072) y allam-2-7b; límites del plan Free
+  (10 rpm/100 rpd/8000 tpm/200000 tpd) y etiqueta «Groq free» en el
+  nombre visible. XKiro: 17 modelos con acceso real y precio 0 sin
+  sufijo `:free` (cohere command-a*/north/aya y sensenova) sembrados
+  con etiqueta «XKiro free», contexto de su /models y sin tratarlos
+  como ruta de pago en auto. TokenHarbor: contexto real de
+  mimo-v2.5:free (1048576) y deepseek-v4-flash:free (1000000).
+  Numes: solo un free, ya importado.
+- **Visión del catálogo**: gemma-4, nemotron omni/super-vl, qwen
+  vl/omni, muse-ember, glm-4.xv y demás familias con visión traían
+  `supports_vision=0` en casi todo el catálogo; se corrige por
+  familia en el arranque y en las semillas. «Revisar modelos» lee
+  ahora visión de `input_modalities`/`architecture`/`modality` y
+  free del precio 0 (todas las formas: prompt/completion,
+  input/output, `*_usd_per_1m`, meters de Naga), y reimportar
+  actualiza visión/contexto/límites de la fila existente.
+- Sin key no hay acceso que verificar en el resto de providers del
+  catálogo: quedan con la corrección de visión por familia y el
+  descarte automático §54 cuando una key los pruebe; el sync de
+  catálogo firmado sigue siendo manual en Datos.

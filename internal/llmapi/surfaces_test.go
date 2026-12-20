@@ -368,7 +368,7 @@ func TestMessagesTextToolAndModelMap(t *testing.T) {
 		`{"id":"x","model":"local","choices":[{"message":{"role":"assistant","content":"voy","tool_calls":[{"id":"toolu_1","type":"function","function":{"name":"get_weather","arguments":"{\"city\":\"CDMX\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":12,"completion_tokens":6}}`,
 		&captured)
 	defer upstream.Close()
-	model := Model{DBID: 1, Platform: "custom", ModelID: "local"}
+	model := Model{DBID: 1, Platform: "custom", ModelID: "local", Vision: true}
 	store := &fakeStore{models: []Model{model}, auto: []Model{model},
 		keys: map[int64][]Key{1: {customKey(1, upstream.URL)}}}
 	res := surfaceService(store).Messages(context.Background(), []byte(`{

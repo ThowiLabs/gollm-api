@@ -64,6 +64,87 @@ func isFreeModelID(id string) bool {
 	return strings.HasPrefix(lower, "free-") || strings.HasPrefix(lower, "free/") || lower == "free"
 }
 
+// upstreamVision: visión según metadatos reales del provider
+// (input_modalities / architecture / modality "text+image->text").
+// nil = el provider no dice nada; entonces manda el catálogo
+// conocido o la familia conocida (llmapi.ModeloConVisionConocida).
+func upstreamVision(up upstreamModel) *bool {
+	inputs := up.InputModalities
+	if up.Architecture != nil && len(inputs) == 0 {
+		inputs = up.Architecture.InputModalities
+	}
+	if len(inputs) > 0 {
+		vision := false
+		for _, in := range inputs {
+			if strings.EqualFold(in, "image") {
+				vision = true
+			}
+		}
+		return &vision
+	}
+	modality := strings.ToLower(up.Modality)
+	if up.Architecture != nil && modality == "" {
+		modality = strings.ToLower(up.Architecture.Modality)
+	}
+	if strings.Contains(modality, "image") {
+		vision := true
+		return &vision
+	}
+	if strings.Contains(modality, "->") {
+		vision := false
+		return &vision
+	}
+	return nil
+}
+
+// upstreamFree: precio 0 en cualquiera de las formas que usan
+// los providers (prompt/completion, input/output,
+// input_usd_per_1m…, o lista de meters de Naga). Así los free
+// sin sufijo :free (XKiro cohere/sensenova) salen etiquetados.
+func upstreamFree(up upstreamModel) bool {
+	if isFreeModelID(up.ID) {
+		return true
+	}
+	if len(up.Pricing) == 0 {
+		return false
+	}
+	var meters []struct {
+		Price json.RawMessage `json:"price"`
+	}
+	if json.Unmarshal(up.Pricing, &meters) == nil && len(meters) > 0 {
+		for _, m := range meters {
+			if !precioCero(m.Price) {
+				return false
+			}
+		}
+		return true
+	}
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(up.Pricing, &obj) != nil {
+		return false
+	}
+	seen := false
+	for _, key := range []string{"prompt", "completion", "input", "output",
+		"input_usd_per_1m", "output_usd_per_1m"} {
+		if raw, ok := obj[key]; ok {
+			seen = true
+			if !precioCero(raw) {
+				return false
+			}
+		}
+	}
+	return seen
+}
+
+func precioCero(raw json.RawMessage) bool {
+	s := strings.Trim(strings.TrimSpace(string(raw)), `"`)
+	if s == "" || s == "null" {
+		return false
+	}
+	v, err := strconv.ParseFloat(s, 64)
+	return err == nil && v == 0
+}
+
 type upstreamModel struct {
 	ID               string   `json:"id"`
 	ContextLength    int64    `json:"context_length"`
@@ -85,8 +166,9 @@ type upstreamModel struct {
 		InputModalities  []string `json:"input_modalities"`
 		OutputModalities []string `json:"output_modalities"`
 	} `json:"architecture"`
-	Embeddings bool  `json:"embeddings"`
-	Active     *bool `json:"active"`
+	Embeddings bool            `json:"embeddings"`
+	Active     *bool           `json:"active"`
+	Pricing    json.RawMessage `json:"pricing"`
 	Access     *struct {
 		Available *bool  `json:"available"`
 		Reason    string `json:"reason"`
@@ -401,7 +483,7 @@ func DiscoverModels(r *web.Request) *web.Response {
 			ctxLen = up.ContextWindow
 		}
 		usable, reason := usableChat(up)
-		d := discovered{ID: up.ID, DisplayName: up.ID, ContextWindow: ctxLen, Tools: true, Imported: imported[up.ID], Free: isFreeModelID(up.ID), Usable: usable, Reason: reason}
+		d := discovered{ID: up.ID, DisplayName: up.ID, ContextWindow: ctxLen, Tools: true, Imported: imported[up.ID], Free: upstreamFree(up), Usable: usable, Reason: reason, Vision: llmapi.ModeloConVisionConocida(up.ID)}
 		if known := matchKnown(catalog, up.ID); known != nil {
 			d.Known = true
 			d.KnownAs = known.ModelID
@@ -410,7 +492,12 @@ func DiscoverModels(r *web.Request) *web.Response {
 				d.ContextWindow = known.ContextWindow
 			}
 			d.RPM, d.RPD, d.TPM, d.TPD = known.RPM, known.RPD, known.TPM, known.TPD
-			d.Vision, d.Tools = known.Vision, known.Tools
+			d.Vision, d.Tools = known.Vision || d.Vision, known.Tools
+		}
+		if v := upstreamVision(up); v != nil {
+			// El provider manda sobre el catálogo: si dice
+			// text+image es visión aunque la fila diga 0.
+			d.Vision = *v
 		}
 		out = append(out, d)
 	}
@@ -647,9 +734,20 @@ func ImportModels(r *web.Request) *web.Response {
 		} else if err != nil {
 			return web.Fail(err)
 		} else {
+			// Reimportar actualiza visión/contexto/límites con
+			// los metadatos reales (§55), no solo el nombre.
 			if _, err := db.From(r).ExecContext(r, `
-				UPDATE models SET display_name = ?, context_window = ?, key_id = ?, enabled = 1
-				WHERE id = ?`, name, nullIfZero(m.ContextWindow), keyID, existingID); err != nil {
+				UPDATE models SET display_name = ?,
+					context_window = COALESCE(?, context_window),
+					supports_vision = ?, supports_tools = ?,
+					rpm_limit = COALESCE(?, rpm_limit),
+					rpd_limit = COALESCE(?, rpd_limit),
+					tpm_limit = COALESCE(?, tpm_limit),
+					tpd_limit = COALESCE(?, tpd_limit),
+					key_id = ?, enabled = 1
+				WHERE id = ?`, name, nullIfZero(m.ContextWindow), vision, tools,
+				nullIfZero(m.RPM), nullIfZero(m.RPD), nullIfZero(m.TPM), nullIfZero(m.TPD),
+				keyID, existingID); err != nil {
 				return web.Fail(err)
 			}
 			updated++

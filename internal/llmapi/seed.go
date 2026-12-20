@@ -34,9 +34,9 @@ var TokenHarborModels = []struct {
 	ContextWindow    int64
 }{
 	{"deepseek-v4.1-flash:free", "DeepSeek V4.1 Flash (TokenHarbor free)", 18, 4, 1048576},
-	{"deepseek-v4-flash:free", "DeepSeek V4 Flash (TokenHarbor free)", 20, 4, 1048576},
+	{"deepseek-v4-flash:free", "DeepSeek V4 Flash (TokenHarbor free)", 20, 4, 1000000},
 	{"mimo-v2.6-flash:free", "MiMo V2.6 Flash (TokenHarbor free)", 21, 4, 1048576},
-	{"mimo-v2.5:free", "MiMo V2.5 (TokenHarbor free)", 22, 5, 0},
+	{"mimo-v2.5:free", "MiMo V2.5 (TokenHarbor free)", 22, 5, 1048576},
 }
 
 // TokenHarborFreeModelsSetting is the settings row holding the last

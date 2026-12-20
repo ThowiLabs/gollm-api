@@ -402,6 +402,40 @@ func (s *Service) benchKey(ctx context.Context, model Model, keyID int64, status
 	s.Store.Cooldown(ctx, model.Platform, model.ModelID, keyID, until)
 }
 
+// benchKeyClase aplica el bench que toca por clase (§55):
+// key inválida 1 h, cuota 12 h (402) o Retry-After/1 h (429
+// de cuota diaria, nunca el cooldown corto de saturación),
+// el resto sin bench de key.
+func (s *Service) benchKeyClase(ctx context.Context, model Model, keyID int64, clase clasificacionError, status int, retryAfterSec int64) {
+	switch clase.Clase {
+	case ClaseKeyInvalida:
+		s.benchKey(ctx, model, keyID, 401, 0)
+	case ClaseCuota:
+		if status == 402 {
+			s.benchKey(ctx, model, keyID, 402, 0)
+			return
+		}
+		dur := time.Hour
+		if retryAfterSec > 0 {
+			dur = time.Duration(retryAfterSec) * time.Second
+			if dur < time.Hour {
+				dur = time.Hour
+			}
+			if dur > 24*time.Hour {
+				dur = 24 * time.Hour
+			}
+		}
+		until := s.now().Add(dur).UnixMilli()
+		if cs, ok := s.Store.(interface {
+			CooldownSource(ctx context.Context, platform, modelID string, keyID int64, untilMs int64, source string)
+		}); ok {
+			cs.CooldownSource(ctx, model.Platform, model.ModelID, keyID, until, "credit")
+			return
+		}
+		s.Store.Cooldown(ctx, model.Platform, model.ModelID, keyID, until)
+	}
+}
+
 func (s *Service) decrypt(k Key) (string, error) {
 	if s.Decrypt != nil {
 		return s.Decrypt(k.EncryptedKey, k.IV, k.AuthTag)
@@ -877,20 +911,28 @@ func (s *Service) chatOnce(ctx context.Context, raw []byte) Result {
 				"server_error", "no_key_available")}
 		}
 		if requestHasImages(raw) {
-			// Vision is a preference among key-holding models, not
-			// a hard filter into keyless ones: when no vision model
-			// has a key, auto still answers with the providers it
-			// does have (the catalog flag is not always right —
-			// TokenHarbor's :free models accept images in practice).
+			// Con imagen, auto/auto:<provider>/perfil solo prueba
+			// modelos con visión (§55): mandar la imagen a uno sin
+			// visión quemaba el intento y devolvía el error crudo
+			// del relay («no endpoints found that support image
+			// input»). Sin candidato con visión y key, error claro
+			// sin gastar cuota.
 			vision := candidates[:0:0]
 			for _, m := range candidates {
 				if m.Vision {
 					vision = append(vision, m)
 				}
 			}
-			if len(vision) > 0 {
-				candidates = vision
+			if len(vision) == 0 {
+				scope := "auto"
+				if profileName != "" {
+					scope = "auto:" + profileName
+				}
+				return Result{Status: 400, Body: ErrorBodyClase(
+					"la petición lleva imagen y ningún modelo con visión de "+scope+" tiene una API key utilizable; añade una key de un provider con visión o quita la imagen",
+					"invalid_request_error", ClaseSinVision, ClaseSinVision)}
 			}
+			candidates = vision
 		}
 		candidates = s.filterCandidates(ctx, candidates, raw)
 		// Sticky session: the model that served this
@@ -912,7 +954,7 @@ func (s *Service) chatOnce(ctx context.Context, raw []byte) Result {
 				return Result{Status: 500, Body: ErrorBody(err.Error(), "server_error", "store_error")}
 			}
 			if len(rows) == 0 {
-				return Result{Status: 404, Body: ErrorBody(fmt.Sprintf("el modelo %q no existe en el catálogo o está deshabilitado; revisa Modelos en el panel", req.Model), "invalid_request_error", "model_not_found")}
+				return Result{Status: 404, Body: ErrorBodyClase(fmt.Sprintf("el modelo %q no existe en el catálogo o está deshabilitado; revisa Modelos en el panel", req.Model), "invalid_request_error", ClaseModeloNoEncontrado, ClaseModeloNoEncontrado)}
 			}
 			candidates = rows
 		} else {
@@ -921,10 +963,29 @@ func (s *Service) chatOnce(ctx context.Context, raw []byte) Result {
 				return Result{Status: 500, Body: ErrorBody(err.Error(), "server_error", "store_error")}
 			}
 			if model == nil {
-				return Result{Status: 404, Body: ErrorBody(fmt.Sprintf("el modelo %q no existe en el catálogo o está deshabilitado; revisa Modelos en el panel", req.Model), "invalid_request_error", "model_not_found")}
+				return Result{Status: 404, Body: ErrorBodyClase(fmt.Sprintf("el modelo %q no existe en el catálogo o está deshabilitado; revisa Modelos en el panel", req.Model), "invalid_request_error", ClaseModeloNoEncontrado, ClaseModeloNoEncontrado)}
 			}
 			candidates = []Model{*model}
 		}
+	}
+	if !isAuto && requestHasImages(raw) {
+		// Modelo exacto con imagen (§55): si el mismo model_id
+		// vive en varios providers y alguno tiene visión, solo
+		// se prueban esos (failover dentro del grupo); si ninguno
+		// tiene visión, error claro sin gastar cuota en vez del
+		// rechazo crudo del provider. En auto ya filtró arriba.
+		vision := candidates[:0:0]
+		for _, m := range candidates {
+			if m.Vision {
+				vision = append(vision, m)
+			}
+		}
+		if len(vision) == 0 {
+			return Result{Status: 400, Body: ErrorBodyClase(
+				fmt.Sprintf("el modelo %q no tiene visión y la petición lleva imagen; elige un modelo con visión (ojo en el selector) o usa auto", req.Model),
+				"invalid_request_error", ClaseSinVision, ClaseSinVision)}
+		}
+		candidates = vision
 	}
 	if !isAuto && len(candidates) > 1 && !freshRoute(ctx) {
 		if stickyID, ok := stickyModel(raw, sessionID(ctx), stickyScope, s.now()); ok {
@@ -936,7 +997,9 @@ func (s *Service) chatOnce(ctx context.Context, raw []byte) Result {
 	}
 
 	var lastErr string
-	allSaturated := true // §47: todo fallo fue saturación transitoria
+	allSaturated := true        // §47: todo fallo fue saturación transitoria
+	clases := map[string]bool{} // §55: clases de los intentos fallidos
+	ultimaClase := ""
 	var trail []string
 	var allowanceNote string
 	allowanceCode := "tokenharbor_allowance_exhausted"
@@ -1102,6 +1165,10 @@ loop:
 				}
 				release()
 				lastErr = res.message
+				if res.clase != "" {
+					clases[res.clase] = true
+					ultimaClase = res.clase
+				}
 				if !res.saturated {
 					allSaturated = false
 				}
@@ -1134,9 +1201,17 @@ loop:
 		lastErr += "; además se saltó por cuota: " + quotaNote
 	}
 	if allSaturated && tried > 0 {
-		return Result{Status: 503, Body: ErrorBody("todos los proveedores están saturados (carga transitoria de otros usuarios, no es error de tu key): "+lastErr, "overloaded_error", "provider_saturated")}
+		return Result{Status: 503, Body: ErrorBodyClase("todos los proveedores están saturados (carga transitoria de otros usuarios, no es error de tu key): "+lastErr, "overloaded_error", "provider_saturated", ClaseSaturado)}
 	}
-	return Result{Status: 502, Body: ErrorBody("todos los proveedores fallaron: "+lastErr, "server_error", "upstream_error")}
+	if len(clases) == 1 && ultimaClase != "" {
+		// Todos los intentos fallaron por lo mismo: el cliente
+		// recibe esa clase con su HTTP, no un 502 genérico.
+		c := clasificacion(ultimaClase)
+		return Result{Status: c.HTTP, Body: ErrorBodyClase(
+			"["+c.Clase+"] ningún proveedor pudo servir la petición: "+lastErr,
+			c.Tipo, c.Codigo, c.Clase)}
+	}
+	return Result{Status: 502, Body: ErrorBodyClase("todos los proveedores fallaron: "+lastErr, "server_error", "upstream_error", ClaseProveedorError)}
 }
 
 type leaseStream struct {
@@ -1156,7 +1231,8 @@ type attemptResult struct {
 	stream       io.ReadCloser
 	finish       func(inputTokens, outputTokens int64, err error)
 	message      string
-	saturated    bool // saturación transitoria (§47), no error real
+	saturated    bool   // saturación transitoria (§47), no error real
+	clase        string // clase §55 del error, si lo hubo
 	inputTokens  int64
 	outputTokens int64
 }
@@ -1408,7 +1484,8 @@ func (s *Service) attempt(ctx context.Context, raw []byte, req chatRequest, mode
 				continue
 			}
 		}
-		saturated := isSaturation(status, msg)
+		clase := clasificarErrorProveedor(status, msg, requestHasImages(raw))
+		saturated := clase.Clase == ClaseSaturado
 		if saturated && retries429 < max429Retries {
 			// Saturación transitoria (§47: 429, 503/529 overloaded
 			// o rate limit/capacidad de un relay compartido):
@@ -1439,27 +1516,30 @@ func (s *Service) attempt(ctx context.Context, raw []byte, req chatRequest, mode
 			record("error", 0, 0, satMsg)
 			s.benchSaturation(ctx, model, key.ID,
 				parseRetryAfterSec(retryAfter, errBody, s.now()))
-			return attemptResult{status: 503, body: ErrorBody(satMsg, "overloaded_error", "provider_saturated"), message: satMsg, saturated: true}, true, false
+			return attemptResult{status: 503, body: ErrorBodyClase(satMsg, "overloaded_error", "provider_saturated", ClaseSaturado), message: satMsg, saturated: true, clase: ClaseSaturado}, true, false
 		}
 		if status >= 500 {
 			RecordModelFailure(model.DBID, penaltyPerFail, s.now())
 		}
-		record("error", 0, 0, msg)
-		// 404/403 de modelo: descarte automático de
-		// auto/picker con marca (§54), luego failover.
-		s.markSinAcceso(ctx, model, status, msg)
-		s.benchKey(ctx, model, key.ID, status,
-			parseRetryAfterSec(retryAfter, errBody, s.now()))
-		retryable := status == 429 || status == 401 || status == 403 ||
-			status == 402 || status == 408 || status >= 500 ||
-			classifyModelError(status, msg)
-		if !retryable {
-			if len(errBody) == 0 || !json.Valid(errBody) {
-				errBody = ErrorBody(msg, "invalid_request_error", "upstream_rejected")
-			}
-			return attemptResult{status: status, body: errBody, message: msg}, false, false
+		record("error", 0, 0, mensajeClase(clase.Clase, msg))
+		// Acción por clase (§55): modelo no encontrado / sin
+		// acceso se descarta de auto/picker con marca (§54);
+		// sin visión NO se descarta (sirve para texto) y solo
+		// hace failover; key inválida y cuota benchean la key.
+		if clase.Descartar {
+			s.markSinAcceso(ctx, model, status, msg)
 		}
-		return attemptResult{status: 502, body: ErrorBody(msg, "server_error", "upstream_error"), message: msg}, true, false
+		s.benchKeyClase(ctx, model, key.ID, clase, status,
+			parseRetryAfterSec(retryAfter, errBody, s.now()))
+		retryable := clase.Retryable || status == 408
+		if !retryable {
+			return attemptResult{status: clase.HTTP,
+				body:    ErrorBodyClase("["+clase.Clase+"] "+msg, clase.Tipo, clase.Codigo, clase.Clase),
+				message: msg, clase: clase.Clase}, false, false
+		}
+		return attemptResult{status: clase.HTTP,
+			body:    ErrorBodyClase("["+clase.Clase+"] "+msg, clase.Tipo, clase.Codigo, clase.Clase),
+			message: msg, clase: clase.Clase}, true, false
 	}
 
 	if req.Stream {

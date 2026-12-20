@@ -62,6 +62,8 @@ var DeadCatalogModels = []deadModel{
 	{"naga", "nvidia/nemotron-3.5-embed-8b:free", "embeddings, no chat"},
 	{"naga", "nvidia/nemotron-3.5-rerank-8b:free", "rerank, no chat"},
 	{"naga", "particle-ai/particle-1:free", "out_of_stock en Naga, sin operación chat"},
+	{"naga", "meta/muse-ember-1.1:free", "out_of_stock en Naga 2026-12-19 (en XKiro sigue disponible)"},
+	{"naga", "nvidia/nemotron-3-ultra-550b-a55b:free", "out_of_stock en Naga 2026-12-19"},
 	// XKiro: discontinued según su propio /models.
 	{"xkiro", "deepseek/deepseek-v4.1-flash-free", "discontinued en XKiro"},
 	{"xkiro", "z-ai/glm-5.3-flash-free", "discontinued en XKiro"},
@@ -69,10 +71,67 @@ var DeadCatalogModels = []deadModel{
 }
 
 // GroqCurrentModels: chat vigente en el /models real de Groq
-// que el catálogo no traía. qwen3.8-27b es el de visión.
+// (11 modelos, 4 de chat; el resto whisper/orpheus/prompt-guard/
+// safeguard no es chat). qwen3.8-27b es el de visión
+// (input text+image en /models). Límites del plan Free de Groq
+// verificados en su tabla de límites 2026-12-15: gpt-oss y
+// qwen3.8-27b 10 rpm / 100 rpd / 8000 tpm / 200000 tpd por
+// organización; allam-2-7b no figura en la tabla free, límites
+// desconocidos (NULL, no se inventan). Etiqueta «free» en el
+// nombre visible donde el plan free lo cubre.
 var GroqCurrentModels = []providerSeedModel{
-	{"groq", "qwen/qwen3.8-27b", "Qwen3.8 27B (Groq)", "Large", 39, 4, 0, 0, 0, 0, 131072, true, true},
+	{"groq", "openai/gpt-oss-120b", "GPT-OSS 120B (Groq free)", "Large", 45, 3, 10, 100, 8000, 200000, 131072, false, true},
+	{"groq", "openai/gpt-oss-20b", "GPT-OSS 20B (Groq free)", "Medium", 80, 2, 10, 100, 8000, 200000, 131072, false, true},
+	{"groq", "qwen/qwen3.8-27b", "Qwen3.8 27B (Groq free)", "Large", 39, 4, 10, 100, 8000, 200000, 131072, true, true},
 	{"groq", "allam-2-7b", "ALLaM 2 7B (Groq)", "Small", 120, 3, 0, 0, 0, 0, 4096, false, false},
+}
+
+// XKiroFreeSinSufijo: modelos con acceso real en el /models de
+// XKiro 2026-12-19 (access.available=true, precio 0) que no
+// llevan sufijo :free y por eso no estaban importados. Sin
+// etiqueta free en el id, el nombre visible la lleva y
+// LikelyPaidRoute los trata como free por precio conocido
+// (ver bestfree.go). Contexto del propio /models; visión por
+// nombre en los vision/aya-vision.
+var XKiroFreeSinSufijo = []providerSeedModel{
+	{"xkiro", "sensenova/sensenova-6.8-flash-lite", "SenseNova 6.8 Flash Lite (XKiro free)", "Medium", 70, 6, 0, 0, 0, 0, 262144, false, true},
+	{"xkiro", "cohere/command-a-plus", "Command A+ (XKiro free)", "Large", 45, 8, 0, 0, 0, 0, 436000, false, true},
+	{"xkiro", "cohere/north-mini-code", "North Mini Code (XKiro free)", "Medium", 60, 6, 0, 0, 0, 0, 256000, false, true},
+	{"xkiro", "cohere/command-a-reasoning", "Command A Reasoning (XKiro free)", "Large", 50, 10, 0, 0, 0, 0, 288768, false, true},
+	{"xkiro", "cohere/command-a-vision", "Command A Vision (XKiro free)", "Large", 55, 8, 0, 0, 0, 0, 128000, true, true},
+	{"xkiro", "cohere/command-a", "Command A (XKiro free)", "Large", 55, 8, 0, 0, 0, 0, 288000, false, true},
+	{"xkiro", "cohere/command-a-translate", "Command A Translate (XKiro free)", "Small", 110, 6, 0, 0, 0, 0, 8992, false, false},
+	{"xkiro", "cohere/north-small-translate", "North Small Translate (XKiro free)", "Small", 110, 6, 0, 0, 0, 0, 32768, false, false},
+	{"xkiro", "cohere/command-r-plus-08-2024", "Command R+ 08-2024 (XKiro free)", "Large", 75, 10, 0, 0, 0, 0, 128000, false, true},
+	{"xkiro", "cohere/command-r-08-2024", "Command R 08-2024 (XKiro free)", "Medium", 90, 8, 0, 0, 0, 0, 128000, false, true},
+	{"xkiro", "cohere/command-r7b-12-2024", "Command R7B 12-2024 (XKiro free)", "Small", 105, 5, 0, 0, 0, 0, 132000, false, true},
+	{"xkiro", "cohere/aya-expanse-32b", "Aya Expanse 32B (XKiro free)", "Medium", 85, 9, 0, 0, 0, 0, 128000, false, false},
+	{"xkiro", "cohere/aya-vision-32b", "Aya Vision 32B (XKiro free)", "Medium", 85, 9, 0, 0, 0, 0, 16384, true, false},
+	{"xkiro", "cohere/tiny-aya-global", "Tiny Aya Global (XKiro free)", "Small", 120, 5, 0, 0, 0, 0, 8192, false, false},
+	{"xkiro", "cohere/tiny-aya-earth", "Tiny Aya Earth (XKiro free)", "Small", 120, 5, 0, 0, 0, 0, 8192, false, false},
+	{"xkiro", "cohere/tiny-aya-fire", "Tiny Aya Fire (XKiro free)", "Small", 120, 5, 0, 0, 0, 0, 8192, false, false},
+	{"xkiro", "cohere/tiny-aya-water", "Tiny Aya Water (XKiro free)", "Small", 120, 5, 0, 0, 0, 0, 8192, false, false},
+}
+
+// ModeloConVisionConocida: familias con visión verificada por
+// metadatos de un provider (Naga input text+image para
+// gemma-4/nemotron-omni/super-vl/muse-ember) o por el propio
+// nombre (vl/omni/vision/glm-4.xv). El catálogo traía
+// supports_vision=0 en casi todas y auto con imagen las
+// saltaba o, peor, mandaba la imagen a un modelo sin visión.
+func ModeloConVisionConocida(modelID string) bool {
+	lower := strings.ToLower(modelID)
+	for _, needle := range []string{
+		"-vl", "/vl-", "omni", "vision", "gemma-4", "muse-ember",
+		"glm-4.6v", "glm-4.1v", "qwen3.6-27b", "qwen3.6-35b",
+		"llama-4-scout", "llama-4-maverick", "moondream",
+		"pixtral", "gemini-", "qwen3.8-27b",
+	} {
+		if strings.Contains(lower, needle) {
+			return true
+		}
+	}
+	return false
 }
 
 // ModeloNoChat clasifica por nombre un modelo que no es chat de
@@ -122,7 +181,8 @@ func EnsureCatalogoVigente(ctx context.Context, q Querier) (int, error) {
 		}
 	}
 	inserted := 0
-	for _, m := range GroqCurrentModels {
+	vigentes := append(append([]providerSeedModel{}, GroqCurrentModels...), XKiroFreeSinSufijo...)
+	for _, m := range vigentes {
 		var id int64
 		err := q.QueryRowContext(ctx,
 			"SELECT id FROM models WHERE platform = ? AND model_id = ? AND endpoint_scope = ''",
@@ -155,12 +215,23 @@ func EnsureCatalogoVigente(ctx context.Context, q Querier) (int, error) {
 		} else if err != nil {
 			return inserted, err
 		}
-		// Visión/contexto verificados en /models: rellenar sin
-		// pisar la decisión de deshabilitar del dueño.
+		// Metadatos verificados en /models/docs: nombre con
+		// etiqueta free, límites, contexto y visión se
+		// actualizan sin pisar enabled (decisión del dueño).
+		// Límites 0 = desconocidos: no se borra lo que hubiera.
 		if _, err := q.ExecContext(ctx, `
-			UPDATE models SET context_window = ?, supports_vision = ?
-			WHERE id = ? AND (context_window IS NULL OR context_window <= 0)`,
-			nullIfZero(m.ContextWindow), boolInt(m.Vision), id); err != nil {
+			UPDATE models SET display_name = ?,
+				context_window = COALESCE(?, context_window),
+				supports_vision = ?, supports_tools = ?,
+				rpm_limit = COALESCE(?, rpm_limit),
+				rpd_limit = COALESCE(?, rpd_limit),
+				tpm_limit = COALESCE(?, tpm_limit),
+				tpd_limit = COALESCE(?, tpd_limit)
+			WHERE id = ?`,
+			m.DisplayName, nullIfZero(m.ContextWindow),
+			boolInt(m.Vision), boolInt(m.Tools),
+			nullIfZero(m.RPM), nullIfZero(m.RPD),
+			nullIfZero(m.TPM), nullIfZero(m.TPD), id); err != nil {
 			return inserted, err
 		}
 		var fallbackID int64
@@ -177,6 +248,38 @@ func EnsureCatalogoVigente(ctx context.Context, q Querier) (int, error) {
 			return inserted, err
 		}
 		if err := EnsureModelInProfiles(ctx, q, id); err != nil {
+			return inserted, err
+		}
+	}
+	// Visión conocida por familia (§55) en todo el catálogo:
+	// gemma-4, nemotron omni/super-vl, qwen vl/omni, muse-ember,
+	// glm-4.xv… traían supports_vision=0 y auto con imagen no
+	// las elegía. Solo sube a 1; nunca baja una visión marcada.
+	for _, pattern := range []string{
+		"%-vl%", "%/vl-%", "%omni%", "%vision%", "%gemma-4%",
+		"%muse-ember%", "%glm-4.6v%", "%glm-4.1v%",
+		"%qwen3.6-27b%", "%qwen3.6-35b%", "%llama-4-scout%",
+		"%llama-4-maverick%", "%moondream%", "%pixtral%",
+		"%qwen3.8-27b%",
+	} {
+		if _, err := q.ExecContext(ctx,
+			"UPDATE models SET supports_vision = 1 WHERE lower(model_id) LIKE ?",
+			pattern); err != nil {
+			return inserted, err
+		}
+	}
+	// TokenHarbor: contexto real de su /models 2026-12-19
+	// (mimo-v2.5:free 1048576, deepseek-v4-flash:free 1000000).
+	for _, fix := range []struct {
+		modelID string
+		ctxWin  int64
+	}{
+		{"mimo-v2.5:free", 1048576},
+		{"deepseek-v4-flash:free", 1000000},
+	} {
+		if _, err := q.ExecContext(ctx,
+			"UPDATE models SET context_window = ? WHERE platform = 'tokenharbor' AND model_id = ?",
+			fix.ctxWin, fix.modelID); err != nil {
 			return inserted, err
 		}
 	}

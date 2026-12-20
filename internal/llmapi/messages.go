@@ -73,9 +73,17 @@ type anthropicTool struct {
 // AnthropicErrorBody is the Anthropic error envelope:
 // {"type":"error","error":{"type":...,"message":...}}.
 func AnthropicErrorBody(message, typ, code string) []byte {
+	return AnthropicErrorBodyClase(message, typ, code, "")
+}
+
+// AnthropicErrorBodyClase añade error.clase (§55).
+func AnthropicErrorBodyClase(message, typ, code, clase string) []byte {
 	errObj := map[string]any{"type": typ, "message": message}
 	if code != "" {
 		errObj["code"] = code
+	}
+	if clase != "" {
+		errObj["clase"] = clase
 	}
 	body, _ := json.Marshal(map[string]any{"type": "error", "error": errObj})
 	return body
@@ -109,11 +117,11 @@ func messagesError(status int, message, code string) Result {
 // toAnthropicError converts a chat-engine error Result (OpenAI
 // envelope) to the Anthropic envelope, keeping status and code.
 func toAnthropicError(result Result) Result {
-	message, code := openAIErrorParts(result.Body)
+	message, code, clase := openAIErrorPartsClase(result.Body)
 	if message == "" {
 		message = fmt.Sprintf("request failed with status %d", result.Status)
 	}
-	result.Body = AnthropicErrorBody(message, anthropicErrorType(result.Status), code)
+	result.Body = AnthropicErrorBodyClase(message, anthropicErrorType(result.Status), code, clase)
 	return result
 }
 

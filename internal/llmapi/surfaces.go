@@ -481,14 +481,22 @@ func StreamErrorMessage(payload string) (string, bool) {
 // openAIErrorParts extracts message/code from an OpenAI error body
 // produced by the chat engine.
 func openAIErrorParts(body []byte) (message, code string) {
+	message, code, _ = openAIErrorPartsClase(body)
+	return message, code
+}
+
+// openAIErrorPartsClase también extrae error.clase (§55) para
+// que Messages no pierda la clasificación del motor de chat.
+func openAIErrorPartsClase(body []byte) (message, code, clase string) {
 	var parsed struct {
 		Error struct {
 			Message string `json:"message"`
 			Code    string `json:"code"`
+			Clase   string `json:"clase"`
 		} `json:"error"`
 	}
 	if json.Unmarshal(body, &parsed) == nil && parsed.Error.Message != "" {
-		return parsed.Error.Message, parsed.Error.Code
+		return parsed.Error.Message, parsed.Error.Code, parsed.Error.Clase
 	}
-	return strings.TrimSpace(string(body)), ""
+	return strings.TrimSpace(string(body)), "", ""
 }

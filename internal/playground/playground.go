@@ -982,11 +982,16 @@ func errorMessage(body []byte, status int) string {
 		Error struct {
 			Message string `json:"message"`
 			Code    string `json:"code"`
+			Clase   string `json:"clase"`
 		} `json:"error"`
 	}
 	if json.Unmarshal(body, &parsed) == nil && parsed.Error.Message != "" {
-		// The engine's message already distinguishes exact-model
-		// no-key from auto-with-no-usable-key; show it as-is.
+		// La clase (§55) va delante para distinguir de un
+		// vistazo modelo muerto / sin visión / saturado / cuota.
+		if parsed.Error.Clase != "" &&
+			!strings.HasPrefix(parsed.Error.Message, "["+parsed.Error.Clase+"]") {
+			return "[" + parsed.Error.Clase + "] " + parsed.Error.Message
+		}
 		return parsed.Error.Message
 	}
 	return fmt.Sprintf("El proveedor devolvió HTTP %d sin detalle.", status)

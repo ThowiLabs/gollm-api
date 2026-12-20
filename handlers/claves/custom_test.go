@@ -201,3 +201,36 @@ func TestUsableChatMetadata(t *testing.T) {
 		t.Fatalf("normalize naga = %q", got)
 	}
 }
+
+// §55: visión y free desde metadatos reales del /models.
+func TestUpstreamVisionYFree(t *testing.T) {
+	vision := upstreamModel{ID: "qwen/qwen3.8-27b",
+		InputModalities: []string{"text", "image"}}
+	if v := upstreamVision(vision); v == nil || !*v {
+		t.Fatalf("visión upstream = %v", v)
+	}
+	texto := upstreamModel{ID: "openai/gpt-oss-120b",
+		InputModalities: []string{"text"}}
+	if v := upstreamVision(texto); v == nil || *v {
+		t.Fatalf("texto upstream = %v", v)
+	}
+	if v := upstreamVision(upstreamModel{ID: "x"}); v != nil {
+		t.Fatalf("sin metadatos debería ser nil, no %v", *v)
+	}
+	free := []upstreamModel{
+		{ID: "cohere/command-a", Pricing: []byte(`{"currency":"USD","input":0,"output":0}`)},
+		{ID: "deepseek-v4-flash:free"},
+		{ID: "google/gemma-4-31b-it:free", Pricing: []byte(`[{"meter":"input_token","price":"0"}]`)},
+		{ID: "mimo-v2.5:free", Pricing: []byte(`{"input_usd_per_1m":0,"output_usd_per_1m":0}`)},
+	}
+	for _, up := range free {
+		if !upstreamFree(up) {
+			t.Errorf("%s debería ser free", up.ID)
+		}
+	}
+	pago := upstreamModel{ID: "qwen/qwen3.8-27b",
+		Pricing: []byte(`{"prompt":"0.0000008","completion":"0.000004"}`)}
+	if upstreamFree(pago) {
+		t.Error("qwen en Groq tiene precio de lista; free es por plan, no por precio 0")
+	}
+}

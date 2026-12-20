@@ -90,7 +90,8 @@ func isModelNoAccess(status int, message string) bool {
 // markSinAcceso descarta el modelo si el store lo soporta
 // (DBStore sí; los fakes de test pueden no implementarlo).
 func (s *Service) markSinAcceso(ctx context.Context, model Model, status int, message string) {
-	if !isModelNoAccess(status, message) {
+	if !isModelNoAccess(status, message) &&
+		!clasificarErrorProveedor(status, message, false).Descartar {
 		return
 	}
 	if ms, ok := s.Store.(interface {

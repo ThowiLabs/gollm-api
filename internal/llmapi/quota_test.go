@@ -170,14 +170,15 @@ func TestDailyWindowAndEstimate(t *testing.T) {
 // playground answered "No hay API key habilitada para este
 // modelo" because the vision filter kept only keyless vision
 // models and dropped TokenHarbor. Auto must only walk providers
-// with a usable key; vision is a preference among those.
+// with a usable key; desde §55 con imagen solo modelos con
+// visión entre esos.
 func TestAutoOnlyUsableKeyProvidersWithImage(t *testing.T) {
 	var hits []string
 	upstream := okUpstream(t, &hits)
 	defer upstream.Close()
 	visionNoKey := Model{DBID: 1, Platform: "google", ModelID: "gemini-x", Vision: true}
 	favNoKey := Model{DBID: 2, Platform: "groq", ModelID: "groq-x"}
-	th := Model{DBID: 3, Platform: "tokenharbor", ModelID: "deepseek:free"}
+	th := Model{DBID: 3, Platform: "tokenharbor", ModelID: "deepseek:free", Vision: true}
 	corrupt := Key{ID: 1, Platform: "tokenharbor", EncryptedKey: "corrupt", BaseURL: &upstream.URL}
 	good := Key{ID: 2, Platform: "tokenharbor", EncryptedKey: "thk-good", BaseURL: &upstream.URL}
 	store := &fakeStore{

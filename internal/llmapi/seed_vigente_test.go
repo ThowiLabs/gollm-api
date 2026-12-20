@@ -34,7 +34,10 @@ func TestEnsureCatalogoVigente(t *testing.T) {
 			('groq','meta-llama/llama-4-scout-17b-16e-instruct','Llama 4 Scout',1),
 			('naga','google/gemini-3.8-flash-lite-tts:free','TTS',1),
 			('xkiro','deepseek/deepseek-v4.1-flash-free','DeepSeek',1),
-			('tokenharbor','deepseek-v4.1-flash:free','DeepSeek TH',1)`,
+			('tokenharbor','deepseek-v4.1-flash:free','DeepSeek TH',1),
+		('naga','google/gemma-4-31b-it:free','Gemma Naga',1),
+		('xkiro','qwen/qwen3-vl-plus:free','Qwen VL',1),
+		('naga','meta/muse-ember-1.1:free','Ember Naga',1)`,
 		`INSERT INTO fallback_config (model_db_id,priority,enabled) SELECT id,id,1 FROM models`,
 	}
 	for _, s := range stmts {
@@ -47,8 +50,9 @@ func TestEnsureCatalogoVigente(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if inserted != len(GroqCurrentModels) {
-		t.Fatalf("insertó %d, quiero %d", inserted, len(GroqCurrentModels))
+	if inserted != len(GroqCurrentModels)+len(XKiroFreeSinSufijo) {
+		t.Fatalf("insertó %d, quiero %d", inserted,
+			len(GroqCurrentModels)+len(XKiroFreeSinSufijo))
 	}
 	again, err := EnsureCatalogoVigente(ctx, db)
 	if err != nil || again != 0 {
@@ -75,6 +79,42 @@ func TestEnsureCatalogoVigente(t *testing.T) {
 	if err := db.QueryRow(`SELECT supports_vision, context_window FROM models
 		WHERE platform='groq' AND model_id='qwen/qwen3.8-27b'`).Scan(&vision, &ctxWin); err != nil || vision != 1 || ctxWin != 131072 {
 		t.Fatalf("groq visión=%d ctx=%d err=%v", vision, ctxWin, err)
+	}
+	// §55: límites free de Groq y etiqueta free en el nombre.
+	var display string
+	var rpm, rpd, tpm int64
+	if err := db.QueryRow(`SELECT display_name, rpm_limit, rpd_limit, tpm_limit FROM models
+		WHERE platform='groq' AND model_id='openai/gpt-oss-120b'`).
+		Scan(&display, &rpm, &rpd, &tpm); err != nil ||
+		display != "GPT-OSS 120B (Groq free)" || rpm != 10 || rpd != 100 || tpm != 8000 {
+		t.Fatalf("groq free %q %d/%d/%d err=%v", display, rpm, rpd, tpm, err)
+	}
+	// Visión por familia y out_of_stock fuera.
+	for modelID, wantVision := range map[string]int{
+		"google/gemma-4-31b-it:free": 1,
+		"qwen/qwen3-vl-plus:free":    1,
+	} {
+		if err := db.QueryRow(
+			"SELECT supports_vision FROM models WHERE model_id = ?", modelID).
+			Scan(&vision); err != nil || vision != wantVision {
+			t.Fatalf("%s visión=%d err=%v", modelID, vision, err)
+		}
+	}
+	var emberEnabled int
+	if err := db.QueryRow(`SELECT enabled FROM models
+		WHERE platform='naga' AND model_id='meta/muse-ember-1.1:free'`).
+		Scan(&emberEnabled); err != nil || emberEnabled != 0 {
+		t.Fatalf("ember naga out_of_stock enabled=%d err=%v", emberEnabled, err)
+	}
+	// XKiro free sin sufijo sembrado y no tratado como pago.
+	var xkiroFree int
+	if err := db.QueryRow(`SELECT count(*) FROM models
+		WHERE platform='xkiro' AND display_name LIKE '%(XKiro free)'`).
+		Scan(&xkiroFree); err != nil || xkiroFree != len(XKiroFreeSinSufijo) {
+		t.Fatalf("xkiro free=%d err=%v", xkiroFree, err)
+	}
+	if LikelyPaidRoute(Model{Platform: "xkiro", ModelID: "cohere/command-a"}) {
+		t.Fatal("cohere/command-a en XKiro es free, no ruta de pago")
 	}
 }
 

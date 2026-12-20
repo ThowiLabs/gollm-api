@@ -44,7 +44,9 @@ func TestAuthFailureBenchesKey(t *testing.T) {
 	store := &fakeStore{models: []Model{model},
 		keys: map[int64][]Key{1: {customKey(1, upstream.URL)}}}
 	res := testService(store).Chat(context.Background(), []byte(`{"model":"m","messages":[]}`))
-	if res.Status != 502 || store.cooldowns != 1 {
+	// §55: key inválida se devuelve como 401 key_invalida, no 502.
+	if res.Status != 401 || store.cooldowns != 1 ||
+		!strings.Contains(string(res.Body), ClaseKeyInvalida) {
 		t.Fatalf("status %d cooldowns %d body %s", res.Status, store.cooldowns, res.Body)
 	}
 	if !strings.Contains(string(res.Body), `"param":null`) {
