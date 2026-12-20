@@ -129,10 +129,15 @@ func classify(k keyRow) (bucket, reason string) {
 		// Saturación transitoria o sondeo interrumpido (§47):
 		// no es una key rota, queda sin confirmar.
 		return "sinProbar", "saturado"
+	case k.Status == "healthy":
+		// Un diagnóstico transitorio conserva el estado sano previo.
+		return "bien", ""
+	case llmapi.IsTransientHealthError(k.LastHealthError):
+		// Timeout/red (también filas legacy en error): no es una
+		// key rota ni alerta roja hasta repetirse.
+		return "sinProbar", "red inestable"
 	case k.Status == "error":
 		return "mal", "error"
-	case k.Status == "healthy":
-		return "bien", ""
 	default:
 		return "sinProbar", "sin probar"
 	}
@@ -594,9 +599,10 @@ func Probe(r *web.Request) *web.Response {
 	var key llmapi.Key
 	var baseURL sql.NullString
 	err = db.From(r).QueryRowContext(r, `
-		SELECT id, platform, label, encrypted_key, iv, auth_tag, base_url
+		SELECT id, platform, label, encrypted_key, iv, auth_tag, base_url,
+		       COALESCE(status, 'unknown')
 		FROM api_keys WHERE id = ?`, id).
-		Scan(&key.ID, &key.Platform, &key.Label, &key.EncryptedKey, &key.IV, &key.AuthTag, &baseURL)
+		Scan(&key.ID, &key.Platform, &key.Label, &key.EncryptedKey, &key.IV, &key.AuthTag, &baseURL, &key.Status)
 	if err == sql.ErrNoRows {
 		return jsonError(http.StatusNotFound, "Esa clave ya no existe.")
 	}
@@ -607,50 +613,17 @@ func Probe(r *web.Request) *web.Response {
 		key.BaseURL = &baseURL.String
 	}
 	verdict := llmapi.DBService().ProbeKey(r, key)
-	if verdict.Saturated {
-		// Saturación (§47): no degrada la key a error; conserva
-		// su estado y solo anota el diagnóstico transitorio.
-		_, err = db.From(r).ExecContext(r, `
-			UPDATE api_keys SET last_health_error = ?,
-				last_checked_at = datetime('now')
-			WHERE id = ? AND status NOT IN ('error')`, verdict.Error, id)
-		if err == nil {
-			_, err = db.From(r).ExecContext(r, `
-				UPDATE api_keys SET status = 'unknown', last_health_error = ?,
-					last_checked_at = datetime('now')
-				WHERE id = ? AND status = 'error'`, verdict.Error, id)
-		}
-		if err != nil {
-			return web.Fail(err)
-		}
-		return web.JSON(map[string]any{"ok": true, "id": id, "status": "saturado", "error": verdict.Error})
-	}
-	var healthError any
-	if verdict.Error != "" {
-		healthError = verdict.Error
-	}
-	switch verdict.Status {
-	case "healthy":
-		_, err = db.From(r).ExecContext(r, `
-			UPDATE api_keys SET status = 'healthy', last_health_error = NULL,
-				last_checked_at = datetime('now'), last_healthy_at = datetime('now'),
-				verification_basis = COALESCE(verification_basis, 'models_only')
-			WHERE id = ?`, id)
-	case "invalid":
-		_, err = db.From(r).ExecContext(r, `
-			UPDATE api_keys SET status = 'invalid', last_health_error = ?,
-				last_checked_at = datetime('now'), verification_basis = NULL
-			WHERE id = ?`, healthError, id)
-	default:
-		_, err = db.From(r).ExecContext(r, `
-			UPDATE api_keys SET status = 'error', last_health_error = ?,
-				last_checked_at = datetime('now')
-			WHERE id = ?`, healthError, id)
-	}
+	// Saturación y red/timeout transitorio conservan el estado;
+	// solo fallos seguidos o 401/403 degradan a error/invalid.
+	effective, err := llmapi.PersistProbeResult(r, db.From(r), key, verdict)
 	if err != nil {
 		return web.Fail(err)
 	}
-	return web.JSON(map[string]any{"ok": true, "id": id, "status": verdict.Status, "error": verdict.Error})
+	message := verdict.Error
+	if effective == "error" && verdict.Transient {
+		message = "transitorio repetido: la red o el proveedor no responden tras varios intentos; " + message
+	}
+	return web.JSON(map[string]any{"ok": true, "id": id, "status": effective, "error": message})
 }
 
 // ToggleProvider activa/desactiva un provider entero para auto

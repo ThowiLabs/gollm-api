@@ -12,8 +12,9 @@ import (
 // Key health probe (block 2), status vocabulary from the
 // original's services/health.ts: a provider answer that accepts
 // the key is 'healthy', a confirmed rejection (401/403) is
-// 'invalid', anything inconclusive (network, 5xx) is 'error'
-// with the diagnostic in last_health_error. Saturation
+// 'invalid', anything inconclusive (network, 5xx) is transient:
+// it retries with backoff and preserves the prior status until
+// repeated failures. Saturation
 // (429/503 overloaded, §47) is flagged Saturated and never
 // degrades a working key to 'error'. The probe is the
 // cheapest authenticated call per platform: GET {base}/models for
@@ -31,10 +32,24 @@ type ProbeResult struct {
 	// la key: quien persiste conserva el estado anterior y solo
 	// anota el diagnóstico, nunca degrada a error/invalid.
 	Saturated bool
+	// Transient: timeout/red/5xx. Quien persiste conserva el
+	// estado anterior y solo degrada tras fallos seguidos.
+	Transient bool
+	Attempts  int
 }
 
-// ProbeKey checks one stored key. It never returns the clear key.
+// ProbeKey checks one stored key, retrying transient network
+// failures with backoff. It never returns the clear key.
 func (s *Service) ProbeKey(ctx context.Context, key Key) ProbeResult {
+	result, attempts := retryTransient(ctx, func() (ProbeResult, bool) {
+		r := s.probeKeyOnce(ctx, key)
+		return r, r.Transient
+	})
+	result.Attempts = attempts
+	return result
+}
+
+func (s *Service) probeKeyOnce(ctx context.Context, key Key) ProbeResult {
 	ctx = s.withEgressFor(ctx, nil, &key)
 	plain, err := s.decrypt(key)
 	if err != nil || plain == "" {
@@ -51,6 +66,9 @@ func (s *Service) ProbeKey(ctx context.Context, key Key) ProbeResult {
 			if strings.Contains(errText, "rechazó la clave") {
 				return ProbeResult{Status: "invalid", Error: errText}
 			}
+			if IsTransientErrorText(errText) {
+				return ProbeResult{Status: "error", Transient: true, Error: transientMessage(errText)}
+			}
 			return ProbeResult{Status: "error", Error: errText}
 		}
 		return ProbeResult{Status: "healthy"}
@@ -63,13 +81,16 @@ func (s *Service) ProbeKey(ctx context.Context, key Key) ProbeResult {
 		if strings.Contains(status.Err, "401") || strings.Contains(status.Err, "403") {
 			return ProbeResult{Status: "invalid", Error: status.Err}
 		}
+		if status.Transient || IsTransientErrorText(status.Err) {
+			return ProbeResult{Status: "error", Transient: true, Error: transientMessage(status.Err)}
+		}
 		return ProbeResult{Status: "error", Error: status.Err}
 	}
 	if IsSearchPlatform(key.Platform) {
-		return s.probeSearchKey(ctx, key, plain)
+		return classifyTransientProbe(s.probeSearchKey(ctx, key, plain))
 	}
 	if result, handled := s.probeDecisionKey(ctx, key, plain); handled {
-		return result
+		return classifyTransientProbe(result)
 	}
 	platform, ok := Platforms[key.Platform]
 	if !ok {
@@ -90,7 +111,8 @@ func (s *Service) ProbeKey(ctx context.Context, key Key) ProbeResult {
 		req.Header.Set("Authorization", "Bearer "+plain)
 		resp, err := s.clientCtx(ctx).Do(req)
 		if err != nil {
-			return ProbeResult{Status: "error", Error: "sin respuesta del proveedor: " + err.Error()}
+			return ProbeResult{Status: "error", Transient: true,
+				Error: transientMessage("sin respuesta del proveedor: " + err.Error())}
 		}
 		defer resp.Body.Close()
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
@@ -100,6 +122,10 @@ func (s *Service) ProbeKey(ctx context.Context, key Key) ProbeResult {
 		case resp.StatusCode == 401 || resp.StatusCode == 403:
 			return ProbeResult{Status: "invalid", Error: fmt.Sprintf("HTTP %d", resp.StatusCode)}
 		default:
+			if IsTransientHTTPStatus(resp.StatusCode) {
+				return ProbeResult{Status: "error", Transient: true,
+					Error: transientMessage(fmt.Sprintf("HTTP %d", resp.StatusCode))}
+			}
 			return ProbeResult{Status: "error", Error: fmt.Sprintf("HTTP %d", resp.StatusCode)}
 		}
 	}
@@ -139,7 +165,8 @@ func (s *Service) ProbeKey(ctx context.Context, key Key) ProbeResult {
 	}
 	resp, err := s.clientCtx(ctx).Do(req)
 	if err != nil {
-		return ProbeResult{Status: "error", Error: "sin respuesta del proveedor: " + err.Error()}
+		return ProbeResult{Status: "error", Transient: true,
+			Error: transientMessage("sin respuesta del proveedor: " + err.Error())}
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
@@ -152,6 +179,19 @@ func (s *Service) ProbeKey(ctx context.Context, key Key) ProbeResult {
 		return ProbeResult{Status: "error", Saturated: true,
 			Error: saturationMessage(fmt.Sprintf("HTTP %d: %s", resp.StatusCode, upstreamMessage(body, resp.StatusCode)))}
 	default:
-		return ProbeResult{Status: "error", Error: fmt.Sprintf("HTTP %d: %s", resp.StatusCode, upstreamMessage(body, resp.StatusCode))}
+		msg := fmt.Sprintf("HTTP %d: %s", resp.StatusCode, upstreamMessage(body, resp.StatusCode))
+		if IsTransientHTTPStatus(resp.StatusCode) || IsTransientErrorText(msg) {
+			return ProbeResult{Status: "error", Transient: true, Error: transientMessage(msg)}
+		}
+		return ProbeResult{Status: "error", Error: msg}
 	}
+}
+
+func classifyTransientProbe(result ProbeResult) ProbeResult {
+	if result.Status == "error" && !result.Saturated &&
+		IsTransientErrorText(result.Error) && !IsAuthErrorText(result.Error) {
+		result.Transient = true
+		result.Error = transientMessage(result.Error)
+	}
+	return result
 }

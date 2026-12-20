@@ -361,9 +361,12 @@ func (k *NumesKeyInfo) Blocked(modelID string) (bool, string) {
 }
 
 type quotaCacheEntry struct {
-	body []byte
-	err  string
-	at   time.Time
+	body      []byte
+	err       string
+	at        time.Time
+	transient bool
+	authError bool
+	failures  int
 }
 
 var quotaCache = struct {
@@ -413,13 +416,16 @@ func (s *Service) fetchQuotaJSONOpts(ctx context.Context, platform, url string, 
 	}
 	quotaCache.Unlock()
 
-	entry := quotaCacheEntry{at: now}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		entry.err = err.Error()
-	} else {
+	scope := quotaFailureScope(platform, key.ID, url)
+	fetchOnce := func() quotaCacheEntry {
+		entry := quotaCacheEntry{at: now}
+		attemptCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		req, err := http.NewRequestWithContext(attemptCtx, http.MethodGet, url, nil)
+		if err != nil {
+			entry.err = err.Error()
+			return entry
+		}
 		if authHeader != "" {
 			req.Header.Set(authHeader, plain)
 		} else {
@@ -431,19 +437,37 @@ func (s *Service) fetchQuotaJSONOpts(ctx context.Context, platform, url string, 
 			// Cloudflare responde 403/1010 a lecturas solo-key.
 			req.Header.Set("User-Agent", "cli")
 		}
-		resp, err := s.clientCtx(ctx).Do(req)
+		resp, err := s.clientCtx(attemptCtx).Do(req)
 		if err != nil {
 			entry.err = platform + " no responde: " + err.Error()
-		} else {
-			body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-			resp.Body.Close()
-			if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-				entry.err = fmt.Sprintf("%s cuota: HTTP %d %s",
-					platform, resp.StatusCode, upstreamMessage(body, resp.StatusCode))
-			} else {
-				entry.body = body
-			}
+			return entry
 		}
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		resp.Body.Close()
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			entry.err = fmt.Sprintf("%s cuota: HTTP %d %s",
+				platform, resp.StatusCode, upstreamMessage(body, resp.StatusCode))
+		} else {
+			entry.body = body
+		}
+		return entry
+	}
+	entry, _ := retryTransient(ctx, func() (quotaCacheEntry, bool) {
+		e := fetchOnce()
+		return e, e.err != "" && IsTransientErrorText(e.err) &&
+			!IsAuthErrorText(e.err) && ctx.Err() == nil
+	})
+	if entry.err != "" {
+		entry.authError = IsAuthErrorText(entry.err)
+		entry.transient = IsTransientErrorText(entry.err) && !entry.authError
+		if entry.transient {
+			entry.err = transientMessage(entry.err)
+			entry.failures = RecordQuotaTransientFailure(scope)
+		} else {
+			ResetQuotaTransientFailure(scope)
+		}
+	} else {
+		ResetQuotaTransientFailure(scope)
 	}
 	quotaCache.Lock()
 	quotaCache.entries[cacheKey] = entry

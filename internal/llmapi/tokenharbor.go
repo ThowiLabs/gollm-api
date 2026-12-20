@@ -102,12 +102,20 @@ type AllowanceStatus struct {
 	Allowance *TokenHarborAllowance
 	FetchedAt time.Time
 	Err       string
+	// Transient/AuthError/Failures: una lectura fallida por red no
+	// es cupo agotado ni alerta roja hasta repetirse; 401/403 sí.
+	Transient bool
+	AuthError bool
+	Failures  int
 }
 
 type allowanceCacheEntry struct {
 	allowance *TokenHarborAllowance
 	err       string
 	at        time.Time
+	transient bool
+	authError bool
+	failures  int
 }
 
 // allowanceCache is process-wide because a Service is built per
@@ -147,21 +155,44 @@ func (s *Service) TokenHarborAllowanceFor(ctx context.Context, key Key) Allowanc
 	if entry, ok := allowanceCache.entries[cacheKey]; ok && now.Sub(entry.at) < allowanceCacheTTL {
 		allowanceCache.Unlock()
 		status.Allowance, status.Err, status.FetchedAt = entry.allowance, entry.err, entry.at
+		status.Transient, status.AuthError, status.Failures = entry.transient, entry.authError, entry.failures
 		return status
 	}
 	allowanceCache.Unlock()
 
-	allowance, fetchErr := s.fetchAllowance(ctx, url, plain)
+	scope := quotaFailureScope("tokenharbor", key.ID, url)
+	type fetchResult struct {
+		allowance *TokenHarborAllowance
+		err       error
+	}
+	fetched, _ := retryTransient(ctx, func() (fetchResult, bool) {
+		allowance, fetchErr := s.fetchAllowance(ctx, url, plain)
+		return fetchResult{allowance, fetchErr},
+			fetchErr != nil && IsTransientErrorText(fetchErr.Error()) &&
+				!IsAuthErrorText(fetchErr.Error()) && ctx.Err() == nil
+	})
+	allowance, fetchErr := fetched.allowance, fetched.err
 	entry := allowanceCacheEntry{allowance: allowance, at: now}
 	if fetchErr != nil {
 		entry.err = fetchErr.Error()
 		entry.allowance = nil
+		entry.authError = IsAuthErrorText(entry.err)
+		entry.transient = IsTransientErrorText(entry.err) && !entry.authError
+		if entry.transient {
+			entry.err = transientMessage(entry.err)
+			entry.failures = RecordQuotaTransientFailure(scope)
+		} else {
+			ResetQuotaTransientFailure(scope)
+		}
+	} else {
+		ResetQuotaTransientFailure(scope)
 	}
 	allowanceCache.Lock()
 	allowanceCache.entries[cacheKey] = entry
 	allowanceCache.Unlock()
 
 	status.Allowance, status.Err, status.FetchedAt = entry.allowance, entry.err, entry.at
+	status.Transient, status.AuthError, status.Failures = entry.transient, entry.authError, entry.failures
 	return status
 }
 

@@ -71,6 +71,9 @@ type ProviderQuotaReading struct {
 	Source        string // etiqueta de fuente: real, headers, sonda...
 	ResetAt       time.Time
 	Err           string // lectura fallida: desconocido, no bloquea
+	Transient     bool   // fallo de red/timeout: no es agotado ni alerta inmediata
+	AuthError     bool   // 401/403 real
+	Failures      int    // lecturas transitorias seguidas
 }
 
 // BlockedFor aplica la lectura a un modelo concreto.
@@ -133,6 +136,16 @@ func CuratedQuotaPlatform(platform string) bool {
 // genérica one-api/new-api (solo con probe=true, desde el Panel;
 // el router pasa probe=false y usa solo lo ya cacheado).
 func (s *Service) ProviderQuotaFor(ctx context.Context, key Key, probe bool) ProviderQuotaReading {
+	reading := s.providerQuotaForOnce(ctx, key, probe)
+	if !reading.Known && reading.Err != "" {
+		reading.AuthError = IsAuthErrorText(reading.Err)
+		reading.Transient = IsTransientErrorText(reading.Err) && !reading.AuthError
+		reading.Failures = QuotaFailuresFor(key.Platform, key.ID)
+	}
+	return reading
+}
+
+func (s *Service) providerQuotaForOnce(ctx context.Context, key Key, probe bool) ProviderQuotaReading {
 	switch key.Platform {
 	case "openrouter":
 		return s.openRouterQuota(ctx, key)
@@ -166,7 +179,9 @@ func (s *Service) ProviderQuotaFor(ctx context.Context, key Key, probe bool) Pro
 }
 
 func unknownReading(source, errText string) ProviderQuotaReading {
-	return ProviderQuotaReading{Source: source, Err: errText, Value: "sin datos"}
+	return ProviderQuotaReading{Source: source, Err: errText, Value: "sin datos",
+		Transient: IsTransientErrorText(errText) && !IsAuthErrorText(errText),
+		AuthError: IsAuthErrorText(errText)}
 }
 
 // --- OpenRouter: GET /api/v1/key (misma forma que Numes) ---

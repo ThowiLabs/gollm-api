@@ -85,7 +85,6 @@ func RunHealthTick(ctx context.Context, pool *sql.DB) {
 	// Naga…) como error en cada tick (§47). Sin DecisionStore,
 	// probeCustomKey no aplica y manda el sondeo GET /models.
 	svc := &Service{Store: struct{ Store }{DBStore{}}}
-	now := time.Now().UTC().Format("2006-01-02 15:04:05")
 	for _, key := range keys {
 		// A probe must never take the server down: the custom
 		// probe path reads catalog rows through db.From, which
@@ -94,33 +93,13 @@ func RunHealthTick(ctx context.Context, pool *sql.DB) {
 			defer func() {
 				if r := recover(); r != nil {
 					slog.Warn("health probe panicked", "key", key.ID, "platform", key.Platform, "panic", r)
-					result = ProbeResult{Status: "error", Error: "sondeo de salud interrumpido"}
+					result = ProbeResult{Status: "error", Transient: true, Error: transientMessage("sondeo de salud interrumpido")}
 				}
 			}()
 			return svc.ProbeKey(ctx, key)
 		}()
-		var healthyAt, basis any
-		if result.Status == "healthy" {
-			healthyAt = now
-			basis = "models_only"
-		}
-		status := result.Status
-		if result.Saturated || result.Error == "sondeo de salud interrumpido" {
-			// Saturación o sondeo interrumpido (§47): no es error
-			// de la key; se conserva el estado anterior (una key
-			// sana sigue sana) y solo se anota el diagnóstico.
-			status = key.Status
-			if status == "" || status == "error" {
-				// Un 'error' previo pudo ser esta misma saturación
-				// o el sondeo interrumpido: queda sin confirmar.
-				status = "unknown"
-			}
-		}
-		_, _ = pool.ExecContext(ctx,
-			`UPDATE api_keys SET status = ?, last_checked_at = ?,
-			 last_healthy_at = COALESCE(?, last_healthy_at),
-			 last_health_error = ?, verification_basis = COALESCE(?, verification_basis)
-			 WHERE id = ?`,
-			status, now, healthyAt, result.Error, basis, key.ID)
+		// Saturación y red/timeout transitorio conservan el estado
+		// anterior; solo fallos seguidos o 401/403 degradan.
+		_, _ = PersistProbeResult(ctx, pool, key, result)
 	}
 }

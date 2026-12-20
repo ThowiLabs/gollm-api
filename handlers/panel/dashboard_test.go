@@ -96,6 +96,27 @@ func TestReadingCardAlertas(t *testing.T) {
 	if ilegible.Alert == "" || ilegible.Level != "danger" {
 		t.Fatalf("lector curado ilegible debe alertar: %+v", ilegible)
 	}
+	transitoria := readingCard("TokenHarbor", "principal", llmapi.ProviderQuotaReading{
+		Source: "real · free-tier", Err: "transitorio (red/timeout): context deadline exceeded",
+		Transient: true, Failures: 1}, true)
+	if transitoria.Alert != "" || transitoria.Level != "gray" || transitoria.Value != "sin datos" {
+		t.Fatalf("cuota transitoria no debe alertar ni parecer agotada: %+v", transitoria)
+	}
+	repetida := readingCard("TokenHarbor", "principal", llmapi.ProviderQuotaReading{
+		Source: "real · free-tier", Err: "transitorio repetido",
+		Transient: true, Failures: llmapi.TransientFailureLimit}, true)
+	if repetida.Alert == "" || repetida.Level != "danger" {
+		t.Fatalf("cuota transitoria repetida debe alertar: %+v", repetida)
+	}
+	auth := quotaUnreadCard("Google", "principal", "HTTP 401", "HTTP 401", false, true, 0)
+	if auth.Alert == "" || auth.Level != "danger" {
+		t.Fatalf("401 de cuota debe alertar: %+v", auth)
+	}
+	red := quotaUnreadCard("Google", "principal", "context deadline exceeded",
+		"context deadline exceeded", true, false, 1)
+	if red.Alert != "" || red.Level != "gray" {
+		t.Fatalf("timeout de cuota no debe alertar: %+v", red)
+	}
 	if got := platformDisplay("groq", ""); got != "Groq" {
 		t.Fatalf("platformDisplay groq = %q", got)
 	}

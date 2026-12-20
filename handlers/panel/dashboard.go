@@ -23,6 +23,20 @@ type usageCard struct {
 
 func (c usageCard) problem() bool { return c.Alert != "" || c.Level == "danger" }
 
+// quotaUnreadCard: no poder leer la cuota por red/timeout no es
+// cupo agotado ni alerta roja; solo alerta si es 401/403 real, un
+// error no transitorio o el tercer fallo seguido.
+func quotaUnreadCard(provider, label, detail, errText string, transient, auth bool, failures int) usageCard {
+	card := usageCard{Label: label, Value: "sin datos", Level: "gray", Detail: detail}
+	if transient && !auth && failures < llmapi.TransientFailureLimit {
+		card.Detail = "lectura transitoria por red inestable; se reintentará y no bloquea la key · " + detail
+		return card
+	}
+	card.Level = "danger"
+	card.Alert = provider + " · " + label + ": no se pudo leer la cuota."
+	return card
+}
+
 // providerQuota agrupa las líneas de cuota de un provider en una
 // sola card: una por provider, no una por key.
 type providerQuota struct {
@@ -141,9 +155,9 @@ func tokenHarborCards(r *web.Request) []usageCard {
 		}
 		status := svc.TokenHarborAllowanceFor(r, key)
 		if status.Allowance == nil {
-			cards = append(cards, usageCard{Label: label, Value: "sin datos", Level: "danger",
-				Detail: "no se pudo leer la allowance: " + status.Err,
-				Alert:  "TokenHarbor · " + label + ": no se pudo leer la cuota."})
+			cards = append(cards, quotaUnreadCard("TokenHarbor", label,
+				"no se pudo leer la allowance: "+status.Err, status.Err,
+				status.Transient, status.AuthError, status.Failures))
 			continue
 		}
 		a := status.Allowance
@@ -304,9 +318,9 @@ func xkiroCards(r *web.Request) []usageCard {
 			if errText == "" {
 				detail = "la respuesta no trae free_tokens"
 			}
-			cards = append(cards, usageCard{Label: label, Value: "sin datos",
-				Level: "danger", Detail: detail,
-				Alert: "XKiro · " + label + ": no se pudo leer la cuota."})
+			cards = append(cards, quotaUnreadCard("XKiro", label, detail, errText,
+				llmapi.IsTransientErrorText(errText) && !llmapi.IsAuthErrorText(errText),
+				llmapi.IsAuthErrorText(errText), llmapi.QuotaFailuresFor("xkiro", key.ID)))
 			continue
 		}
 		ft := usage.FreeTokens
@@ -365,9 +379,10 @@ func numesCards(r *web.Request) []usageCard {
 		label := keyLabel(key)
 		info, errText := svc.NumesKeyFor(r, key)
 		if errText != "" {
-			cards = append(cards, usageCard{Label: label, Value: "sin datos",
-				Level: "danger", Detail: "no se pudo leer la key: " + errText,
-				Alert: "Numes.ai · " + label + ": no se pudo leer la key."})
+			cards = append(cards, quotaUnreadCard("Numes.ai", label,
+				"no se pudo leer la key: "+errText, errText,
+				llmapi.IsTransientErrorText(errText) && !llmapi.IsAuthErrorText(errText),
+				llmapi.IsAuthErrorText(errText), llmapi.QuotaFailuresFor("numes", key.ID)))
 			continue
 		}
 		d := info.Data
@@ -454,9 +469,10 @@ func commandCodeCards(r *web.Request) []usageCard {
 		label := keyLabel(key)
 		usage, errText := svc.CommandCodeUsageFor(r, key)
 		if errText != "" || usage == nil {
-			cards = append(cards, usageCard{Label: label, Value: "sin datos",
-				Level: "danger", Detail: "no se pudo leer la cuota: " + errText,
-				Alert: "CommandCode · " + label + ": no se pudo leer la cuota."})
+			cards = append(cards, quotaUnreadCard("CommandCode", label,
+				"no se pudo leer la cuota: "+errText, errText,
+				llmapi.IsTransientErrorText(errText) && !llmapi.IsAuthErrorText(errText),
+				llmapi.IsAuthErrorText(errText), llmapi.QuotaFailuresFor(llmapi.CommandCodePlatform, key.ID)))
 			continue
 		}
 		remaining := usage.MonthlyRemaining + usage.PurchasedRemaining + usage.FreeRemaining
@@ -568,9 +584,15 @@ func readingCard(provider, label string, reading llmapi.ProviderQuotaReading, cu
 	case !reading.Known:
 		card.Value = "sin datos"
 		if curated {
-			card.Level = "danger"
 			detail += " · no se pudo leer: " + reading.Err
-			card.Alert = provider + " · " + label + ": no se pudo leer la cuota."
+			if reading.Transient && !reading.AuthError &&
+				reading.Failures < llmapi.TransientFailureLimit {
+				card.Level = "gray"
+				detail = "lectura transitoria por red inestable; se reintentará y no bloquea la key · " + detail
+			} else {
+				card.Level = "danger"
+				card.Alert = provider + " · " + label + ": no se pudo leer la cuota."
+			}
 		} else {
 			card.Level = "gray"
 		}
@@ -711,8 +733,10 @@ func panelAlerts(r *web.Request, conn llmapi.Querier, quotas []providerQuota) []
 				continue
 			}
 			lowerHealth := strings.ToLower(health)
-			if strings.Contains(lowerHealth, "saturad") || strings.Contains(lowerHealth, "interrumpido") {
-				continue // diagnóstico de saturación, no key rota
+			if status != "invalid" && (strings.Contains(lowerHealth, "saturad") ||
+				strings.Contains(lowerHealth, "interrumpido") ||
+				llmapi.IsTransientHealthError(health)) {
+				continue // saturación/red transitoria, no key rota
 			}
 			if status == "invalid" || status == "error" {
 				msg := provider + " · " + label + ": clave en estado " + status + "."
