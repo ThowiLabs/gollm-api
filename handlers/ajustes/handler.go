@@ -86,6 +86,8 @@ var settingFields = []struct {
 	{"health_interval_minutes", "Intervalo de salud (minutos)", "Sondeo periódico de keys (lecturas gratis). Vacío = 30, 0 = apagado.", "30"},
 	{"gollm_cooldown_probe", "Sondeo de cooldown", "1 = una key en bench heurístico se sondea con la lectura gratuita de salud y se libera antes si ya responde; los bench de cuota/crédito nunca se levantan por sondeo. 0 = apagado.", "1"},
 	{"gollm_retirement_review_hours", "Revisión de modelos retirados (horas)", "Cada cuántas horas se revisan los modelos descartados contra el /models gratuito del proveedor y se rehabilitan si volvieron. Vacío = 24, 0 = apagado.", "24"},
+	{"gollm_discovery_hours", "Descubrimiento de modelos (horas)", "Cada cuántas horas se pide el /models gratuito de las plataformas elegibles y se registran modelos de chat nuevos. Solo se habilita solo lo claramente gratis; el resto queda deshabilitado para revisión. Vacío = 24, 0 = apagado.", "24"},
+	{"gollm_discovery_platforms", "Plataformas de descubrimiento", "Lista separada por comas. Vacío = longcat, siliconflow y custom (como el original más tus relays). all = toda plataforma con key.", ""},
 	{"proxy_rate_limit_per_minute", "Límite por IP (peticiones/min)", "Freno para una key expuesta en VPS. Vacío = 600, 0 = apagado.", "600"},
 	{"anthropic_map", "Mapa Anthropic por familia (JSON)", `{"opus":"auto","sonnet":"auto","haiku":"auto:rapido"}: fija cada familia Claude a un modelo o perfil.`, ""},
 	{"gemini_map", "Mapa Gemini (JSON)", `{"default":"auto"} o por modelo gemini-*: destino modelo/perfil.`, ""},

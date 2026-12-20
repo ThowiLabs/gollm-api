@@ -4617,3 +4617,26 @@ Corrección, sin borrar modelos (sirven de pago):
   ./...` y `go test ./...` verdes. Sin cuota real: solo lecturas
   /models en mocks. Vista autenticada no comprobada sin sesión
   del dueño.
+
+## 61. Descubrimiento programado de modelos (2026-12-20)
+
+- Cada `gollm_discovery_hours` (24 por defecto, 0 apaga) se pide
+  el /models gratuito de las plataformas elegibles con key
+  utilizable (una key por plataforma; custom, una por endpoint) y
+  se registran los modelos de chat nuevos con
+  `source='discovered'`. Elegibles por defecto como el original:
+  longcat y siliconflow, más custom (relays del dueño);
+  `gollm_discovery_platforms` acepta CSV o `all`.
+- Solo se auto-habilita (fallback + perfiles) lo claramente
+  gratis: id `:free`/`-free` o precio cero declarado. El resto
+  queda registrado deshabilitado para revisión en Modelos, nunca
+  entra a auto gastando saldo; Ollama nunca se marca gratis.
+  No-chat, tombstones y marcas sin acceso se respetan; lo ya
+  registrado no se toca; nada se borra ni se deshabilita por
+  ausencia. Resumen de la última pasada en settings
+  `gollm_discovery_last`.
+- Verificación: test con mock /models y SQLite en memoria (free
+  habilitado con fallback, pago deshabilitado, TTS y tombstone
+  fuera, segunda pasada idempotente), `go vet ./...` y
+  `go test ./...` verdes. Sin cuota real. Vista autenticada no
+  comprobada sin sesión del dueño.
