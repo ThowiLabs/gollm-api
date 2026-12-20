@@ -84,6 +84,8 @@ var settingFields = []struct {
 	{"response_cache_enabled", "Caché exacta de respuestas", "1 = activo (solo no-stream, temperatura baja; ahorra cuota en reintentos idénticos).", "0"},
 	{"response_cache_ttl_seconds", "TTL de la caché (segundos)", "Vacío = 3600.", "3600"},
 	{"health_interval_minutes", "Intervalo de salud (minutos)", "Sondeo periódico de keys (lecturas gratis). Vacío = 30, 0 = apagado.", "30"},
+	{"gollm_cooldown_probe", "Sondeo de cooldown", "1 = una key en bench heurístico se sondea con la lectura gratuita de salud y se libera antes si ya responde; los bench de cuota/crédito nunca se levantan por sondeo. 0 = apagado.", "1"},
+	{"gollm_retirement_review_hours", "Revisión de modelos retirados (horas)", "Cada cuántas horas se revisan los modelos descartados contra el /models gratuito del proveedor y se rehabilitan si volvieron. Vacío = 24, 0 = apagado.", "24"},
 	{"proxy_rate_limit_per_minute", "Límite por IP (peticiones/min)", "Freno para una key expuesta en VPS. Vacío = 600, 0 = apagado.", "600"},
 	{"anthropic_map", "Mapa Anthropic por familia (JSON)", `{"opus":"auto","sonnet":"auto","haiku":"auto:rapido"}: fija cada familia Claude a un modelo o perfil.`, ""},
 	{"gemini_map", "Mapa Gemini (JSON)", `{"default":"auto"} o por modelo gemini-*: destino modelo/perfil.`, ""},

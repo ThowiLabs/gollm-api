@@ -495,7 +495,8 @@ func (DBStore) MarkModelSinAcceso(ctx context.Context, model Model, reason strin
 	q := db.From(ctx)
 	if model.DBID > 0 {
 		_, _ = q.ExecContext(ctx, "UPDATE models SET enabled = 0 WHERE id = ?", model.DBID)
-		_, _ = q.ExecContext(ctx, "UPDATE fallback_config SET enabled = 0 WHERE model_db_id = ?", model.DBID)
+		_, _ = q.ExecContext(ctx, "UPDATE fallback_config SET enabled = 0, disabled_by_retirement = 1 WHERE model_db_id = ? AND enabled = 1", model.DBID)
+		_, _ = q.ExecContext(ctx, "UPDATE profile_models SET enabled = 0, disabled_by_retirement = 1 WHERE model_db_id = ? AND enabled = 1", model.DBID)
 	} else {
 		_, _ = q.ExecContext(ctx,
 			"UPDATE models SET enabled = 0 WHERE platform = ? AND model_id = ?",
@@ -505,6 +506,14 @@ func (DBStore) MarkModelSinAcceso(ctx context.Context, model Model, reason strin
 			WHERE model_db_id IN (SELECT id FROM models WHERE platform = ? AND model_id = ?)`,
 			model.Platform, model.ModelID)
 	}
+	// Tombstone del catálogo (§60): el retiro queda en la tabla del
+	// original, no solo en settings, para que un sync de catálogo
+	// no resucite el modelo sin evidencia nueva.
+	_, _ = q.ExecContext(ctx, `
+		INSERT INTO catalog_model_tombstones (kind, platform, model_id, source, reason)
+		VALUES ('chat', ?, ?, 'gollm', ?)
+		ON CONFLICT(kind, platform, model_id) DO UPDATE SET reason = excluded.reason`,
+		model.Platform, model.ModelID, sinAccesoReason(reason))
 	var raw string
 	_ = q.QueryRowContext(ctx,
 		"SELECT value FROM settings WHERE key = ?", SinAccesoSetting).Scan(&raw)

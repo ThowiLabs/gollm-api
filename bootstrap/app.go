@@ -206,6 +206,7 @@ func Options() laravel.Options {
 				}
 				portability.StartBackupScheduler(path, freellmdb.Open)
 				llmapi.StartHealthScheduler(path, freellmdb.Open)
+				llmapi.StartCooldownProbeScheduler(path, freellmdb.Open)
 			}
 			return nil
 		},

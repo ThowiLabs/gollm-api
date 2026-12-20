@@ -4588,3 +4588,32 @@ Corrección, sin borrar modelos (sirven de pago):
 - El lector de cuota `/api/balance` ya era el correcto para pago:
   saldo incluido+comprado, sin saldo = agotado en todas sus rutas,
   error de lectura = desconocido sin bloquear.
+
+## 60. Salud y retiro de modelos: sondeo de cooldown y revisión programada (2026-12-20)
+
+- Sondeo de cooldown: cada minuto, las keys con bench heurístico
+  (`source='heuristic'`) que ya sirvieron la mitad del bench se
+  sondean con la lectura gratuita de salud (`ProbeKey`, GET
+  /models o equivalente); si la key responde sana se levantan sus
+  cooldowns heurísticos antes de tiempo. Los bench de
+  cuota/crédito nunca se sondean ni se levantan. Un sondeo
+  fallido no extiende el bench, solo retrasa el siguiente con
+  backoff exponencial; máximo 5 keys por pasada; los bench
+  vencidos se limpian. Ajuste `gollm_cooldown_probe` (1 por
+  defecto, 0 apaga).
+- Retiro programado: el descarte sin acceso (§54) ahora también
+  escribe la tombstone en `catalog_model_tombstones` y marca
+  `disabled_by_retirement=1` en fallback y perfiles que él mismo
+  apagó. Cada `gollm_retirement_review_hours` (24 por defecto, 0
+  apaga) las marcas se revisan contra el /models gratuito del
+  proveedor: si el modelo volvió a listarse se rehabilita fila,
+  fallback y perfiles marcados, y se borra marca y tombstone; sin
+  key utilizable o sin respuesta no se toca nada. Señal de retiro
+  como el original: 410/end-of-life definitivo, probable exige
+  corroboración de 2 peticiones en 1 h (`retirementSignal`).
+- Verificación: tests con mock HTTP y SQLite en memoria (solo se
+  levantan heurísticos, credit intacto; rehabilitación solo si el
+  modelo vuelve a listarse; corroboración de señal), `go vet
+  ./...` y `go test ./...` verdes. Sin cuota real: solo lecturas
+  /models en mocks. Vista autenticada no comprobada sin sesión
+  del dueño.
