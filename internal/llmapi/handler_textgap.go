@@ -546,6 +546,9 @@ func GeminiAction(r *web.Request) *web.Response {
 	}
 }
 
+// MCPHandler (§66): streamable HTTP. POST con sesión
+// Mcp-Session-Id (initialize la crea), notificaciones 202,
+// GET SSE de cortesía y DELETE para cerrar la sesión.
 func MCPHandler(r *web.Request) *web.Response {
 	svc, ctx, _, denied := authCtx(r, false)
 	if denied != nil {
@@ -556,11 +559,47 @@ func MCPHandler(r *web.Request) *web.Response {
 		res.WithStatus(http.StatusNotFound)
 		return withHeaders(res, r, nil)
 	}
+	sessionID := r.Header.Get("Mcp-Session-Id")
+	if r.Method == http.MethodDelete {
+		mcpSessionClose(sessionID)
+		res := web.JSON(rawJSON([]byte("{}")))
+		res.WithStatus(http.StatusNoContent)
+		return withHeaders(res, r, nil)
+	}
+	if r.Method == http.MethodGet {
+		// Stream SSE del servidor: este gateway no emite
+		// notificaciones propias; se mantiene un comentario
+		// inicial y el cliente puede reconectar. Sin sesión
+		// válida se responde 405, como permite la spec.
+		if !mcpSessionValid(sessionID) {
+			res := web.JSON(rawJSON(ErrorBody("MCP: sesión no válida; inicializa con POST", "invalid_request_error", "mcp_session")))
+			res.WithStatus(http.StatusMethodNotAllowed)
+			return withHeaders(res, r, nil)
+		}
+		res := web.Stream(func(w io.Writer) error {
+			_, _ = io.WriteString(w, ": gollm-api mcp\n\n")
+			return nil
+		})
+		res.WithHeader("Content-Type", "text/event-stream")
+		res.WithHeader("Cache-Control", "no-cache")
+		res.WithHeader("Mcp-Session-Id", sessionID)
+		return withHeaders(res, r, nil)
+	}
 	raw, failRes := readBody(r)
 	if failRes != nil {
 		return failRes
 	}
-	return respond(r, svc.MCP(ctx, raw))
+	result := svc.MCP(ctx, raw)
+	res := resultResponse(result)
+	if strings.Contains(string(raw), `"initialize"`) {
+		res.WithHeader("Mcp-Session-Id", mcpNewSession())
+	} else if sessionID != "" {
+		res.WithHeader("Mcp-Session-Id", sessionID)
+	}
+	if result.Status == 202 {
+		res.WithStatus(http.StatusAccepted)
+	}
+	return withHeaders(res, r, nil)
 }
 
 // URLTokenChat serves /v1/t/{token}/chat/completions and the

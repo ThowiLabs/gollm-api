@@ -4763,3 +4763,41 @@ Verificación: test SQLite de logs filtrados/paginados y
 analytics extra (por key, clase, percentiles, tokens);
 `go vet ./...` y `go test ./...` verdes. Sin cuota real. Vista
 autenticada no comprobada sin sesión del dueño.
+
+## 66. Protocolo: MCP streamable HTTP, fusion con juez configurable y circuit breaker (2026-12-20)
+
+MCP: `/mcp` pasa a streamable HTTP completo — POST JSON-RPC
+2.0 con sesión `Mcp-Session-Id` (initialize la crea, TTL 30
+min), negociación de versión (2025-06-18, 2025-03-26,
+2024-11-05), batch JSON-RPC, notificaciones con 202 sin cuerpo,
+errores -32700/-32600/-32601/-32602 correctos, tools con
+inputSchema reales (required prompt/query) y `resources/list`/
+`prompts/list` vacíos. GET abre SSE de cortesía con sesión
+válida (405 sin sesión, como permite la spec) y DELETE cierra
+la sesión. Auth unificada y gate `enable_mcp` como antes.
+
+Fusion con juez: tamaño de panel, modelo juez, temperatura y
+timeout total configurables en Ajustes (`gollm_fusion_*`);
+`fusion:<modelo>` fija el juez por petición. El usage devuelto
+agrega panel + juez. Si el juez falla o devuelve vacío, se
+entrega la respuesta de panel más larga en vez de un error: el
+panel ya respondió. Stream sigue sintetizado desde la
+respuesta final.
+
+Circuit breaker por plataforma/modelo: tras N fallos seguidos
+de clase `proveedor_error` (5xx/red; cuota, key inválida,
+saturación y petición inválida no cuentan, ya tienen bench
+propio) el circuito se abre `gollm_circuit_open_seconds` y el
+routing salta el modelo sin gastar intentos; al vencer, un
+único sondeo half-open cierra o reabre. Todo en memoria, sin
+tablas nuevas; apertura registrada en `server_logs`. Si todos
+los candidatos están con circuito abierto, 503 `circuit_open`.
+
+Verificación: tests deterministas de circuito (umbral, cuota no
+cuenta, half-open único, reapertura, cierre) y de MCP
+(initialize negociado, notificación 202, batch con schemas,
+method not found, sesiones); TestFusion existente verde.
+`go vet ./...` y `go test ./...` verdes. Sin cuota real. Vista
+autenticada no comprobada sin sesión del dueño. Límite: el GET
+SSE no emite notificaciones del servidor (el gateway no tiene
+eventos que empujar); es un stream de cortesía conforme a spec.

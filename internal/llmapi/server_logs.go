@@ -30,8 +30,10 @@ func sanitizeLogMessage(msg string) string {
 	return strings.TrimSpace(msg)
 }
 
-// LogEvent inserta una fila en server_logs.
+// LogEvent inserta una fila en server_logs. Nunca panica: sin
+// contexto de aplicación (tests, CLI) simplemente no escribe.
 func LogEvent(ctx context.Context, level, source, provider, model, event, message string) {
+	defer func() { _ = recover() }()
 	if level == "" {
 		level = "info"
 	}

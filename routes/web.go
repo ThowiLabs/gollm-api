@@ -284,8 +284,10 @@ func Web(route *routing.Router, cfg *config.Config) {
 	ollama.Post("/generate", llmapi.OllamaGenerate)
 	ollama.Post("/embed", llmapi.OllamaEmbed)
 	ollama.Post("/embeddings", llmapi.OllamaEmbeddings)
-	route.Without(middleware.ValidateCSRFToken{}).Timeout(10*time.Minute).
-		Post("/mcp", llmapi.MCPHandler)
+	mcp := route.Without(middleware.ValidateCSRFToken{}).Timeout(10 * time.Minute)
+	mcp.Post("/mcp", llmapi.MCPHandler)
+	mcp.Get("/mcp", llmapi.MCPHandler)
+	mcp.Delete("/mcp", llmapi.MCPHandler)
 	route.Get("/livez", llmapi.Livez)
 	route.Get("/readyz", llmapi.Readyz)
 

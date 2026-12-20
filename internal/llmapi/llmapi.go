@@ -1081,6 +1081,7 @@ func (s *Service) chatOnce(ctx context.Context, raw []byte) (result Result) {
 	var allowanceNote string
 	allowanceCode := "tokenharbor_allowance_exhausted"
 	var quotaNote string
+	circuitNote := false
 	var quotaRetryAfter int64
 	estimatedTokens := EstimateTokens(raw)
 	if handoffPossible {
@@ -1227,6 +1228,12 @@ loop:
 					opts.hedgeDeadline = requestStart.Add(budget)
 					opts.budget = budget
 				}
+				// Circuit breaker (§66): modelo con circuito
+				// abierto se salta sin gastar intento.
+				if !s.circuitAllow(ctx, model) {
+					circuitNote = true
+					continue
+				}
 				// Reserva atómica (§62): con tope por key, la
 				// comprobación y la ocupación son una sola sección
 				// crítica; key al tope = siguiente candidato.
@@ -1240,6 +1247,11 @@ loop:
 				outboundRaw := applyHandoffAndReplay(raw, model, handoffKey, reasoningKey, handoffOn, s.now())
 				res, retryable, done := s.attempt(ctx, outboundRaw, req, model, platform, key, opts)
 				trail = append(trail, fmt.Sprintf("%s/%s:%d", model.Platform, model.ModelID, res.status))
+				if done {
+					circuitRecordSuccess(model)
+				} else {
+					s.circuitRecordFailure(ctx, model, res.clase, requestStart)
+				}
 				if done {
 					setStickyModel(identityRaw, sessionID(ctx), stickyScope, model.DBID, s.now())
 					finish := res.finish
@@ -1285,6 +1297,11 @@ loop:
 		}
 	}
 	if tried == 0 {
+		if circuitNote && quotaNote == "" && allowanceNote == "" {
+			return Result{Status: 503, Body: ErrorBodyClase(
+				"circuito abierto: el proveedor falló varias veces seguidas y se está dejando enfriar",
+				"overloaded_error", "circuit_open", ClaseProveedorError)}
+		}
 		if quotaNote != "" {
 			return Result{Status: 429, Body: ErrorBody(quotaNote, "rate_limit_error", "quota_exceeded"), RetryAfterSec: quotaRetryAfter}
 		}

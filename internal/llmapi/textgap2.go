@@ -362,11 +362,22 @@ func repairToolArgs(args string) string {
 	return args
 }
 
-// fusionChat serves the virtual "fusion" model: a panel of the
-// first usable auto models answers in parallel and a judge model
-// synthesizes one answer. Simplified from the original (fixed
-// panel of up to 4, first candidate judges), same client shape.
+// fusionChat serves the virtual "fusion" model (§66): a panel of
+// usable auto models answers in parallel and a judge synthesizes
+// one answer. Panel size, judge model and timeout are settings
+// (gollm_fusion_*); "fusion:<modelo>" fija el juez por petición.
+// Si el juez falla, se devuelve la respuesta de panel más larga
+// en vez de un error: el panel ya gastó cuota y respondió.
 func (s *Service) fusionChat(ctx context.Context, raw []byte, req chatRequest) Result {
+	panelSize := 4
+	if v, err := strconv.Atoi(strings.TrimSpace(s.setting(ctx, "gollm_fusion_panel_size"))); err == nil && v > 0 {
+		panelSize = min(v, 8)
+	}
+	if v, err := strconv.Atoi(strings.TrimSpace(s.setting(ctx, "gollm_fusion_timeout_seconds"))); err == nil && v > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, time.Duration(v)*time.Second)
+		defer cancel()
+	}
 	auto, err := s.Store.AutoModels(ctx)
 	if err != nil {
 		return Result{Status: 500, Body: ErrorBody(err.Error(), "server_error", "store_error")}
@@ -378,7 +389,7 @@ func (s *Service) fusionChat(ctx context.Context, raw []byte, req chatRequest) R
 	}
 	var panel []panelist
 	for _, m := range auto {
-		if len(panel) >= 4 {
+		if len(panel) >= panelSize {
 			break
 		}
 		platform, ok := Platforms[m.Platform]
@@ -411,6 +422,8 @@ func (s *Service) fusionChat(ctx context.Context, raw []byte, req chatRequest) R
 	panelReq := chatRequest{Model: "auto", Stream: false}
 
 	answers := make([]string, len(panel))
+	panelIn := make([]int64, len(panel))
+	panelOut := make([]int64, len(panel))
 	var wg sync.WaitGroup
 	for i, p := range panel {
 		wg.Add(1)
@@ -422,14 +435,22 @@ func (s *Service) fusionChat(ctx context.Context, raw []byte, req chatRequest) R
 			}
 			if ans, err := parseChatAnswer(res.body); err == nil {
 				answers[i] = ans.Text
+				panelIn[i], panelOut[i] = ans.InputTokens, ans.OutputTokens
 			}
 		}(i, p)
 	}
 	wg.Wait()
 	var got []string
+	var usageIn, usageOut int64
+	best := ""
 	for i, a := range answers {
 		if strings.TrimSpace(a) != "" {
 			got = append(got, fmt.Sprintf("Respuesta %d (modelo %s):\n%s", i+1, panel[i].model.ModelID, a))
+			usageIn += panelIn[i]
+			usageOut += panelOut[i]
+			if len(a) > len(best) {
+				best = a
+			}
 		}
 	}
 	if len(got) == 0 {
@@ -444,28 +465,56 @@ func (s *Service) fusionChat(ctx context.Context, raw []byte, req chatRequest) R
 				"index": 0, "finish_reason": "stop",
 				"message": map[string]any{"role": "assistant", "content": strings.TrimSpace(strings.SplitN(got[0], ":\n", 2)[1])},
 			}},
-			"usage": map[string]any{"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
+			"usage": map[string]any{"prompt_tokens": usageIn, "completion_tokens": usageOut, "total_tokens": usageIn + usageOut},
 		})
 		if req.Stream {
 			return s.streamSynthetic(body)
 		}
-		return Result{Status: 200, Body: body, Platform: panel[0].model.Platform, ServedModel: "fusion"}
+		return Result{Status: 200, Body: body, Platform: panel[0].model.Platform, ServedModel: "fusion",
+			InputTokens: usageIn, OutputTokens: usageOut}
 	}
 	judgePrompt := "Eres un juez que sintetiza varias respuestas de modelos distintos a la misma petición. " +
 		"Produce una única respuesta final, correcta y completa, quedándote con lo mejor de cada una y descartando errores. " +
 		"No menciones el panel ni que hubo varias respuestas.\n\n" + strings.Join(got, "\n\n---\n\n")
-	judgeBody, _ := json.Marshal(map[string]any{
-		"model": "auto", "stream": false,
+	judgeModel := strings.TrimSpace(s.setting(ctx, "gollm_fusion_judge_model"))
+	if suffix := strings.TrimPrefix(req.Model, "fusion:"); suffix != req.Model && strings.TrimSpace(suffix) != "" {
+		judgeModel = strings.TrimSpace(suffix)
+	}
+	if judgeModel == "" {
+		judgeModel = "auto"
+	}
+	judgeFields := map[string]any{
+		"model": judgeModel, "stream": false,
 		"messages": []map[string]any{{"role": "user", "content": judgePrompt}},
-	})
+	}
+	if temp, err := strconv.ParseFloat(strings.TrimSpace(s.setting(ctx, "gollm_fusion_judge_temperature")), 64); err == nil {
+		judgeFields["temperature"] = temp
+	}
+	judgeBody, _ := json.Marshal(judgeFields)
 	judge := s.chatOnce(ctx, judgeBody)
-	if judge.Status != 200 {
-		return judge
-	}
 	ans, err := parseChatAnswer(judge.Body)
-	if err != nil {
-		return judge
+	if judge.Status != 200 || err != nil || strings.TrimSpace(ans.Text) == "" {
+		// Juez caído: la mejor respuesta del panel, no un error.
+		body, _ := json.Marshal(map[string]any{
+			"id": newID("chatcmpl-"), "object": "chat.completion",
+			"created": s.now().Unix(), "model": "fusion",
+			"choices": []map[string]any{{
+				"index": 0, "finish_reason": "stop",
+				"message": map[string]any{"role": "assistant", "content": strings.TrimSpace(best)},
+			}},
+			"usage": map[string]any{
+				"prompt_tokens": usageIn, "completion_tokens": usageOut,
+				"total_tokens": usageIn + usageOut,
+			},
+		})
+		if req.Stream {
+			return s.streamSynthetic(body)
+		}
+		return Result{Status: 200, Body: body, ServedModel: "fusion",
+			InputTokens: usageIn, OutputTokens: usageOut}
 	}
+	usageIn += ans.InputTokens
+	usageOut += ans.OutputTokens
 	body, _ := json.Marshal(map[string]any{
 		"id": newID("chatcmpl-"), "object": "chat.completion",
 		"created": s.now().Unix(), "model": "fusion",
@@ -474,8 +523,8 @@ func (s *Service) fusionChat(ctx context.Context, raw []byte, req chatRequest) R
 			"message": map[string]any{"role": "assistant", "content": ans.Text},
 		}},
 		"usage": map[string]any{
-			"prompt_tokens": ans.InputTokens, "completion_tokens": ans.OutputTokens,
-			"total_tokens": ans.InputTokens + ans.OutputTokens,
+			"prompt_tokens": usageIn, "completion_tokens": usageOut,
+			"total_tokens": usageIn + usageOut,
 		},
 	})
 	if req.Stream {
@@ -485,6 +534,7 @@ func (s *Service) fusionChat(ctx context.Context, raw []byte, req chatRequest) R
 	}
 	judge.Body = body
 	judge.ServedModel = "fusion"
+	judge.InputTokens, judge.OutputTokens = usageIn, usageOut
 	return judge
 }
 
