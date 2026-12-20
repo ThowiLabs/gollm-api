@@ -107,6 +107,35 @@ func retryTransform(body []byte, status int, message string) ([]byte, bool) {
 	}
 	lower := strings.ToLower(message)
 	changed := false
+	// A provider rejecting replayed reasoning_content as an
+	// unknown field (Groq/Cerebras phrasing, #2394): retry
+	// once without it. A message asking FOR the field
+	// (DeepSeek "required") does not match.
+	if status == 400 && (strings.Contains(lower, "reasoning_content' is unsupported") ||
+		strings.Contains(lower, "reasoning_content is unsupported") ||
+		strings.Contains(lower, `unrecognized key: "reasoning_content`) ||
+		strings.Contains(lower, "unrecognized key: reasoning_content")) {
+		var messages []map[string]json.RawMessage
+		if json.Unmarshal(fields["messages"], &messages) == nil {
+			stripped := false
+			for _, msg := range messages {
+				var role string
+				_ = json.Unmarshal(msg["role"], &role)
+				if role == "assistant" {
+					if _, has := msg["reasoning_content"]; has {
+						delete(msg, "reasoning_content")
+						stripped = true
+					}
+				}
+			}
+			if stripped {
+				if enc, err := json.Marshal(messages); err == nil {
+					fields["messages"] = enc
+					changed = true
+				}
+			}
+		}
+	}
 	if strings.Contains(lower, "stream_options") || strings.Contains(lower, "include_usage") {
 		if _, ok := fields["stream_options"]; ok {
 			delete(fields, "stream_options")

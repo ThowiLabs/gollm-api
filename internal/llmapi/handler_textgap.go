@@ -70,6 +70,7 @@ const (
 func authCtx(r *web.Request, anthropic bool) (*Service, context.Context, authKind, *web.Response) {
 	svc := service()
 	ctx := WithSessionID(WithRequestMeta(r, clientIP(r), r.Header.Get("User-Agent")), sessionHeader(r))
+	ctx = WithCompressDirective(ctx, r.Header.Get("x-freellm-compress"))
 	if !rateLimitOK(ctx, clientIP(r)) {
 		res := web.JSON(rawJSON(ErrorBody("demasiadas peticiones; baja el ritmo", "rate_limit_error", "rate_limited")))
 		res.WithStatus(http.StatusTooManyRequests)
@@ -97,6 +98,7 @@ func authCtx(r *web.Request, anthropic bool) (*Service, context.Context, authKin
 			}); ok {
 				profile, err := store.ClientProfileByHash(r, hashToken(candidate))
 				if err == nil && profile != nil {
+					ctx = WithCallerScope(ctx, "profile:"+strconv.FormatInt(profile.ID, 10))
 					return svc, WithClientProfile(ctx, profile.SystemPrompt), authClientProfile, nil
 				}
 			}
@@ -115,7 +117,7 @@ func withHeaders(res *web.Response, r *web.Request, result *Result) *web.Respons
 	}
 	res.WithHeader("X-Request-ID", requestID)
 	res.WithHeader("Access-Control-Allow-Origin", "*")
-	res.WithHeader("Access-Control-Allow-Headers", "Authorization, Content-Type, x-api-key, anthropic-version, Idempotency-Key, X-Request-ID")
+	res.WithHeader("Access-Control-Allow-Headers", "Authorization, Content-Type, x-api-key, anthropic-version, Idempotency-Key, X-Request-ID, x-freellm-compress, x-session-id")
 	res.WithHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
 	if result != nil {
 		if result.Platform != "" && result.ServedModel != "" {
@@ -123,6 +125,9 @@ func withHeaders(res *web.Response, r *web.Request, result *Result) *web.Respons
 		}
 		if result.Trail != "" {
 			res.WithHeader("X-Fallback-Trail", result.Trail)
+		}
+		if result.Compression != "" {
+			res.WithHeader("X-FreeLLM-Compress", result.Compression)
 		}
 	}
 	return res

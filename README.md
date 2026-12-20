@@ -29,8 +29,8 @@ Todas las rutas `/v1` se autentican con la clave unificada
 
 | Ruta | Descripción |
 | --- | --- |
-| `GET /v1/models` | Catálogo de modelos de chat, con `context_length` anunciado (también en `auto`, `fusion` y alias `claude-*`). Con cabecera `anthropic-version` responde en formato Anthropic. |
-| `GET /v1/models/{id}` | Un modelo del catálogo (o `auto`/`fusion`/`auto:<perfil>`). |
+| `GET /v1/models` | Catálogo de modelos de chat, con `context_length`/`max_context_window` anunciados por cadena servible (`auto`, `fusion`, alias `claude-*`, `auto:<provider>`, `auto:<perfil>` y modelos exactos). Con cabecera `anthropic-version` responde en formato Anthropic, con los mismos valores. |
+| `GET /v1/models/{id}` | Un modelo del catálogo (o `auto`/`fusion`/`auto:<provider>`/`auto:<perfil>`), con la misma ventana anunciada que el listado. |
 | `POST /v1/chat/completions` | Chat estilo OpenAI, con streaming SSE y herramientas. |
 | `POST /v1/completions` | Completions legacy (prompt de texto). |
 | `GET /v1/usage` | Consumo del mes por plataforma y clave (solo key unificada). |
@@ -63,12 +63,42 @@ pedido (o el default del proveedor/modelo), el cap unificado, el cap de
 proveedor, el cap de modelo, el techo aprendido de rechazos del proveedor y
 el contexto libre. Los defaults y caps por proveedor y modelo se configuran
 en Ajustes (`gollm_max_tokens_config`). El `context_length` anunciado es la
-ventana del catálogo dividida por el factor de seguridad del router (1,25);
-`auto` anuncia la mediana de los modelos disponibles. El enrutado solo recorre
+ventana servible de la cadena que respondería (ventana del catálogo dividida
+por el factor de seguridad del router, 1,25; varios modelos servibles con
+herramientas deben sostenerla, sin que un único modelo enorme la infle ni la
+cola pequeña del catálogo la hunda, y sin que el TPM —un límite de ritmo, no
+de contexto— la recorte). Cada `auto:<provider>` anuncia lo de su provider,
+cada `auto:<perfil>` lo de sus modelos servibles y un modelo exacto lo de su
+grupo entre providers; `max_context_window` es el máximo de esa misma cadena.
+Listado OpenAI, formato Anthropic, Codex, Gemini, Ollama y
+`GET /v1/models/{id}` anuncian lo mismo. El enrutado solo recorre
 modelos con una clave habilitada y descifrable, respeta cuotas
 rpm/rpd/tpm/tpd por modelo y clave, caps mensuales por clave, cooldowns
 tras 429 y la allowance gratuita de TokenHarbor. Cada intento se registra
 en la tabla `requests`.
+
+Contexto entre modelos, como el original y apagado por defecto (Ajustes):
+`gollm_context_handoff=on_model_switch` (o
+`FREELLMAPI_CONTEXT_HANDOFF=on_model_switch`) inyecta, solo en chat `auto`,
+un mensaje de sistema con el resumen de los últimos 12 mensajes cuando la
+sesión cambia de modelo servido; el historial completo sigue viajando. El
+`reasoning_content` del último turno se recuerda por sesión (30 min) y se
+restaura solo si vuelve a servir el mismo modelo y el cliente lo quitó.
+
+Compresión determinista de contexto, también apagada por defecto (Ajustes,
+`compression`, o `FREELLMAPI_COMPRESSION`): `lossless` sin pérdida (bloques
+repetidos, sistemas duplicados, JSON uniforme a tabla reversible),
+`standard` añade lecturas de archivo superadas y filtro de salida de
+herramientas conservando errores y líneas protegidas, y `aggressive` añade
+relevancia, condensado de turnos viejos y presupuesto duro para sesiones
+cerca del techo. Acepta el JSON del original
+(`{"mode":"standard","autoTriggerEstTokens":100000,"targetTokens":80000,"engines":{...}}`);
+`autoTriggerEstTokens` sube a `aggressive` al superar el estimado. Cada
+etapa pasa una puerta de fidelidad (protegidos, números, claves JSON, diffs,
+líneas de error y sobres de herramienta) o se descarta entera. El cliente
+puede bajar el modo con `x-freellm-compress`, nunca subirlo ni encenderlo.
+Aplica en chat, Messages, Responses y `count_tokens`; la respuesta lleva
+`X-FreeLLM-Compress: <modo>; saved~=<tokens estimados>`.
 
 ## Proveedores
 

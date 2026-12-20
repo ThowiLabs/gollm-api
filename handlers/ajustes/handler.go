@@ -88,6 +88,8 @@ var settingFields = []struct {
 	{"anthropic_map", "Mapa Anthropic por familia (JSON)", `{"opus":"auto","sonnet":"auto","haiku":"auto:rapido"}: fija cada familia Claude a un modelo o perfil.`, ""},
 	{"gemini_map", "Mapa Gemini (JSON)", `{"default":"auto"} o por modelo gemini-*: destino modelo/perfil.`, ""},
 	{"embeddings_default_family", "Familia de embeddings por defecto", "La que sirve auto en /v1/embeddings.", "gemini-embedding-001"},
+	{"compression", "Compresión de contexto (chat, Messages, Responses)", "off por defecto: no toca nada. lossless: sin pérdida (bloques repetidos, líneas en blanco, JSON uniforme a tabla reversible). standard: lossless + lecturas de archivo superadas y filtro de salida de tools (conserva errores y líneas protegidas). aggressive: standard + relevancia, condensado de turnos viejos y presupuesto duro; cambia lo que el modelo ve de turnos antiguos, para sesiones largas cerca del techo. Valor: un modo o JSON del original {\"mode\":\"standard\",\"autoTriggerEstTokens\":100000,\"targetTokens\":80000,\"engines\":{\"toolfilter\":{\"enabled\":true}}}. autoTriggerEstTokens sube a aggressive al superar el estimado. El cliente puede bajar el modo con x-freellm-compress, nunca subirlo ni encenderlo. El ahorro viaja en X-FreeLLM-Compress.", "off"},
+	{"gollm_context_handoff", "Handoff de contexto al cambiar de modelo (solo auto en chat)", "off por defecto. on_model_switch: al cambiar el modelo que sirve una sesión auto, inyecta un system con el resumen de los últimos 12 mensajes (500 caracteres cada uno, sesión 3 h) para que el modelo nuevo continúe sin reiniciar la tarea. El historial completo sigue viajando. También FREELLMAPI_CONTEXT_HANDOFF=on_model_switch.", "off"},
 }
 
 func Save(r *web.Request) *web.Response {

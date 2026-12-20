@@ -4197,3 +4197,113 @@ su veredicto visual, sin tocar routing ni datos.
   catálogo: quedan con la corrección de visión por familia y el
   descarte automático §54 cuando una key los pruebe; el sync de
   catálogo firmado sigue siendo manual en Datos.
+
+## 56. Handoff, compresión y contexto anunciado coherente (2026-12-19)
+
+- **«Context compacted» otra vez (auto y auto:naga, a los pocos
+  mensajes)**: causa raíz en el anuncio, no en el historial. Con la BD
+  real (solo lectura): `auto` y **todos** los `auto:<provider>`
+  anunciaban 209715 —la mediana de todo el catálogo disponible y, para
+  provider, ni siquiera su propio pool— aunque la cabeza de la cadena
+  sirve modelos de 1M; `auto:Default` anunciaba ~204800 contando
+  modelos del perfil sin key; el formato Anthropic no anunciaba
+  ventana alguna ni `auto:<provider>`; `GET /v1/models/{id}` resolvía
+  `auto:<provider>` como perfil; Codex/Gemini/Ollama inventaban 128000
+  para desconocidos. No había ninguna petición registrada con
+  `requested_model='auto:naga'`, así que esa sesión no consta contra
+  esta BD. Arreglo (`context_max.go`): cada entrada anuncia la ventana
+  **servible de su cadena** —ventana/1,25 que sostienen varios modelos
+  servibles con herramientas (tercera mayor con pool ≥5, mediana
+  superior en pools chicos; un único 4M no infla, la cola pequeña no
+  hunde, el TPM no recorta porque es ritmo y no contexto: Groq free
+  tiene TPM 8000 sobre modelos de 131072)— y `max_context_window` el
+  máximo de la misma cadena. `auto:<provider>` usa solo su provider,
+  `auto:<perfil>` solo sus filas servibles (sin servibles no anuncia
+  ventana prestada y va `available:false`), un modelo exacto su grupo
+  entre providers. OpenAI, Anthropic (`max_input_tokens` incluido),
+  Codex, Gemini, Ollama y retrieve anuncian lo mismo. Valores con la
+  BD real, antes → después: `auto` 209715 → **838860** (max 3355443),
+  `auto:google` → **838860**, `auto:groq` → **104857** (antes
+  anunciaba el doble de lo servible), `auto:naga` → **209715** (max
+  838860; honesto con los datos: sus filas de 1M no tienen
+  herramientas y la única ventana conocida con herramientas es
+  262144/1,25), `auto:numes`/`auto:tokenharbor`/`auto:xkiro` →
+  **838860**, `auto:Default` → **838860**. Además el usage Anthropic
+  ya no doble-cuenta caché: `input_tokens` excluye
+  `cache_read_input_tokens` (OpenAI incluye el caché en
+  `prompt_tokens`; un harness que suma ambos compactaba antes), en
+  stream y no-stream. Test de coherencia con catálogo tipo BD real
+  (cabeza 1M, cola pequeña, outlier 4M, perfil sin key, exacto
+  multiproveedor, TPM diminuto) exige los valores por cadena y el
+  acuerdo entre superficies.
+- **Context handoff** (`internal/llmapi/handoff.go`, como el original
+  c40b958, opt-in y apagado por defecto): Ajustes
+  `gollm_context_handoff=on_model_switch` o
+  `FREELLMAPI_CONTEXT_HANDOFF=on_model_switch`. Solo chat `auto`
+  (incluye `auto:<provider>`/perfil y playground; modelo exacto,
+  Messages y Responses no). Sesión acotada por credencial
+  (`unified:`/`profile:<id>:`), identidad desde el primer turno antes
+  de comprimir, últimos 12 mensajes user/assistant a 500 caracteres,
+  TTL 3 h, tope 500 sesiones; al cambiar el modelo servido inyecta una
+  vez el system `FreeLLMAPI context handoff:` tras los system
+  iniciales, con resumen ≤6000 caracteres; el historial completo sigue
+  viajando. Conversación nueva sin turno assistant limpia el modelo
+  previo (session id reusado no dispara handoff espurio). La estimación
+  de routing/cuota suma el pad del original (1600 tokens) solo cuando
+  el handoff puede disparar.
+- **Reasoning replay** (siempre, como el original): último
+  `reasoning_content` por sesión (30 min, con su modelo), restaurado
+  solo si sirve el mismo platform+modelo y el cliente lo quitó;
+  `opencode` rellena turnos assistant viejos con `""`; stream captura
+  los deltas sin alterar bytes; un 400 «reasoning_content unsupported /
+  unrecognized key» reintenta una vez sin el campo.
+- **Compresión determinista** (`internal/llmapi/compression.go`, los 8
+  motores del original, **off por defecto**): `lossless`
+  (dedup/lite/jsoncompact reversible), `standard` (+read-lifecycle,
+  toolfilter con filtros builtin y custom de `~/.freellmapi/filters`),
+  `aggressive` (+relevance/aging/hard-budget). Config en Ajustes
+  `compression`: palabra de modo o el JSON del original
+  (`mode`/`engines`/`autoTriggerEstTokens`/`targetTokens`/
+  `trustProjectFilters`/`prefixFreeze`), env `FREELLMAPI_COMPRESSION`
+  si no hay setting válido; JSON roto cae a off, nunca a aggressive.
+  `autoTriggerEstTokens` sube a aggressive con target 90 %;
+  `x-freellm-compress` del cliente solo baja el modo. Puerta de
+  fidelidad por etapa (protegidos ≥95 %, números verbatim, claves JSON
+  ≥90 %, diffs y líneas error/constraint enteras, sobres de
+  herramienta intactos; inflación rechazada) o la etapa se descarta
+  entera. Prefix freeze de system estable y prefijo `cache_control`
+  congelado para motores lossy. Superficies: chat, Messages,
+  Responses y `count_tokens` (cuenta lo comprimido); respuesta con
+  `X-FreeLLM-Compress: <modo>; saved~=<n>` también en off, y off deja
+  el cuerpo byte a byte. Calidad por modo documentada en Ajustes y
+  README: lossless no pierde nada; standard conserva errores y
+  protegidos pero resume salidas de herramientas y lecturas
+  superadas; aggressive cambia lo que el modelo ve de turnos viejos,
+  para sesiones cerca del techo.
+- **Fuera de localhost**: un arranque del binario fuera de la carpeta
+  del proyecto no cargaba `.env` (entorno no local, `APP_URL` por
+  defecto localhost): TrustHosts devolvía 400 a 127.0.0.1 y a la IP
+  LAN en toda ruta salvo `/up`, y localhost daba 500. Se dejó
+  `storage/start-server.bat` con `cd` al proyecto y
+  `serve --host 0.0.0.0 --port 8099`, y `.env` con
+  `APP_URL=http://192.168.10.193:8099` (archivos locales ignorados por
+  git). Riesgo: queda expuesto en la LAN con `APP_ENV=local` y
+  `APP_DEBUG=true`; cambiar la contraseña de demostración antes de
+  exponerlo más allá de la red de casa.
+- **Verificación** (mocks, sin cuota real): tests nuevos
+  `handoff_compression_test.go` —handoff inyecta una vez al cambiar de
+  modelo y no en mismo modelo/off/exacto/sesión reusada, scopes y TTL;
+  replay mismo modelo, no otro, opencode, retry sin reasoning, captura
+  stream; compresión off intacta, lossless ahorra y roundtrip JSON,
+  standard supersede/filtra conservando el error, aggressive +
+  autoTrigger, directiva y formas de config, puerta de fidelidad,
+  header en chat/Messages/Responses/count_tokens; coherencia de
+  contexto y usage Anthropic sin doble conteo—. `go vet ./...` limpio
+  y `go test ./...` verde completo (incluye el test permanente de JS
+  inline con `node --check`). Binario estático nuevo desplegado en
+  `storage/gollm-api.exe`, servidor real corriendo en 0.0.0.0:8099:
+  `/up`, `/livez`, `/readyz` y `/login` 200 en 127.0.0.1, localhost y
+  192.168.10.193; `/panel` y `/ajustes` redirigen a login sin sesión
+  (la vista autenticada de Ajustes no se revisó en vivo: sin sesión
+  del dueño a mano); conteos de la BD real intactos (models 245,
+  api_keys 13, profiles 1, requests 41, settings 14, users 1).

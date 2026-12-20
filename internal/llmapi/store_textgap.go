@@ -203,28 +203,35 @@ func (DBStore) KeyPlatforms(ctx context.Context) (map[string]bool, error) {
 	return out, rows.Err()
 }
 
-// ProfileContextWindows reports raw context windows of enabled
-// profile models per profile name, for auto:<profile> listing.
-func (DBStore) ProfileContextWindows(ctx context.Context) (map[string][]int64, error) {
+// ProfileContextModels reports enabled profile models per
+// profile name, for the auto:<profile> advertised window
+// (context_max.go filters to servable rows itself).
+func (DBStore) ProfileContextModels(ctx context.Context) (map[string][]Model, error) {
 	q := db.From(ctx)
 	rows, err := q.QueryContext(ctx, `
-		SELECT p.name, m.context_window
+		SELECT p.name, m.id, m.platform, m.model_id,
+		       COALESCE(m.context_window, 0), COALESCE(m.supports_tools, 0),
+		       m.tpm_limit
 		FROM profiles p
 		JOIN profile_models pm ON pm.profile_id = p.id AND pm.enabled = 1
-		JOIN models m ON m.id = pm.model_db_id AND m.enabled = 1
-		WHERE m.context_window IS NOT NULL AND m.context_window > 0`)
+		JOIN models m ON m.id = pm.model_db_id AND m.enabled = 1`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := map[string][]int64{}
+	out := map[string][]Model{}
 	for rows.Next() {
 		var name string
-		var window int64
-		if err := rows.Scan(&name, &window); err != nil {
+		var m Model
+		var tools int64
+		var tpm *int64
+		if err := rows.Scan(&name, &m.DBID, &m.Platform, &m.ModelID,
+			&m.ContextWindow, &tools, &tpm); err != nil {
 			return nil, err
 		}
-		out[name] = append(out[name], window)
+		m.SupportsTools = tools != 0
+		m.TPMLimit = tpm
+		out[name] = append(out[name], m)
 	}
 	return out, rows.Err()
 }

@@ -27,7 +27,57 @@ const (
 	ctxClientAgent  ctxKey = "gollm_client_agent"
 	ctxSessionID    ctxKey = "gollm_session_id"
 	ctxFreshRoute   ctxKey = "gollm_fresh_route"
+	ctxSurface      ctxKey = "gollm_surface"
+	ctxCompressDir  ctxKey = "gollm_compress_directive"
+	ctxCallerScope  ctxKey = "gollm_caller_scope"
 )
+
+// WithSurface names the client surface ("chat", "messages",
+// "responses"): context handoff only applies to chat (the
+// original's proxy), compression to all three.
+func WithSurface(ctx context.Context, surface string) context.Context {
+	return context.WithValue(ctx, ctxSurface, surface)
+}
+
+func surfaceOf(ctx context.Context) string {
+	v, _ := ctx.Value(ctxSurface).(string)
+	if v == "" {
+		return "chat"
+	}
+	return v
+}
+
+// WithCompressDirective carries the client's x-freellm-compress
+// header into the compression pipeline.
+func WithCompressDirective(ctx context.Context, directive string) context.Context {
+	if directive == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, ctxCompressDir, directive)
+}
+
+func compressDirective(ctx context.Context) string {
+	v, _ := ctx.Value(ctxCompressDir).(string)
+	return v
+}
+
+// WithCallerScope separates per-session state (handoff,
+// reasoning replay) by credential: a client-profile key must
+// never read state the unified key's traffic wrote (#1890).
+func WithCallerScope(ctx context.Context, scope string) context.Context {
+	if scope == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, ctxCallerScope, scope)
+}
+
+func callerScope(ctx context.Context) string {
+	v, _ := ctx.Value(ctxCallerScope).(string)
+	if v == "" {
+		return "unified"
+	}
+	return v
+}
 
 // WithSessionID carries the client's session header
 // (x-session-id and friends) into sticky routing.

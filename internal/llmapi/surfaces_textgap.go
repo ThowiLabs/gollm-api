@@ -153,16 +153,22 @@ func completionChatBody(model, prompt, suffix string, stream bool, maxTokens *in
 }
 
 // ModelRetrieve serves GET /v1/models/{id} (ids may contain /).
+// Windows resolve exactly as in the listing (context_max.go):
+// auto:<provider> its provider's servable window, an exact id
+// its whole group's.
 func (s *Service) ModelRetrieve(ctx context.Context, id string) Result {
 	id = strings.TrimSpace(strings.TrimPrefix(id, "models/"))
-	entry := func(modelID, ownedBy, name string, contextWindow int64, tools bool) Result {
+	entry := func(modelID, ownedBy, name string, contextWindow, maxWindow int64, avail, tools bool) Result {
 		obj := map[string]any{
 			"id": modelID, "object": "model", "created": 0,
-			"owned_by": ownedBy, "name": name,
+			"owned_by": ownedBy, "name": name, "available": avail,
 		}
 		if contextWindow > 0 {
 			obj["context_window"] = contextWindow
 			obj["context_length"] = contextWindow
+		}
+		if maxWindow > 0 {
+			obj["max_context_window"] = maxWindow
 		}
 		params := []string{"temperature", "top_p", "max_tokens", "stop", "stream"}
 		if tools {
@@ -176,22 +182,45 @@ func (s *Service) ModelRetrieve(ctx context.Context, id string) Result {
 	if err != nil {
 		return Result{Status: 500, Body: ErrorBody(err.Error(), "server_error", "store_error")}
 	}
-	autoCtx := s.autoContextWindow(ctx, models)
-	switch {
-	case id == "auto":
-		return entry("auto", "gollm-api", "Auto (router picks the best available model)", autoCtx, true)
-	case id == "fusion":
-		return entry("fusion", "gollm-api", "Fusion (panel + judge)", autoCtx, false)
-	case strings.HasPrefix(id, "auto:"):
-		name := strings.TrimPrefix(id, "auto:")
-		return entry(id, "gollm-api", "Auto ("+name+")", s.profileContextWindow(ctx, name, autoCtx), true)
-	case strings.HasPrefix(strings.ToLower(id), "claude-"):
-		return entry(id, "gollm-api", id+" (auto)", autoCtx, true)
-	}
-	for _, m := range models {
-		if m.ModelID == id {
-			return entry(m.ModelID, m.Platform, m.DisplayName, advertisedContextWindow(m.ContextWindow), m.SupportsTools)
+	if ctxWin, maxWin, avail, found := s.resolveAdvertisedWindow(ctx, id, models); found {
+		name := id
+		switch {
+		case id == "auto":
+			name = "Auto (router picks the best available model)"
+		case id == "fusion":
+			name = "Fusion (panel + judge)"
+		case strings.HasPrefix(id, "auto:"):
+			name = "Auto (" + strings.TrimPrefix(id, "auto:") + ")"
+		default:
+			name = id + " (auto)"
 		}
+		return entry(id, "gollm-api", name, ctxWin, maxWin, avail, id != "fusion")
+	}
+	availableSet := map[int64]bool{}
+	for _, m := range s.availableModels(ctx, models) {
+		availableSet[m.DBID] = true
+	}
+	var rep *Model
+	groupAvailable, groupTools := false, false
+	for i := range models {
+		m := &models[i]
+		if m.ModelID != id {
+			continue
+		}
+		if availableSet[m.DBID] {
+			groupAvailable = true
+			if m.SupportsTools {
+				groupTools = true
+			}
+		}
+		if rep == nil || (availableSet[m.DBID] && !availableSet[rep.DBID]) {
+			rep = m
+		}
+	}
+	if rep != nil {
+		ctxWin, maxWin := s.groupContextWindow(ctx, id, models)
+		return entry(rep.ModelID, rep.Platform, rep.DisplayName, ctxWin, maxWin,
+			groupAvailable, groupTools || rep.SupportsTools)
 	}
 	return Result{Status: 404, Body: ErrorBody(
 		fmt.Sprintf("el modelo %q no existe en el catálogo o está deshabilitado", id),
@@ -497,7 +526,9 @@ func (s *Service) postJSONAuth(ctx context.Context, url string, payload []byte, 
 }
 
 // CodexModels serves GET /v1/codex/models, the catalog Codex
-// reads from model_catalog_url.
+// reads from model_catalog_url. Windows match /v1/models
+// (context_max.go); the shape demands a number, so an unknown
+// window falls back to the auto window, then 128000.
 func (s *Service) CodexModels(ctx context.Context) Result {
 	models, err := s.Store.EnabledModels(ctx)
 	if err != nil {
@@ -511,30 +542,38 @@ func (s *Service) CodexModels(ctx context.Context) Result {
 	if autoMax == 0 {
 		autoMax = autoCtx
 	}
-	data := []map[string]any{{
-		"slug": "auto", "display_name": "Auto",
-		"description":    "Router picks the best available model",
-		"context_window": autoCtx, "max_context_window": autoMax,
-		"supports_reasoning": true, "supports_images": true,
-		"base_instructions": "You are Codex, a coding agent. Help the user with software engineering tasks.",
-	}}
+	entry := func(slug, name, desc string, ctxWin, maxWin int64, images bool) map[string]any {
+		if ctxWin == 0 {
+			ctxWin = autoCtx
+		}
+		if maxWin < ctxWin {
+			maxWin = ctxWin
+		}
+		return map[string]any{
+			"slug": slug, "display_name": name, "description": desc,
+			"context_window": ctxWin, "max_context_window": maxWin,
+			"supports_reasoning": true, "supports_images": images,
+			"base_instructions": "You are Codex, a coding agent. Help the user with software engineering tasks.",
+		}
+	}
+	data := []map[string]any{
+		entry("auto", "Auto", "Router picks the best available model", autoCtx, autoMax, true),
+	}
 	seen := map[string]bool{"auto": true}
+	for _, id := range s.virtualModelIDs(ctx, models) {
+		ctxWin, maxWin, _, _ := s.resolveAdvertisedWindow(ctx, id, models)
+		data = append(data, entry(id, "Auto ("+strings.TrimPrefix(id, "auto:")+")",
+			"Named fallback chain served by GoLLM-API", ctxWin, maxWin, true))
+		seen[id] = true
+	}
 	for _, m := range models {
 		if seen[m.ModelID] {
 			continue
 		}
 		seen[m.ModelID] = true
-		ctxWindow := advertisedContextWindow(m.ContextWindow)
-		if ctxWindow == 0 {
-			ctxWindow = 128000
-		}
-		data = append(data, map[string]any{
-			"slug": m.ModelID, "display_name": m.DisplayName,
-			"description":    m.Platform + " model served by GoLLM-API",
-			"context_window": ctxWindow, "max_context_window": ctxWindow,
-			"supports_reasoning": true, "supports_images": m.Vision,
-			"base_instructions": "You are Codex, a coding agent. Help the user with software engineering tasks.",
-		})
+		ctxWin, maxWin := s.groupContextWindow(ctx, m.ModelID, models)
+		data = append(data, entry(m.ModelID, m.DisplayName,
+			m.Platform+" model served by GoLLM-API", ctxWin, maxWin, m.Vision))
 	}
 	body, _ := json.Marshal(map[string]any{"models": data})
 	return Result{Status: 200, Body: body}

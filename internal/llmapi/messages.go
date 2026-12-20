@@ -583,6 +583,7 @@ func anthropicContentBlocks(ans *chatAnswer) []map[string]any {
 // chat engine. Messages (websearch_surfaces.go) wraps it with the
 // agent web-search loop.
 func (s *Service) messagesOnce(ctx context.Context, raw []byte) Result {
+	ctx = WithSurface(ctx, "messages")
 	var req messagesRequest
 	if err := json.Unmarshal(raw, &req); err != nil {
 		return messagesError(400, "Invalid request: body must be JSON", "invalid_request")
@@ -639,7 +640,12 @@ func (s *Service) messagesOnce(ctx context.Context, raw []byte) Result {
 		"stop_reason":   stopReason,
 		"stop_sequence": stopSequence,
 		"usage": map[string]any{
-			"input_tokens": ans.InputTokens, "output_tokens": ans.OutputTokens,
+			// Anthropic input_tokens excludes cache reads;
+			// OpenAI prompt_tokens includes them. Reporting
+			// both whole double-counts the cached prefix
+			// and harnesses compact against the sum.
+			"input_tokens":                max(int64(0), ans.InputTokens-ans.CachedTokens),
+			"output_tokens":               ans.OutputTokens,
 			"cache_creation_input_tokens": 0, "cache_read_input_tokens": ans.CachedTokens,
 		},
 	})
@@ -664,13 +670,31 @@ func (s *Service) messagesOnce(ctx context.Context, raw []byte) Result {
 // /v1/messages/count_tokens (~4 chars/token over the translated
 // conversation and tools; an estimate, not a tokenizer).
 func (s *Service) CountTokens(raw []byte) Result {
+	return s.CountTokensCtx(context.Background(), raw)
+}
+
+// CountTokensCtx compresses like the original's count_tokens
+// (the estimate is of what routing would actually send) and
+// reports the mode/saving in the result header.
+func (s *Service) CountTokensCtx(ctx context.Context, raw []byte) Result {
 	var req messagesRequest
 	if err := json.Unmarshal(raw, &req); err != nil {
 		return messagesError(400, "Invalid request: body must be JSON", "invalid_request")
 	}
-	_, plainText, failRes := messagesToChat(&req)
+	chatBody, plainText, failRes := messagesToChat(&req)
 	if failRes != nil {
 		return *failRes
+	}
+	compressedBody, compressionHeader := s.compressChatBody(
+		WithSurface(ctx, "messages"), chatBody)
+	if len(compressedBody) < len(chatBody) {
+		// Estimate from the compressed conversation text.
+		var fields struct {
+			Messages []map[string]any `json:"messages"`
+		}
+		if json.Unmarshal(compressedBody, &fields) == nil {
+			plainText = compAllText(fields.Messages)
+		}
 	}
 	// Images cost roughly a thousand tokens each on vision
 	// models; count them so the estimate is not text-only.
@@ -687,7 +711,7 @@ func (s *Service) CountTokens(raw []byte) Result {
 		}
 	}
 	body, _ := json.Marshal(map[string]any{"input_tokens": estimateTextTokens(plainText) + images*1000})
-	return Result{Status: 200, Body: body}
+	return Result{Status: 200, Body: body, Compression: compressionHeader}
 }
 
 // --- streaming ---
@@ -909,6 +933,10 @@ func newMessagesStream(result Result, req *messagesRequest, estimatedIn int64) *
 		inputTokens := st.usageIn
 		if inputTokens == 0 {
 			inputTokens = st.estimatedIn
+		} else {
+			// Anthropic input excludes cache reads (see the
+			// non-streaming usage above).
+			inputTokens = max(int64(0), inputTokens-st.cachedTokens)
 		}
 		outputTokens := st.usageOut
 		if outputTokens == 0 {
@@ -933,30 +961,44 @@ func newMessagesStream(result Result, req *messagesRequest, estimatedIn int64) *
 
 // AnthropicModelsBody renders GET /v1/models in Anthropic shape
 // for clients that send anthropic-version: auto, the claude-*
-// discovery aliases (which /v1/messages routes to auto), profile
-// chains, then the enabled chat catalog. Embedding families are
-// not listed, as in the original.
+// discovery aliases (which /v1/messages routes to auto),
+// auto:<provider>/auto:<profile> chains, then the enabled chat
+// catalog. Every entry carries the same advertised window as
+// the OpenAI listing (max_input_tokens + context_length +
+// context_window + max_context_window): without one a harness
+// assumes a small default and compacts after a few messages
+// even on a 1M chain. Embedding families are not listed, as in
+// the original.
 func (s *Service) AnthropicModelsBody(ctx context.Context) ([]byte, error) {
 	models, err := s.Store.EnabledModels(ctx)
 	if err != nil {
 		return nil, err
 	}
 	const createdAt = "2026-01-01T00:00:00Z"
-	data := []map[string]any{
-		{"type": "model", "id": "auto", "display_name": "Auto (router picks the best available model)", "created_at": createdAt},
-		{"type": "model", "id": "claude-opus-4-5", "display_name": "Opus (auto)", "created_at": createdAt},
-		{"type": "model", "id": "claude-sonnet-4-5", "display_name": "Sonnet (auto)", "created_at": createdAt},
-		{"type": "model", "id": "claude-haiku-4-5", "display_name": "Haiku (auto)", "created_at": createdAt},
-	}
-	if ps, ok := s.Store.(ProfileStore); ok {
-		if names, err := ps.ProfileNames(ctx); err == nil {
-			for _, name := range names {
-				data = append(data, map[string]any{
-					"type": "model", "id": "auto:" + name,
-					"display_name": "Auto (" + name + ")", "created_at": createdAt,
-				})
-			}
+	entry := func(id, name string, ctxWin, maxWin int64) map[string]any {
+		obj := map[string]any{
+			"type": "model", "id": id, "display_name": name, "created_at": createdAt,
 		}
+		if ctxWin > 0 {
+			obj["max_input_tokens"] = ctxWin
+			obj["context_length"] = ctxWin
+			obj["context_window"] = ctxWin
+		}
+		if maxWin > 0 {
+			obj["max_context_window"] = maxWin
+		}
+		return obj
+	}
+	autoCtx, autoMax, _, _ := s.resolveAdvertisedWindow(ctx, "auto", models)
+	data := []map[string]any{
+		entry("auto", "Auto (router picks the best available model)", autoCtx, autoMax),
+		entry("claude-opus-4-5", "Opus (auto)", autoCtx, autoMax),
+		entry("claude-sonnet-4-5", "Sonnet (auto)", autoCtx, autoMax),
+		entry("claude-haiku-4-5", "Haiku (auto)", autoCtx, autoMax),
+	}
+	for _, id := range s.virtualModelIDs(ctx, models) {
+		ctxWin, maxWin, _, _ := s.resolveAdvertisedWindow(ctx, id, models)
+		data = append(data, entry(id, "Auto ("+strings.TrimPrefix(id, "auto:")+")", ctxWin, maxWin))
 	}
 	seen := map[string]bool{}
 	for _, d := range data {
@@ -971,9 +1013,8 @@ func (s *Service) AnthropicModelsBody(ctx context.Context) ([]byte, error) {
 		if name == "" {
 			name = m.ModelID
 		}
-		data = append(data, map[string]any{
-			"type": "model", "id": m.ModelID, "display_name": name, "created_at": createdAt,
-		})
+		ctxWin, maxWin := s.groupContextWindow(ctx, m.ModelID, models)
+		data = append(data, entry(m.ModelID, name, ctxWin, maxWin))
 	}
 	return json.Marshal(map[string]any{
 		"data": data, "has_more": false,

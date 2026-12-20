@@ -55,7 +55,10 @@ func (s *Service) OllamaVersion() Result {
 	return Result{Status: 200, Body: body}
 }
 
-// OllamaShow serves POST /api/show.
+// OllamaShow serves POST /api/show. The context length is
+// the same advertised window as /v1/models (virtual chains
+// included); the shape demands a number, so unknown falls
+// back to the auto window, then 128000.
 func (s *Service) OllamaShow(ctx context.Context, raw []byte) Result {
 	var req struct {
 		Name  string `json:"name"`
@@ -66,18 +69,19 @@ func (s *Service) OllamaShow(ctx context.Context, raw []byte) Result {
 	if req.Model != "" {
 		name = ollamaModelName(req.Model)
 	}
-	contextWindow := int64(128000)
+	contextWindow := int64(0)
 	if models, err := s.Store.EnabledModels(ctx); err == nil {
-		if name == "auto" {
-			if autoCtx := s.autoContextWindow(ctx, models); autoCtx > 0 {
-				contextWindow = autoCtx
-			}
+		if ctxWin, _, _, found := s.resolveAdvertisedWindow(ctx, name, models); found {
+			contextWindow = ctxWin
+		} else {
+			contextWindow, _ = s.groupContextWindow(ctx, name, models)
 		}
-		for _, m := range models {
-			if m.ModelID == name && m.ContextWindow > 0 {
-				contextWindow = advertisedContextWindow(m.ContextWindow)
-			}
+		if contextWindow == 0 {
+			contextWindow = s.autoContextWindow(ctx, models)
 		}
+	}
+	if contextWindow == 0 {
+		contextWindow = 128000
 	}
 	body, _ := json.Marshal(map[string]any{
 		"modelfile": "", "parameters": "", "template": "",
@@ -85,6 +89,7 @@ func (s *Service) OllamaShow(ctx context.Context, raw []byte) Result {
 		"model_info": map[string]any{
 			"general.architecture": "gollm-api",
 			"gollm.context_length": contextWindow,
+			"llama.context_length": contextWindow,
 		},
 		"capabilities": []string{"completion", "tools"},
 	})
@@ -427,13 +432,20 @@ func (s *Service) resolveGeminiModel(ctx context.Context, model string) string {
 	return model
 }
 
-// GeminiModels serves GET /v1beta/models.
+// GeminiModels serves GET /v1beta/models. inputTokenLimit is
+// the same advertised window as /v1/models (virtual chains
+// included); unknown falls back to the auto window, then
+// 128000, because the shape demands a number.
 func (s *Service) GeminiModels(ctx context.Context) Result {
 	models, err := s.Store.EnabledModels(ctx)
 	if err != nil {
 		return geminiError(500, err.Error(), "INTERNAL")
 	}
+	autoCtx := s.autoContextWindow(ctx, models)
 	shape := func(id, name string, contextWindow int64) map[string]any {
+		if contextWindow == 0 {
+			contextWindow = autoCtx
+		}
 		if contextWindow == 0 {
 			contextWindow = 128000
 		}
@@ -445,14 +457,20 @@ func (s *Service) GeminiModels(ctx context.Context) Result {
 			"version":                    id,
 		}
 	}
-	data := []map[string]any{shape("auto", "Auto (router picks the best available model)", s.autoContextWindow(ctx, models))}
+	data := []map[string]any{shape("auto", "Auto (router picks the best available model)", autoCtx)}
 	seen := map[string]bool{"auto": true}
+	for _, id := range s.virtualModelIDs(ctx, models) {
+		ctxWin, _, _, _ := s.resolveAdvertisedWindow(ctx, id, models)
+		data = append(data, shape(id, "Auto ("+strings.TrimPrefix(id, "auto:")+")", ctxWin))
+		seen[id] = true
+	}
 	for _, m := range models {
 		if seen[m.ModelID] {
 			continue
 		}
 		seen[m.ModelID] = true
-		data = append(data, shape(m.ModelID, m.DisplayName, advertisedContextWindow(m.ContextWindow)))
+		ctxWin, _ := s.groupContextWindow(ctx, m.ModelID, models)
+		data = append(data, shape(m.ModelID, m.DisplayName, ctxWin))
 	}
 	body, _ := json.Marshal(map[string]any{"models": data})
 	return Result{Status: 200, Body: body}

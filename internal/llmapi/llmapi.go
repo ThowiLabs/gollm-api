@@ -511,25 +511,29 @@ func (s *Service) ModelsBody(ctx context.Context) ([]byte, error) {
 		available[m.DBID] = true
 	}
 	autoCtx := s.autoContextWindow(ctx, models)
-	virtual := func(id, name string, ctxWin int64) map[string]any {
+	autoMax := s.autoMaxContextWindow(ctx, models)
+	// Every virtual entry advertises its own chain's servable
+	// window and max (context_max.go): auto:<provider> its
+	// provider's, auto:<profile> its profile's servable rows,
+	// never one global number for all.
+	virtual := func(id, name string, ctxWin, maxWin int64, avail bool) map[string]any {
 		entry := map[string]any{
 			"id": id, "object": "model", "created": 0,
 			"owned_by": "gollm-api", "name": name, "favorite": false,
-			"available": ctxWin > 0 || len(available) > 0,
+			"available": avail,
 		}
 		if ctxWin > 0 {
 			entry["context_window"] = ctxWin
 			entry["context_length"] = ctxWin
 		}
+		if maxWin > 0 {
+			entry["max_context_window"] = maxWin
+		}
 		return entry
 	}
-	autoEntry := virtual("auto", "Auto (router picks the best available model)", autoCtx)
-	if maxCtx := s.autoMaxContextWindow(ctx, models); maxCtx > 0 {
-		autoEntry["max_context_window"] = maxCtx
-	}
 	data := []map[string]any{
-		autoEntry,
-		virtual("fusion", "Fusion (panel of models answer in parallel, a judge synthesizes one answer)", autoCtx),
+		virtual("auto", "Auto (router picks the best available model)", autoCtx, autoMax, len(available) > 0),
+		virtual("fusion", "Fusion (panel of models answer in parallel, a judge synthesizes one answer)", autoCtx, autoMax, len(available) > 0),
 	}
 	for _, alias := range []struct{ id, name string }{
 		{"claude-opus-4-5", "Opus (auto)"},
@@ -544,43 +548,49 @@ func (s *Service) ModelsBody(ctx context.Context) ([]byte, error) {
 			}
 		}
 		if !collides && len(available) > 0 {
-			data = append(data, virtual(alias.id, alias.name, autoCtx))
+			data = append(data, virtual(alias.id, alias.name, autoCtx, autoMax, true))
 		}
 	}
-	if ps, ok := s.Store.(ProfileStore); ok {
-		if names, err := ps.ProfileNames(ctx); err == nil {
-			for _, name := range names {
-				ctxWin := s.profileContextWindow(ctx, name, autoCtx)
-				data = append(data, virtual("auto:"+name, "Auto: "+name+" (named fallback chain)", ctxWin))
+	// auto:<provider> first (provider wins a profile name
+	// collision, §52), then auto:<profile>.
+	for _, id := range s.virtualModelIDs(ctx, models) {
+		name := strings.TrimPrefix(id, "auto:")
+		ctxWin, maxWin, avail, _ := s.resolveAdvertisedWindow(ctx, id, models)
+		label := "Auto: " + name + " (named fallback chain)"
+		if p, ok := Platforms[name]; ok {
+			// Only label as provider when it really is one
+			// with available rows; a profile may share a
+			// platform name only when the provider is down.
+			isProvider := false
+			for _, m := range models {
+				if m.Platform == name && available[m.DBID] {
+					isProvider = true
+					break
+				}
+			}
+			if isProvider {
+				label = "Auto · " + p.Name + " (solo este provider)"
 			}
 		}
-	}
-	// auto:<provider>: un modelo virtual por provider con
-	// modelos disponibles y no desactivado, en la lista de
-	// modelos (no un endpoint aparte). Enruta solo dentro de
-	// ese provider. Si un perfil se llama igual que un
-	// provider, gana el provider (documentado §52).
-	disabled := s.disabledProviders(ctx)
-	providerSeen := map[string]bool{}
-	for _, m := range models {
-		if !available[m.DBID] || providerSeen[m.Platform] || disabled[m.Platform] {
-			continue
-		}
-		providerSeen[m.Platform] = true
-		name := m.Platform
-		if p, ok := Platforms[m.Platform]; ok {
-			name = p.Name
-		}
-		data = append(data, virtual("auto:"+m.Platform, "Auto · "+name+" (solo este provider)", autoCtx))
+		data = append(data, virtual(id, label, ctxWin, maxWin, avail))
 	}
 	seen := map[string]bool{}
 	for _, d := range data {
 		seen[d["id"].(string)] = true
 	}
 	// Representative row per model_id: available first, then
-	// smartest, like the original's dedupe.
+	// smartest, like the original's dedupe. The advertised
+	// window is the servable window of the whole group.
 	representative := map[string]Model{}
+	groupAvailable := map[string]bool{}
+	groupTools := map[string]bool{}
 	for _, m := range models {
+		if available[m.DBID] {
+			groupAvailable[m.ModelID] = true
+			if m.SupportsTools {
+				groupTools[m.ModelID] = true
+			}
+		}
 		cur, ok := representative[m.ModelID]
 		if !ok ||
 			(available[m.DBID] && !available[cur.DBID]) ||
@@ -599,11 +609,15 @@ func (s *Service) ModelsBody(ctx context.Context) ([]byte, error) {
 			"favorite": favoriteByModelID[rep.ModelID],
 			"name":     rep.DisplayName,
 		}
-		if adv := advertisedContextWindow(rep.ContextWindow); adv > 0 {
-			entry["context_window"] = adv
-			entry["context_length"] = adv
+		ctxWin, maxWin := s.groupContextWindow(ctx, rep.ModelID, models)
+		if ctxWin > 0 {
+			entry["context_window"] = ctxWin
+			entry["context_length"] = ctxWin
 		}
-		if available[rep.DBID] {
+		if maxWin > 0 {
+			entry["max_context_window"] = maxWin
+		}
+		if groupAvailable[rep.ModelID] {
 			entry["available"] = true
 			entry["unavailable_reason"] = nil
 		} else {
@@ -611,7 +625,7 @@ func (s *Service) ModelsBody(ctx context.Context) ([]byte, error) {
 			entry["unavailable_reason"] = "no_key"
 		}
 		params := []string{"temperature", "top_p", "max_tokens", "max_completion_tokens", "stop", "stream"}
-		if rep.SupportsTools {
+		if groupTools[rep.ModelID] || rep.SupportsTools {
 			params = append(params, "tools", "tool_choice")
 		}
 		entry["supported_parameters"] = params
@@ -679,6 +693,9 @@ type Result struct {
 	// Trail is the fallback ladder walked (platform/model:status),
 	// surfaced as X-Fallback-Trail like the original.
 	Trail string
+	// Compression is the X-FreeLLM-Compress header value
+	// ("standard; saved~=1234") for chat-shaped surfaces.
+	Compression string
 }
 
 // usableKeys filters to keys that decrypt to something: a stored
@@ -698,7 +715,19 @@ func (s *Service) usableKeys(keys []Key) []Key {
 // the upstream accepts: once a streaming response is handed back,
 // its bytes are the answer, good or truncated. Chat (websearch.go)
 // wraps it with the agent web-search loop.
-func (s *Service) chatOnce(ctx context.Context, raw []byte) Result {
+func (s *Service) chatOnce(ctx context.Context, raw []byte) (result Result) {
+	// Compression first (off by default): routing, quotas and
+	// the guardrail all see the compressed request, like the
+	// original. Session identity (sticky, handoff, reasoning)
+	// keys off the caller's original first user turn, before
+	// an aging/budget engine can rewrite it (#1889).
+	identityRaw := raw
+	raw, compressionHeader := s.compressChatBody(ctx, raw)
+	defer func() {
+		if result.Compression == "" {
+			result.Compression = compressionHeader
+		}
+	}()
 	var req chatRequest
 	if err := json.Unmarshal(raw, &req); err != nil || req.Model == "" {
 		return Result{Status: 400, Body: ErrorBody("falta el campo model o el cuerpo no es JSON válido", "invalid_request_error", "invalid_model")}
@@ -939,7 +968,7 @@ func (s *Service) chatOnce(ctx context.Context, raw []byte) Result {
 		// conversation goes first (30 min TTL), so a chat does
 		// not hop models mid-thread; failover walks the rest.
 		if !freshRoute(ctx) {
-			if stickyID, ok := stickyModel(raw, sessionID(ctx), stickyScope, s.now()); ok {
+			if stickyID, ok := stickyModel(identityRaw, sessionID(ctx), stickyScope, s.now()); ok {
 				candidates = stickyFirst(candidates, stickyID)
 			}
 		}
@@ -988,13 +1017,37 @@ func (s *Service) chatOnce(ctx context.Context, raw []byte) Result {
 		candidates = vision
 	}
 	if !isAuto && len(candidates) > 1 && !freshRoute(ctx) {
-		if stickyID, ok := stickyModel(raw, sessionID(ctx), stickyScope, s.now()); ok {
+		if stickyID, ok := stickyModel(identityRaw, sessionID(ctx), stickyScope, s.now()); ok {
 			candidates = stickyFirst(candidates, stickyID)
 		}
 	}
 	if len(candidates) == 0 {
 		return Result{Status: 503, Body: ErrorBody("ningún modelo habilitado puede servir esta petición", "server_error", "no_model_available")}
 	}
+
+	// Context handoff (opt-in, auto chat only) + reasoning
+	// replay keys, caller-scoped (#1890). The session key
+	// hashes the pre-compression first user turn.
+	handoffOn := isAuto && surfaceOf(ctx) == "chat" && s.handoffEnabled(ctx)
+	rawSessionKey := sessionKey(identityRaw, sessionID(ctx), stickyScope)
+	scopedSessionKey := ""
+	if rawSessionKey != "" {
+		scopedSessionKey = callerScope(ctx) + ":" + rawSessionKey
+	}
+	handoffKey := ""
+	if handoffOn {
+		handoffKey = scopedSessionKey
+		if handoffKey != "" {
+			var fields struct {
+				Messages []map[string]any `json:"messages"`
+			}
+			if json.Unmarshal(raw, &fields) == nil {
+				recordHandoffIncoming(handoffKey, fields.Messages, s.now())
+			}
+		}
+	}
+	reasoningKey := scopedSessionKey
+	handoffPossible := handoffOn && handoffHasPriorModel(handoffKey, s.now())
 
 	var lastErr string
 	allSaturated := true        // §47: todo fallo fue saturación transitoria
@@ -1006,6 +1059,11 @@ func (s *Service) chatOnce(ctx context.Context, raw []byte) Result {
 	var quotaNote string
 	var quotaRetryAfter int64
 	estimatedTokens := EstimateTokens(raw)
+	if handoffPossible {
+		// Pad quota/context estimates for the injected
+		// handoff message, only on turns where it can fire.
+		estimatedTokens += handoffMaxTokens
+	}
 	tried := 0
 	// Wall-clock retry budget (routing_live.go): serial failover
 	// had no time bound — candidates x keys x a 300s attempt
@@ -1128,17 +1186,19 @@ loop:
 						break loop
 					}
 				}
-				opts := attemptOpts{ordinal: tried, requestStart: requestStart, silentCap: silentCap}
+				opts := attemptOpts{ordinal: tried, requestStart: requestStart, silentCap: silentCap,
+					handoffKey: handoffKey, reasoningKey: reasoningKey, handoffOn: handoffOn}
 				if tried > 1 && budget > 0 {
 					opts.hedgeDeadline = requestStart.Add(budget)
 					opts.budget = budget
 				}
 				tried++
 				release := acquireKeyLease(key.ID)
-				res, retryable, done := s.attempt(ctx, raw, req, model, platform, key, opts)
+				outboundRaw := applyHandoffAndReplay(raw, model, handoffKey, reasoningKey, handoffOn, s.now())
+				res, retryable, done := s.attempt(ctx, outboundRaw, req, model, platform, key, opts)
 				trail = append(trail, fmt.Sprintf("%s/%s:%d", model.Platform, model.ModelID, res.status))
 				if done {
-					setStickyModel(raw, sessionID(ctx), stickyScope, model.DBID, s.now())
+					setStickyModel(identityRaw, sessionID(ctx), stickyScope, model.DBID, s.now())
 					finish := res.finish
 					stream := res.stream
 					if stream != nil {
@@ -1245,6 +1305,11 @@ type attemptOpts struct {
 	hedgeDeadline time.Time // abort a silent attempt at this instant
 	budget        time.Duration
 	silentCap     time.Duration
+	// handoff/reasoning session keys (handoff.go); empty =
+	// no recording (fusion panel, inner turns).
+	handoffKey   string
+	reasoningKey string
+	handoffOn    bool
 }
 
 // attempt tries one key. done=true means the result is final
@@ -1584,6 +1649,10 @@ func (s *Service) attempt(ctx context.Context, raw []byte, req chatRequest, mode
 			return attemptResult{status: 502, body: ErrorBody(msg, "server_error", "upstream_error"), message: msg}, true, false
 		}
 		streamBody = buffered
+		capture := newReasoningCaptureReader(streamBody)
+		if opts.reasoningKey != "" {
+			streamBody = capture
+		}
 		finish := func(in, out int64, copyErr error) {
 			cancel()
 			if errors.Is(copyErr, ErrClientDisconnected) {
@@ -1601,6 +1670,11 @@ func (s *Service) attempt(ctx context.Context, raw []byte, req chatRequest, mode
 			}
 			RecordModelSuccess(model.DBID, s.now())
 			record("success", in, out, "")
+			if opts.handoffOn {
+				recordHandoffModel(opts.handoffKey, model.Platform+":"+model.ModelID, s.now())
+			}
+			rememberReasoning(opts.reasoningKey, model.Platform+":"+model.ModelID,
+				capture.reasoning.String(), s.now())
 		}
 		return attemptResult{status: 200, stream: streamBody, finish: finish}, false, true
 	}
@@ -1629,6 +1703,11 @@ func (s *Service) attempt(ctx context.Context, raw []byte, req chatRequest, mode
 	in, out := usageOf(respBody)
 	RecordModelSuccess(model.DBID, s.now())
 	record("success", in, out, "")
+	if opts.handoffOn {
+		recordHandoffModel(opts.handoffKey, model.Platform+":"+model.ModelID, s.now())
+	}
+	rememberReasoning(opts.reasoningKey, model.Platform+":"+model.ModelID,
+		reasoningFromBody(respBody), s.now())
 	return attemptResult{status: 200, body: respBody, inputTokens: in, outputTokens: out}, false, true
 }
 

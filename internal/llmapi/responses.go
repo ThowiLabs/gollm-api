@@ -501,6 +501,7 @@ func responsesToolsEcho(req *responsesRequest) []map[string]any {
 // engine. Responses (websearch_surfaces.go) wraps it with the
 // agent web-search loop.
 func (s *Service) responsesOnce(ctx context.Context, raw []byte) Result {
+	ctx = WithSurface(ctx, "responses")
 	var req responsesRequest
 	if err := json.Unmarshal(raw, &req); err != nil || strings.TrimSpace(req.Model) == "" {
 		return responsesError(400, "Invalid request: `model` is required and the body must be JSON", "invalid_request")

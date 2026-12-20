@@ -235,7 +235,7 @@ func Messages(r *web.Request) *web.Response {
 
 // CountTokens serves POST /v1/messages/count_tokens.
 func CountTokens(r *web.Request) *web.Response {
-	svc, _, _, denied := authCtx(r, true)
+	svc, ctx, _, denied := authCtx(r, true)
 	if denied != nil {
 		return denied
 	}
@@ -243,7 +243,7 @@ func CountTokens(r *web.Request) *web.Response {
 	if failRes != nil {
 		return failRes
 	}
-	return respond(r, svc.CountTokens(raw))
+	return respond(r, svc.CountTokensCtx(ctx, raw))
 }
 
 // Images serves POST /v1/images/generations.
