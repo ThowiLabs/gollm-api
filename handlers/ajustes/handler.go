@@ -85,6 +85,7 @@ var settingFields = []struct {
 	{"system_date_injection", "Fecha del sistema", "off, web_search o always: inyecta la fecha UTC en el system prompt.", "off"},
 	{"ollama_emulation", "Emulación Ollama (/api)", "off, open-loopback (solo localhost) o key-required (Bearer con la key unificada).", "off"},
 	{"enable_mcp", "Servidor MCP (/mcp)", "1 = activo, 0 = apagado.", "1"},
+	{"gollm_google_native", "Google nativo (generateContent)", "1 = las keys de Google usan la API nativa de Gemini en vez del endpoint OpenAI-compat. 0 = compat (por defecto).", "0"},
 	{"response_cache_enabled", "Caché exacta de respuestas", "1 = activo (solo no-stream, temperatura baja; ahorra cuota en reintentos idénticos).", "0"},
 	{"response_cache_ttl_seconds", "TTL de la caché (segundos)", "Vacío = 3600.", "3600"},
 	{"health_interval_minutes", "Intervalo de salud (minutos)", "Sondeo periódico de keys (lecturas gratis). Vacío = 30, 0 = apagado.", "30"},

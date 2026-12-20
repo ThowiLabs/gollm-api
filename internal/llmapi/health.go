@@ -74,6 +74,34 @@ func (s *Service) ProbeKey(ctx context.Context, key Key) ProbeResult {
 	if !ok {
 		return ProbeResult{Status: "error", Error: fmt.Sprintf("plataforma %q sin adaptador", key.Platform)}
 	}
+	if key.Platform == "puter" {
+		// Puter no tiene /models: la lectura gratuita es metering/usage.
+		base := platform.BaseURL
+		if key.BaseURL != nil && *key.BaseURL != "" {
+			base = *key.BaseURL
+		}
+		ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(base, "/")+"/metering/usage", nil)
+		if err != nil {
+			return ProbeResult{Status: "error", Error: err.Error()}
+		}
+		req.Header.Set("Authorization", "Bearer "+plain)
+		resp, err := s.client().Do(req)
+		if err != nil {
+			return ProbeResult{Status: "error", Error: "sin respuesta del proveedor: " + err.Error()}
+		}
+		defer resp.Body.Close()
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+		switch {
+		case resp.StatusCode >= 200 && resp.StatusCode < 300:
+			return ProbeResult{Status: "healthy"}
+		case resp.StatusCode == 401 || resp.StatusCode == 403:
+			return ProbeResult{Status: "invalid", Error: fmt.Sprintf("HTTP %d", resp.StatusCode)}
+		default:
+			return ProbeResult{Status: "error", Error: fmt.Sprintf("HTTP %d", resp.StatusCode)}
+		}
+	}
 	base := platform.BaseURL
 	if key.BaseURL != nil && *key.BaseURL != "" {
 		base = *key.BaseURL

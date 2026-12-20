@@ -4665,3 +4665,40 @@ Corrección, sin borrar modelos (sirven de pago):
   (nunca más del tope dentro); `go vet ./...` y `go test ./...`
   verdes. Sin cuota real. Vista autenticada no comprobada sin
   sesión del dueño.
+
+## 63. Adaptadores nativos no OpenAI-compat prioritarios (2026-12-20)
+
+Inventario contra `server/src/providers` de la referencia. La
+mayoría ya viajaba por el adaptador genérico o por su endpoint
+compat oficial. Entraron los nativos de texto viables:
+
+- Sail: Responses en background con polling
+  (`metadata.completion_window=flex`, como el original), tools y
+  reasoning traducidos, stream sintetizado desde la respuesta
+  completa. Plataforma `sail` registrada.
+- Puter: `drivers/call` nativo con los 99 modelos fijados del
+  original (`puter_models.go`); sin tools; salud por
+  `metering/usage`. Plataforma `puter` registrada.
+- Google nativo opt-in (`gollm_google_native=1`):
+  generateContent y streamGenerateContent con system, tools
+  (functionDeclarations saneadas), imágenes data URL y usage
+  real. Por defecto sigue el endpoint compat.
+- Cohere: saneo de tools (`additionalProperties`/`$schema`
+  fuera, recursivo), que es lo que el original hace sobre su
+  endpoint compat.
+- Nutrient y SilvR: OpenAI-compat del original que faltaban en
+  el registro.
+
+Aparcados con motivo: freeai (solo voz/embeddings,
+`supportsChat=false` en el original), tanod
+(embeddings/decisión), apify/hfspaces/roboflow/cloudinary
+(media/especialistas), proveedores de voz (rime, speechflow,
+speechify, sttai, freetts, varosity, voice-gateways) y de
+búsqueda (ya en search.go). AI Horde, ACLIDE, JamAI y Moondream
+ya viajan por su endpoint OpenAI-compat.
+
+Verificación: tests con mocks HTTP (polling Sail, wire Puter y
+modelo no fijado 400, generateContent y stream SSE Google,
+saneo Cohere), `go vet ./...` y `go test ./...` verdes. Sin
+cuota real: ningún provider real fue llamado. Vista autenticada
+no comprobada sin sesión del dueño.

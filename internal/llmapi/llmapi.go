@@ -140,7 +140,14 @@ var Platforms = map[string]Platform{
 	"voidai":        {Name: "VoidAI", BaseURL: "https://api.voidai.app/v1"},
 	"munito":        {Name: "Munito", BaseURL: "https://api.munito.ai/inference/v1"},
 	"kado":          {Name: "Kado", BaseURL: "https://api.kado.so/v1"},
-	"custom":        {Name: "Custom (OpenAI-compatible)", BaseURL: ""},
+	// Adaptadores nativos y compat que faltaban (§63): sail y puter
+	// no tienen /chat/completions (native_adapters.go); nutrient y
+	// silvr son OpenAI-compat del original sin registrar.
+	"sail":     {Name: "Sail Research", BaseURL: "https://api.sailresearch.com/v1"},
+	"puter":    {Name: "Puter", BaseURL: "https://api.puter.com"},
+	"nutrient": {Name: "Nutrient", BaseURL: "https://api.nutrient.io/ai/v1"},
+	"silvr":    {Name: "SilvR AI", BaseURL: "https://api.silvrai.net/v1"},
+	"custom":   {Name: "Custom (OpenAI-compatible)", BaseURL: ""},
 }
 
 // PlatformNames lists the registry for the panel's select, custom
@@ -155,7 +162,7 @@ func PlatformNames() []string {
 		"logfare", "longcat", "lucidity", "nara", "navy", "orcarouter", "ovh",
 		"powertokens", "qianfan", "radeon", "reka", "requesty", "routeway",
 		"sealion", "septor", "siliconflow", "tokenreply", "unorouter",
-		"volcengine", "waterfall", "xfyun", "xkiro",
+		"volcengine", "waterfall", "xfyun", "xkiro", "sail", "puter", "nutrient", "silvr",
 		"aclide", "aihorde", "apinex", "beatapi", "blaze", "blockrun", "electronhub", "freeinference", "freemodel", "gizmo", "inferbase", "iteracompute", "jamai", "kenari", "kiosapi", "llmkiwi", "llmtr", "meldport", "modelscope", "moondream", "nabh", "novai", "onomeo", "plugsky", "router9", "simplellm", "speka", "typhoon", "zro", "meganova", "voidai", "munito", "kado", "custom",
 	}
 }
@@ -1464,6 +1471,48 @@ func (s *Service) attempt(ctx context.Context, raw []byte, req chatRequest, mode
 				body = encoded
 			}
 		}
+	}
+	if model.Platform == "cohere" {
+		body = sanitizeCohereBody(body)
+	}
+	// Adaptadores nativos (§63): sail/puter siempre, google con
+	// gollm_google_native=1. El resultado ya viene en formato
+	// OpenAI; errores clasifican y benchean como el resto.
+	if s.nativeAdapterEnabled(ctx, model.Platform) {
+		outcome := s.runNativeAdapter(ctx, body, req, model, base, bearer)
+		if outcome.status >= 200 && outcome.status < 300 {
+			if req.Stream && outcome.stream != nil {
+				finish := func(in, out int64, copyErr error) {
+					if copyErr != nil {
+						RecordModelFailure(model.DBID, penaltyPerFail, s.now())
+						record("error", in, out, copyErr.Error())
+						return
+					}
+					RecordModelSuccess(model.DBID, s.now())
+					record("success", in, out, "")
+				}
+				return attemptResult{status: 200, stream: outcome.stream, finish: finish}, false, true
+			}
+			respBody := normalizeChatResponseBody(outcome.body, raw)
+			respBody = rewriteServedModel(respBody, model.ModelID)
+			in, out := usageOf(respBody)
+			RecordModelSuccess(model.DBID, s.now())
+			record("success", in, out, "")
+			return attemptResult{status: 200, body: respBody, inputTokens: in, outputTokens: out}, false, true
+		}
+		msg := outcome.errMsg
+		if msg == "" {
+			msg = upstreamMessage(outcome.body, outcome.status)
+		}
+		clase := clasificarErrorProveedor(outcome.status, msg, requestHasImages(raw))
+		record("error", 0, 0, mensajeClase(clase.Clase, msg))
+		if clase.Descartar {
+			s.markSinAcceso(ctx, model, outcome.status, msg)
+		}
+		s.benchKeyClase(ctx, model, key.ID, clase, outcome.status, 0)
+		return attemptResult{status: clase.HTTP,
+			body:    ErrorBodyClase("["+clase.Clase+"] "+msg, clase.Tipo, clase.Codigo, clase.Clase),
+			message: msg, clase: clase.Clase, saturated: clase.Clase == ClaseSaturado}, clase.Retryable, false
 	}
 	url := strings.TrimRight(base, "/") + "/chat/completions"
 	if model.Platform == CommandCodePlatform {

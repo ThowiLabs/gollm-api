@@ -93,6 +93,10 @@ var SignupURLs = map[string]string{
 	"voidai":         "https://voidai.app/dashboard/settings",
 	"munito":         "https://console.munito.ai/keys",
 	"kado":           "https://kado.so/dashboard/keys",
+	"sail":           "https://app.sailresearch.com",
+	"puter":          "https://puter.com/dashboard",
+	"nutrient":       "https://dashboard.nutrient.io",
+	"silvr":          "https://dashboard.silvrai.net",
 }
 
 // SignupURL devuelve la URL oficial de registro/claves de la
