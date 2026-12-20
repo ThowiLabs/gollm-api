@@ -48,9 +48,9 @@ func (c *GollmSetup) Run(ctx context.Context, con *console.Console) error {
 		return err
 	}
 	if len(applied) == 0 {
-		con.Linef("Level B migrations: already up to date on %s", path)
+		con.Linef("Migraciones Nivel B al día en %s", path)
 	} else {
-		con.Successf("Level B migrations: %d applied on %s", len(applied), path)
+		con.Successf("Migraciones Nivel B: %d aplicadas en %s", len(applied), path)
 	}
 
 	if cfg != nil && cfg.Session.Driver == "database" {
@@ -67,8 +67,9 @@ func (c *GollmSetup) Run(ctx context.Context, con *console.Console) error {
 		}
 		con.Linef("Framework cache tables ready: %s, %s", cfg.Cache.Table, cfg.Cache.LockTable)
 	} else {
-		con.Line("Cache store is memory: no framework cache tables needed")
+		con.Line("Caché en memoria: no hacen falta tablas del framework")
 	}
+	con.Line("Siguientes pasos: gollm:doctor para diagnosticar; gollm:create-admin si aún no hay usuario; luego arranca el servidor y entra en /login.")
 	return nil
 }
 

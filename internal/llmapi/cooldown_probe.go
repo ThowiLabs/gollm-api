@@ -204,6 +204,8 @@ func RunCooldownProbePass(ctx context.Context, pool *sql.DB, svc *Service, now t
 			cleared += int(n)
 			if n > 0 {
 				slog.Info("cooldown levantado por sondeo", "key", keyID, "platform", key.Platform, "cooldowns", n)
+				LogEventPool(ctx, pool, "info", "cooldown_probe", key.Platform, "", "cooldown_cleared",
+					"cooldown heurístico levantado por sondeo de salud")
 			}
 		}
 	}
@@ -312,6 +314,8 @@ func RunRetirementReview(ctx context.Context, pool *sql.DB, svc *Service, now ti
 			delete(marks, SinAccesoKey(platform, modelID))
 			revived++
 			slog.Info("modelo retirado rehabilitado por revisión programada", "platform", platform, "model", modelID)
+			LogEventPool(ctx, pool, "info", "retirement_review", platform, modelID, "model_revived",
+				"modelo retirado rehabilitado: volvió a listarse en /models")
 		}
 	}
 	if revived > 0 {

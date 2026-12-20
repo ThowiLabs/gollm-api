@@ -43,11 +43,23 @@ func Show(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+	extra, _ := analytics.LoadExtra(r, db.From(r), rep.Days)
+	pageNum, _ := strconv.Atoi(r.URL.Query().Get("page"))
+	filter := analytics.LogFilter{
+		Level:    r.URL.Query().Get("level"),
+		Provider: r.URL.Query().Get("provider"),
+		Model:    r.URL.Query().Get("model"),
+		Event:    r.URL.Query().Get("event"),
+		Text:     r.URL.Query().Get("q"),
+		Page:     pageNum,
+		PerPage:  50,
+	}
+	logs, _ := analytics.LoadLogs(r, db.From(r), filter)
 	token := ""
 	if r.HasSession() {
 		token = r.Session().Token()
 	}
-	return shell.Page(page(rep, token))
+	return shell.Page(page(rep, token, extraCard(extra)+logsCard(rep.Days, filter, logs)))
 }
 
 func pct(v float64) string {
@@ -73,7 +85,7 @@ func groupRows(groups []analytics.Group, max int64) string {
 	return b.String()
 }
 
-func page(rep *analytics.Report, csrfToken string) string {
+func page(rep *analytics.Report, csrfToken string, extraCards ...string) string {
 	var maxDay, maxPlatform, maxModel int64
 	for _, d := range rep.Daily {
 		if d.Requests > maxDay {
@@ -169,6 +181,6 @@ func page(rep *analytics.Report, csrfToken string) string {
 %s</main></div><script>document.querySelectorAll(".bar i[data-w]").forEach(function(el){el.style.width=el.dataset.w+"%%";});</script>`+shell.Script+`</body></html>`,
 		rep.Days, on7, on30, rep.Requests, pct(rep.SuccessRate()), rep.Tokens,
 		rep.AvgLatency, rep.P95Latency, daily.String(),
-		groupRows(rep.ByPlatform, maxPlatform), groupRows(rep.TopModels, maxModel), errTable, searchCard+decisionCard)
+		groupRows(rep.ByPlatform, maxPlatform), groupRows(rep.TopModels, maxModel), errTable, searchCard+decisionCard+strings.Join(extraCards, ""))
 	return icons.Inline(head + body)
 }

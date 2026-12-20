@@ -4735,3 +4735,31 @@ modelo>key>global, directo, sin-proxy intacto, proxy inválido
 sin fallback y proxy HTTP mock con Proxy-Authorization y URL
 absoluta. `go vet ./...` y `go test ./...` verdes. Sin cuota
 real. Vista autenticada no comprobada sin sesión del dueño.
+
+## 65. Panel logs/analytics y CLI setup/doctor (2026-12-20)
+
+Uso suma analytics ampliados sobre `requests`: latencia p50/p99,
+TTFB medio/p95, tokens entrada/salida, desglose por key, por
+tipo de petición y errores por clase §55. Debajo, logs del
+servidor sobre la tabla `server_logs` del original con filtros
+por nivel, proveedor, modelo, evento y texto, paginación
+acotada de 50 en 50.
+
+`server_logs` ahora se escribe: errores de intento desde
+`RecordAttempt` y eventos de descubrimiento, sondeo de cooldown
+y rehabilitación de retirados. Mensajes saneados (Bearer,
+sk-/user_/thk_ y credenciales en URL redactados, tope 1000
+caracteres) y best effort si la tabla falta en una BD parcial.
+
+CLI: nuevo `gollm:doctor` de solo lectura en español — BD,
+migraciones, tablas clave, conteos keys/modelos/usuarios, key
+unificada y cifrado por presencia (nunca valores), cooldowns,
+tombstones, logs, proxy enmascarado, duplicados en
+ranking-modelos.txt y avisos APP_DEBUG/APP_ENV; sale con error
+si hay problemas. `gollm:setup` queda idempotente como estaba,
+con salida en español y siguientes pasos.
+
+Verificación: test SQLite de logs filtrados/paginados y
+analytics extra (por key, clase, percentiles, tokens);
+`go vet ./...` y `go test ./...` verdes. Sin cuota real. Vista
+autenticada no comprobada sin sesión del dueño.

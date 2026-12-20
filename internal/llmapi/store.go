@@ -198,6 +198,10 @@ func (DBStore) RecordAttempt(ctx context.Context, a Attempt) {
 		a.Platform, a.ModelID, a.KeyID, a.Status, a.InputTokens, a.OutputTokens,
 		a.LatencyMs, errText, requested, served, modelDBID, requestType, mediaModelDBID,
 		nullIfEmpty(a.ClientIP), nullIfEmpty(a.ClientUA), nullIfEmpty(a.ClientAgent), ttfb)
+	if a.Status != "success" && a.Error != "" {
+		LogEvent(ctx, "error", "gateway", a.Platform, a.ModelID,
+			"attempt_error", a.Error)
+	}
 	// Per-hop trace (request_attempts), the original's
 	// drill-down: one row per dispatched chat attempt, keyed to
 	// the requests row just written. Before this round the

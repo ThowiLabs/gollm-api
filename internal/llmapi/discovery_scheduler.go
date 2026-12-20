@@ -266,6 +266,8 @@ func RunDiscoveryPass(ctx context.Context, pool *sql.DB, svc *Service) Discovery
 		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, string(summary))
 	if result.Registered > 0 {
 		slog.Info("descubrimiento programado", "registrados", result.Registered, "habilitados", result.Enabled)
+		LogEventPool(ctx, pool, "info", "discovery", "", "", "discovery_pass",
+			"descubrimiento programado: registrados y habilitados según resumen gollm_discovery_last")
 	}
 	return result
 }
