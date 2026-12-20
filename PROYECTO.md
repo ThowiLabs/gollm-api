@@ -4801,3 +4801,14 @@ method not found, sesiones); TestFusion existente verde.
 autenticada no comprobada sin sesión del dueño. Límite: el GET
 SSE no emite notificaciones del servidor (el gateway no tiene
 eventos que empujar); es un stream de cortesía conforme a spec.
+
+## 67. Licencia MITNC-1.0 (2026-12-20)
+
+Licencia del proyecto: MIT + NO CLAUDE (MITNC-1.0), texto
+oficial de the-shop/mitnc descargado y verificado (5 168 bytes,
+título y SPDX `LicenseRef-MITNC-1.0` comprobados), con
+copyright ThowiLabs en `LICENSE` de la raíz. README con badge y
+sección de licencia actualizada. `LICENSE.md` del esqueleto
+Laravel Go (MIT) se conserva como aviso upstream. MITNC-1.0 es
+source-available, no OSI Open Source; GitHub la mostrará como
+licencia personalizada.

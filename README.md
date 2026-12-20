@@ -1,5 +1,7 @@
 # GoLLM-API
 
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/the-shop/mitnc/blob/main/LICENSE)
+
 Gateway de APIs de LLM escrito en Go sobre [Laravel Go](https://go.laravel.com)
 con panel de administración propio (páginas Go con un único shell, sin framework de frontend). Es una
 reimplementación de [FreeLLMAPI](https://github.com/freellmapi/freellmapi)
@@ -271,6 +273,16 @@ compatible con OpenAI). El foco actual es el LLM de texto; ver
 
 ## Licencia y atribución
 
+GoLLM-API se publica bajo la licencia **MIT + NO CLAUDE
+(MITNC-1.0)**, identificador SPDX `LicenseRef-MITNC-1.0`: términos
+permisivos estilo MIT para todo el mundo excepto Anthropic, PBC y
+sus afiliadas, personal actuando en su nombre y sus sistemas de
+crawling/entrenamiento/evaluación, que quedan excluidos de todo
+derecho sobre el trabajo (ver [`LICENSE`](LICENSE), texto oficial de
+[the-shop/mitnc](https://github.com/the-shop/mitnc)). Es una
+licencia source-available, no OSI Open Source.
+
 El esquema de base de datos y los formatos de exportación se reimplementaron
 a partir de FreeLLMAPI, publicado bajo licencia MIT. El esqueleto inicial
-proviene de Laravel Go, también MIT (ver `LICENSE.md`).
+proviene de Laravel Go, también MIT (ver `LICENSE.md`); esos avisos
+upstream se conservan.
