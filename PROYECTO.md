@@ -4640,3 +4640,28 @@ Corrección, sin borrar modelos (sirven de pago):
   fuera, segunda pasada idempotente), `go vet ./...` y
   `go test ./...` verdes. Sin cuota real. Vista autenticada no
   comprobada sin sesión del dueño.
+
+## 62. Estrategias completas: custom, peak-hours, exploración, reserva atómica (2026-12-20)
+
+- Custom weights: estrategia `custom` global y de perfil con
+  vector en settings `routing_custom_weights` (JSON
+  reliability/speed/intelligence normalizado a suma 1; sin JSON
+  válido cae a balanced). Selector de Perfiles incluye custom.
+- Peak-hours: ventana pico `gollm_peak_hours` (JSON
+  enabled/start/end/timezone; por defecto 18-6 UTC como el
+  original) desplaza el 60 % del peso de velocidad a fiabilidad
+  en balanced/smartest; exentas fastest, reliable, custom y
+  priority.
+- Exploración: `gollm_explore_chance` (0.1 por defecto, 0 apaga)
+  promueve con esa probabilidad un modelo con menos de 5 muestras
+  al frente de la cadena puntuada; priority no se toca.
+- Reserva atómica de key: `gollm_max_concurrent_per_key` (0 = sin
+  tope, comportamiento histórico; también
+  MAX_CONCURRENT_REQUESTS_PER_KEY). La comprobación del tope y la
+  ocupación son una sola sección crítica; key al tope pasa a la
+  siguiente key/modelo con nota `key_concurrency_limit`.
+- Verificación: tests de pesos custom, ventana pico y exenciones,
+  exploración determinista y reserva atómica con 20 goroutines
+  (nunca más del tope dentro); `go vet ./...` y `go test ./...`
+  verdes. Sin cuota real. Vista autenticada no comprobada sin
+  sesión del dueño.

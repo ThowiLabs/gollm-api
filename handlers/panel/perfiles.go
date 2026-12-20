@@ -159,7 +159,7 @@ func perfilesHTML(r *web.Request, errText, okText string) string {
 }
 
 func profileForm(r *web.Request, action string, p profileRow, submit string) string {
-	strategies := []string{"", "priority", "balanced", "smartest", "fastest", "reliable"}
+	strategies := []string{"", "priority", "balanced", "smartest", "fastest", "reliable", "custom"}
 	var opts strings.Builder
 	for _, s := range strategies {
 		label := s

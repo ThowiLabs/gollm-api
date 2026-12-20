@@ -69,7 +69,11 @@ func Show(r *web.Request) *web.Response {
 var settingFields = []struct {
 	key, label, help, placeholder string
 }{
-	{"routing_strategy", "Estrategia global de enrutado (auto)", "priority, balanced, smartest, fastest o reliable. Vacío = mejores modelos free primero (favoritos, calidad, medición, límites free y contexto).", "priority"},
+	{"routing_strategy", "Estrategia global de enrutado (auto)", "priority, balanced, smartest, fastest, reliable o custom (pesos propios abajo). Vacío = mejores modelos free primero (favoritos, calidad, medición, límites free y contexto).", "priority"},
+	{"routing_custom_weights", "Pesos custom (JSON)", `Para la estrategia custom: {"reliability":0.5,"speed":0.25,"intelligence":0.25}. Se normaliza a suma 1.`, ""},
+	{"gollm_peak_hours", "Horas pico (JSON)", `En ventana pico el 60 % del peso de velocidad pasa a fiabilidad (exentas fastest, reliable, custom). {"enabled":true,"start":18,"end":6,"timezone":"UTC"} o off. Vacío = 18-6 UTC como el original.`, ""},
+	{"gollm_explore_chance", "Exploración (probabilidad)", "Probabilidad de promover un modelo con menos de 5 muestras al frente en estrategias puntuadas, para que los nuevos reciban tráfico. Vacío = 0.1, 0 = apagado.", "0.1"},
+	{"gollm_max_concurrent_per_key", "Concurrencia máxima por key", "Intentos simultáneos por key con reserva atómica; al tope se pasa a la siguiente key/modelo. Vacío o 0 = sin tope.", "0"},
 	{"key_selection_strategy", "Selección de key entre varias del mismo proveedor", "auto = bandit por key (fiabilidad y velocidad medidas; sin datos, rotación), round-robin = rotación estricta, least-remaining = primero la key con más cuota restante. Vacío = auto.", "auto"},
 	{"fallback_time_budget_ms", "Presupuesto de reintento (ms)", "Tiempo total de failover: los dos primeros intentos siempre corren; desde el tercero no se empieza ninguno con el presupuesto agotado y uno silencioso se aborta al vencer. Vacío = 45000, 0 = sin presupuesto.", "45000"},
 	{"gollm_429_retries", "Reintentos ante 429 (Demasiadas solicitudes)", "Veces que se reintenta la misma key con espera (Retry-After del provider o backoff 1s, 2s, 4s… con tope 30s) antes de pasar a la otra key. Solo 429 transitorio y sin cruzar el presupuesto total de routing. Vacío = 10, 0 = sin reintentos, máximo 10.", "10"},

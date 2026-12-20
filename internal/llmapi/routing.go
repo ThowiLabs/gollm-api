@@ -177,7 +177,7 @@ var routingPresets = map[string]routingWeights{
 // (empty = unset). The panel validates with it.
 func ValidRoutingStrategy(s string) bool {
 	s = strings.ToLower(strings.TrimSpace(s))
-	if s == "" || s == "priority" {
+	if s == "" || s == "priority" || s == "custom" {
 		return true
 	}
 	_, ok := routingPresets[s]
@@ -191,10 +191,22 @@ func ValidRoutingStrategy(s string) bool {
 // tests inject a deterministic draw, production Thompson-samples.
 func OrderProfileChain(models []Model, strategy string, stats map[int64]ModelStats,
 	penalty func(modelDBID int64) float64, sample func(alpha, beta float64) float64) []Model {
+	weights, scored := routingPresets[strings.ToLower(strings.TrimSpace(strategy))]
+	if !scored {
+		return orderProfileChainWeights(models, routingWeights{}, stats, penalty, sample)
+	}
+	return orderProfileChainWeights(models, weights, stats, penalty, sample)
+}
+
+// orderProfileChainWeights es el motor: pesos ya resueltos (preset,
+// custom o ajustados por peak-hours, strategies.go). Pesos cero =
+// priority (orden manual demotado por penalización).
+func orderProfileChainWeights(models []Model, weights routingWeights, stats map[int64]ModelStats,
+	penalty func(modelDBID int64) float64, sample func(alpha, beta float64) float64) []Model {
 	if penalty == nil {
 		penalty = func(int64) float64 { return 0 }
 	}
-	weights, scored := routingPresets[strings.ToLower(strings.TrimSpace(strategy))]
+	scored := weights.reliability+weights.speed+weights.intelligence > 0
 	type entry struct {
 		model Model
 		index int

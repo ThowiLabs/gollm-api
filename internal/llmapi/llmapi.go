@@ -295,6 +295,9 @@ type Service struct {
 	// SampleBeta draws profile-strategy reliability; nil means
 	// Thompson sampling (tests inject a deterministic draw).
 	SampleBeta func(alpha, beta float64) float64
+	// ExploreRand draws the exploration slot (strategies.go);
+	// nil means math/rand/v2. Tests inject a deterministic draw.
+	ExploreRand func() float64
 	// webSearchInner marks an inner turn of the agent web-search
 	// loop (websearch.go): the surface runs plain, without
 	// re-entering the loop.
@@ -849,14 +852,12 @@ func (s *Service) chatOnce(ctx context.Context, raw []byte) (result Result) {
 							"server_error", "profile_keywords_empty")}
 					}
 					var stats map[int64]ModelStats
-					if _, scored := routingPresets[strings.ToLower(strings.TrimSpace(chain.Strategy))]; scored {
+					if isScoredStrategy(chain.Strategy) {
 						// A stats failure degrades to unmeasured priors,
 						// never to a failed request.
 						stats, _ = pcs.RoutingStats(ctx, candidates)
 					}
-					now := s.now()
-					candidates = OrderProfileChain(candidates, chain.Strategy, stats,
-						func(id int64) float64 { return ModelPenalty(id, now) }, s.SampleBeta)
+					candidates = s.orderWithStrategy(ctx, candidates, chain.Strategy, stats)
 				} else {
 					chain, found, err := ps.ProfileModels(ctx, profileName)
 					if err != nil {
@@ -899,8 +900,7 @@ func (s *Service) chatOnce(ctx context.Context, raw []byte) (result Result) {
 			candidates = OrderAutoChain(auto, favoriteIDs,
 				func(id int64) float64 { return ModelPenalty(id, now) })
 			if strategy := strings.ToLower(strings.TrimSpace(s.setting(ctx, "routing_strategy"))); strategy != "" && strategy != "priority" {
-				candidates = OrderProfileChain(candidates, strategy, stats,
-					func(id int64) float64 { return ModelPenalty(id, now) }, s.SampleBeta)
+				candidates = s.orderWithStrategy(ctx, candidates, strategy, stats)
 			}
 		}
 		prefetched = map[int64][]Key{}
@@ -1215,8 +1215,16 @@ loop:
 					opts.hedgeDeadline = requestStart.Add(budget)
 					opts.budget = budget
 				}
+				// Reserva atómica (§62): con tope por key, la
+				// comprobación y la ocupación son una sola sección
+				// crítica; key al tope = siguiente candidato.
+				release, reserved := reserveKeyAtomic(key.ID, s.maxConcurrentPerKey(ctx))
+				if !reserved {
+					allowanceNote = "key al tope de concurrencia configurado"
+					allowanceCode = "key_concurrency_limit"
+					continue
+				}
 				tried++
-				release := acquireKeyLease(key.ID)
 				outboundRaw := applyHandoffAndReplay(raw, model, handoffKey, reasoningKey, handoffOn, s.now())
 				res, retryable, done := s.attempt(ctx, outboundRaw, req, model, platform, key, opts)
 				trail = append(trail, fmt.Sprintf("%s/%s:%d", model.Platform, model.ModelID, res.status))
