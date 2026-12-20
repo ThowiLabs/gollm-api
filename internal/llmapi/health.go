@@ -39,6 +39,21 @@ func (s *Service) ProbeKey(ctx context.Context, key Key) ProbeResult {
 	if err != nil || plain == "" {
 		return ProbeResult{Status: "error", Error: "la key guardada no descifra (¿clave de cifrado distinta?)"}
 	}
+	if key.Platform == CommandCodePlatform {
+		// Salud CommandCode (§57): GET /alpha/whoami con la key
+		// user_...; /provider/v1/models no prueba el acceso alpha.
+		svc := *s
+		if key.BaseURL != nil && strings.TrimSpace(*key.BaseURL) != "" {
+			svc.CommandCodeBaseURL = *key.BaseURL
+		}
+		if _, errText := svc.CommandCodeWhoamiFor(ctx, plain); errText != "" {
+			if strings.Contains(errText, "rechazó la clave") {
+				return ProbeResult{Status: "invalid", Error: errText}
+			}
+			return ProbeResult{Status: "error", Error: errText}
+		}
+		return ProbeResult{Status: "healthy"}
+	}
 	if key.Platform == "tokenharbor" {
 		status := s.TokenHarborAllowanceFor(ctx, key)
 		if status.Allowance != nil {

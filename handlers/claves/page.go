@@ -64,6 +64,7 @@ function show(text, isError) {
 const ayudas = {
   google: "Google AI Studio: pega la API key de AI Studio tal cual. Los modelos Gemini free ya están en el catálogo con sus límites rpm/rpd del original.",
   cloudflare: "Cloudflare: pega account_id:api_token (tu Account ID, dos puntos, y el token de Workers AI).",
+  commandcode: "CommandCode: usa Conectar CommandCode en su tarjeta (login de Studio) o pega la clave user_... tal cual. El chat va por el endpoint alpha del CLI; los modelos free/contributor pueden retener prompts para entrenamiento.",
   custom: "Custom: URL base obligatoria, p. ej. http://127.0.0.1:8080/v1 para tu llama.cpp. Sin key real, pon cualquier texto, p. ej. local."
 };
 function ayuda() {
@@ -371,6 +372,87 @@ document.querySelectorAll("button[data-toggle-provider]").forEach(el => {
     } catch (e) { show(e.message, true); el.disabled = false; }
   });
 });
+
+let ccPoll = null;
+let ccFirmaInicial = "";
+let ccIntentoExpiraEn = 0;
+function ccFirma(data) {
+  return (data.claves || []).map(k => [k.id, k.label, k.masked, k.status, k.lastCheckedAt || ""].join(":")).join("|");
+}
+async function ccEstadoPoll() {
+  try {
+    const data = await apiJSON("/claves-api/commandcode/estado", {method: "GET"});
+    if (data.intentoPendiente) return;
+    if (ccPoll) { clearInterval(ccPoll); ccPoll = null; }
+    const cambio = ccFirma(data) !== ccFirmaInicial;
+    if (data.conectado && (cambio || Date.now() < ccIntentoExpiraEn)) {
+      show("CommandCode conectado. Recargando...");
+      setTimeout(() => location.href = "/claves-api/commandcode", 700);
+    } else if (ccIntentoExpiraEn) {
+      show("El intento de conexión caducó o no se completó. Pulsa Conectar CommandCode para intentarlo de nuevo.", true);
+    }
+  } catch (e) { /* el sondeo no interrumpe el flujo manual */ }
+}
+async function ccIniciarConexion(el) {
+  if (el) el.disabled = true;
+  try {
+    const antes = await apiJSON("/claves-api/commandcode/estado", {method: "GET"});
+    ccFirmaInicial = ccFirma(antes);
+    const data = await apiJSON("/claves-api/commandcode/conectar", {method: "POST", body: "{}"});
+    ccIntentoExpiraEn = Date.now() + ((data.expiraEnSegundos || 600) * 1000);
+    const box = $("ccBox");
+    box.scrollIntoView({behavior: "auto", block: "start"});
+    $("ccFlujo").classList.remove("oculto");
+    $("ccInstrucciones").textContent = data.modo === "local"
+      ? "Se abrió Studio en otra pestaña. Al autorizar, Studio devuelve la clave al callback local (" + data.callback + ") y la conexión se completa sola; esta página lo detecta. El intento caduca en 10 minutos."
+      : "Se abrió Studio en otra pestaña. El callback de Studio es localhost, así que solo llega si tu navegador está en la misma máquina que GoLLM-API; si no, al autorizar Studio muestra la clave: pega abajo esa clave user_... o la URL devuelta. El intento caduca en 10 minutos.";
+    const enlace = $("ccStudioLink");
+    if (enlace) {
+      enlace.href = data.url;
+      enlace.classList.remove("oculto");
+    }
+    const abierta = window.open(data.url, "_blank", "noopener");
+    show(abierta
+      ? "Intento de conexión creado (" + data.modo + "). Completa el login en Studio."
+      : "Intento de conexión creado (" + data.modo + "). Pulsa Abrir Studio para completar el login.");
+    if (ccPoll) clearInterval(ccPoll);
+    ccPoll = setInterval(ccEstadoPoll, 3000);
+  } catch (e) { show(e.message, true); }
+  if (el) el.disabled = false;
+}
+document.querySelectorAll("button[data-cc-conectar]").forEach(el => {
+  el.addEventListener("click", () => {
+    if (!$("ccBox")) {
+      location.href = "/claves-api/commandcode?conectar=1";
+      return;
+    }
+    ccIniciarConexion(el);
+  });
+});
+if ($("ccBox") && new URLSearchParams(location.search).get("conectar") === "1") {
+  history.replaceState(null, "", "/claves-api/commandcode");
+  ccIniciarConexion(null);
+}
+const ccPegarBtn = $("ccPegarBtn");
+if (ccPegarBtn) ccPegarBtn.addEventListener("click", async () => {
+  ccPegarBtn.disabled = true;
+  try {
+    await apiJSON("/claves-api/commandcode/pegar", {method: "POST", body: JSON.stringify({texto: $("ccPegar").value})});
+    show("CommandCode conectado. Recargando...");
+    setTimeout(() => location.reload(), 700);
+  } catch (e) { show(e.message, true); ccPegarBtn.disabled = false; }
+});
+document.querySelectorAll("button[data-cc-desconectar]").forEach(el => {
+  el.addEventListener("click", async () => {
+    if (!confirm("Desconectar CommandCode borra sus claves guardadas de GoLLM-API. ¿Continuar?")) return;
+    el.disabled = true;
+    try {
+      const data = await apiJSON("/claves-api/commandcode/desconectar", {method: "POST", body: "{}"});
+      show("CommandCode desconectado: " + data.borradas + " clave(s) borradas.");
+      setTimeout(() => location.reload(), 700);
+    } catch (e) { show(e.message, true); el.disabled = false; }
+  });
+});
 const buscador = $("buscar");
 if (buscador) {
   buscador.addEventListener("input", () => {
@@ -481,17 +563,24 @@ func cardHTML(g group, compact bool) string {
 			html.EscapeString(g.Name), html.EscapeString(g.Provider),
 			html.EscapeString(g.EditKey.BaseURL), html.EscapeString(g.EditKey.GroupLabel))
 	}
+	ccButtons := ""
+	if g.Platform == "commandcode" {
+		ccButtons = `<button type="button" class="btn-ghost" data-cc-conectar="1"><i data-lucide="log-in"></i>Conectar CommandCode</button>`
+		if g.Total > 0 {
+			ccButtons += `<button type="button" class="btn-ghost danger" data-cc-desconectar="1"><i data-lucide="log-out"></i>Desconectar</button>`
+		}
+	}
 	return fmt.Sprintf(`<article class="%s" data-buscar="%s">
 <div class="card-head"><img class="fav" src="%s" alt="" width="28" height="28">
 <div><h3><a href="%s">%s</a></h3><span class="muted mono">%s · %s</span></div></div>
 <p class="counts">%s</p>
 <div class="row"><a class="btn-ghost" href="%s">Ver claves</a>
-<button type="button" class="btn-ghost" %s><i data-lucide="plus"></i>Agregar clave API</button>%s%s</div>
+<button type="button" class="btn-ghost" %s><i data-lucide="plus"></i>Agregar clave API</button>%s%s%s</div>
 </article>`,
 		cls, html.EscapeString(search), platformicons.URL(g.Platform),
 		link, html.EscapeString(g.Name),
 		html.EscapeString(g.Platform), html.EscapeString(g.Kind),
-		countsLine(g)+disabledBadge(g), link, agregarAttrs, edit+toggleButton(g), signupLink(g.Platform))
+		countsLine(g)+disabledBadge(g), link, agregarAttrs, edit+toggleButton(g), ccButtons, signupLink(g.Platform))
 }
 
 func mainView(groups []group) string {
@@ -617,6 +706,9 @@ func drillView(platform string, groups []group, keys []keyRow, provider string) 
 		b.WriteString(editButton(mine[0], "Editar provider"))
 	}
 	b.WriteString(signupLink(platform))
+	if platform == "commandcode" {
+		b.WriteString(commandCodeBox(len(mine) > 0))
+	}
 	if len(mine) > 0 {
 		// «Revisar modelos» del provider: usa la primera key sana
 		// (habilitada y que descifra); si ninguna, la primera.
@@ -670,6 +762,36 @@ func drillView(platform string, groups []group, keys []keyRow, provider string) 
 // endpoint con esta key, detecta free y propone importar.
 func customActions(k keyRow) string {
 	return fmt.Sprintf(`<button type="button" class="btn-ghost" data-modelos="%d"><i data-lucide="search"></i>Revisar modelos</button>`, k.ID)
+}
+
+// commandCodeBox es la caja de conexión con Studio (§57):
+// Conectar levanta el listener efímero localhost:<5959-5968>
+// /callback y abre Studio; si el navegador está en otra
+// máquina que GoLLM-API, se pega la key user_... que Studio
+// muestra.
+func commandCodeBox(conectado bool) string {
+	estado := "Sin conectar. Pulsa Conectar CommandCode para iniciar sesión en Studio."
+	if conectado {
+		estado = "Conectado: hay una clave guardada y verificada con whoami. Puedes reconectar para sustituirla o desconectar para borrarla."
+	}
+	desconectar := ""
+	if conectado {
+		desconectar = `<button type="button" class="btn-ghost danger" data-cc-desconectar="1"><i data-lucide="log-out"></i>Desconectar</button>`
+	}
+	return `<section class="card" id="ccBox">
+<h2><i data-lucide="log-in"></i>Conectar CommandCode</h2>
+<p class="muted" id="ccEstado">` + estado + `</p>
+<div class="row"><button type="button" class="btn" data-cc-conectar="1"><i data-lucide="log-in"></i>Conectar CommandCode</button>` + desconectar + `</div>
+<div id="ccFlujo" class="oculto">
+<p class="muted" id="ccInstrucciones"></p>
+<p class="row"><a id="ccStudioLink" class="btn-ghost oculto" href="#" target="_blank" rel="noopener"><i data-lucide="external-link"></i>Abrir Studio</a></p>
+<p class="muted">Si Studio no completa solo (navegador en otra máquina o servidor/VPS), pega aquí la clave user_... que Studio muestra o la URL que devolvió el navegador:</p>
+<div class="field"><label for="ccPegar">URL devuelta o clave user_...</label>
+<input type="password" id="ccPegar" autocomplete="off" data-bwignore="true" data-lpignore="true" placeholder="https://...apiKey=... o user_..."></div>
+<div class="row"><button type="button" class="btn" id="ccPegarBtn"><i data-lucide="check"></i>Guardar conexión</button></div>
+</div>
+<p class="muted">El chat usa el endpoint alpha del CLI de CommandCode (no documentado: puede cambiar). Los modelos free/contributor pueden retener prompts para entrenamiento según las condiciones de CommandCode; tenlo en cuenta antes de mandar código privado.</p>
+</section>`
 }
 
 func formView(crear, platform string) string {

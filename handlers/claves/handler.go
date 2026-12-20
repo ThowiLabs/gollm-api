@@ -405,6 +405,9 @@ func validateInput(in keyInput, creating bool) error {
 	if plain != "" && in.Platform == "cloudflare" && !strings.Contains(plain, ":") {
 		return fmt.Errorf("la key de Cloudflare va como account_id:api_token (Account ID, dos puntos, token de Workers AI)")
 	}
+	if plain != "" && in.Platform == "commandcode" && !strings.HasPrefix(plain, "user_") {
+		return fmt.Errorf("la clave de CommandCode debe ser la user_... que entrega Studio; usa Conectar CommandCode o pégala tal cual")
+	}
 	if plain != "" && in.Platform == "google" {
 		for _, c := range plain {
 			if c < 0x20 || c > 0x7e {

@@ -413,6 +413,87 @@ func nagaCards(r *web.Request) []usageCard {
 	return []usageCard{card}
 }
 
+// commandCodeCards: cuota CommandCode (§57) leída de
+// alpha/billing con la key guardada (cache 60 s). Un error
+// de lectura se anota en la card y no bloquea nada.
+func commandCodeCards(r *web.Request) []usageCard {
+	keys, err := llmapi.DBStore{}.PlatformKeys(r, llmapi.CommandCodePlatform)
+	if err != nil || len(keys) == 0 {
+		return nil
+	}
+	svc := llmapi.DBService()
+	var cards []usageCard
+	for _, key := range keys {
+		label := keyLabel(key)
+		usage, errText := svc.CommandCodeUsageFor(r, key)
+		if errText != "" || usage == nil {
+			cards = append(cards, usageCard{Label: label, Value: "sin datos",
+				Level: "danger", Detail: "no se pudo leer la cuota: " + errText,
+				Alert: "CommandCode · " + label + ": no se pudo leer la cuota."})
+			continue
+		}
+		remaining := usage.MonthlyRemaining + usage.PurchasedRemaining + usage.FreeRemaining
+		parts := []string{fmt.Sprintf("quedan $%.2f", remaining)}
+		if usage.PlanName != "" {
+			parts = append(parts, "plan "+usage.PlanName)
+		} else if usage.PlanID != "" {
+			parts = append(parts, "plan "+usage.PlanID)
+		}
+		if usage.Account != "" {
+			parts = append(parts, usage.Account)
+		}
+		if usage.SpentKnown {
+			parts = append(parts, fmt.Sprintf("gasto del periodo $%.2f en %d peticiones", usage.Spent, usage.Requests))
+		}
+		if usage.WindowsLimited {
+			if usage.FiveHourCap > 0 {
+				parts = append(parts, fmt.Sprintf("ventana 5 h $%.2f/$%.2f", usage.FiveHourUsed, usage.FiveHourCap))
+			}
+			if usage.WeeklyCap > 0 {
+				parts = append(parts, fmt.Sprintf("semana $%.2f/$%.2f", usage.WeeklyUsed, usage.WeeklyCap))
+			}
+		}
+		if !usage.PeriodEnd.IsZero() {
+			parts = append(parts, "periodo hasta "+usage.PeriodEnd.Format("2006-01-02"))
+		}
+		if usage.PartialErr != "" {
+			parts = append(parts, "lectura parcial: "+usage.PartialErr)
+		}
+		card := usageCard{Label: label, Value: fmt.Sprintf("$%.2f", remaining), Level: "ok",
+			Detail: strings.Join(parts, " · "), Hint: fmt.Sprintf("quedan $%.2f", remaining)}
+		// % usado: del gasto contra gasto+restante cuando el
+		// summary lo trae; si no, de la concesión del plan.
+		pct := -1
+		if usage.SpentKnown && usage.Spent+remaining > 0 {
+			pct = int(usage.Spent * 100 / (usage.Spent + remaining))
+		} else if usage.PlanGrant > 0 {
+			used := usage.PlanGrant - usage.MonthlyRemaining
+			if used < 0 {
+				used = 0
+			}
+			pct = int(used * 100 / usage.PlanGrant)
+		}
+		if pct >= 0 {
+			if pct > 100 {
+				pct = 100
+			}
+			card.Value = fmt.Sprintf("%d%%", pct)
+			card.Level = levelForPct(pct)
+			card.Pct = &pct
+			if pct >= 90 {
+				card.Alert = fmt.Sprintf("CommandCode · %s: créditos al %d%%.", label, pct)
+			}
+		}
+		if remaining <= 0 {
+			card.Value = "sin créditos"
+			card.Level = "danger"
+			card.Alert = "CommandCode · " + label + ": sin créditos."
+		}
+		cards = append(cards, card)
+	}
+	return cards
+}
+
 func platformDisplay(platform, groupLabel string) string {
 	switch platform {
 	case "tokenharbor":
@@ -425,6 +506,8 @@ func platformDisplay(platform, groupLabel string) string {
 		return "Numes.ai"
 	case "naga":
 		return "NagaAI"
+	case "commandcode":
+		return "CommandCode"
 	case "custom":
 		if groupLabel != "" {
 			return groupLabel
@@ -585,6 +668,7 @@ func Dashboard(r *web.Request) *web.Response {
 		{Name: "Numes.ai", Note: "límite y gasto de la key", Lines: numesCards(r)},
 		{Name: "NagaAI", Note: "estimación local · free compartido", Lines: nagaCards(r)},
 		{Name: "Google AI Studio", Note: "estimación local · se reinicia medianoche Pacífico", Lines: googleCards(r)},
+		{Name: "CommandCode", Note: "créditos del plan · lectura alpha/billing", Lines: commandCodeCards(r)},
 	}
 	alerts := panelAlerts(r, conn, quotas)
 

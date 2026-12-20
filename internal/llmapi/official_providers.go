@@ -47,6 +47,7 @@ var officialProviders = []officialProvider{
 	{"numes", "https://api.numes.ai/api/v1"},
 	{"xkiro", "https://api.xkiro.com/v1"},
 	{"naga", "https://api.naga.ac/v1"},
+	{CommandCodePlatform, CommandCodeProviderBase},
 }
 
 func normalizeBaseURL(raw string) string {
@@ -397,6 +398,11 @@ func (s *Service) fetchQuotaJSON(ctx context.Context, platform, url string, key 
 	} else {
 		req.Header.Set("Authorization", "Bearer "+plain)
 		req.Header.Set("Accept", "application/json")
+		if platform == CommandCodePlatform {
+			// El CLI lee billing con User-Agent cli; sin él,
+			// Cloudflare responde 403/1010 a lecturas solo-key.
+			req.Header.Set("User-Agent", "cli")
+		}
 		resp, err := s.client().Do(req)
 		if err != nil {
 			entry.err = platform + " no responde: " + err.Error()

@@ -62,7 +62,7 @@ import (
 func LikelyPaidRoute(m Model) bool {
 	id := strings.ToLower(m.ModelID)
 	switch m.Platform {
-	case "tokenharbor", "openrouter", "numes", "naga":
+	case "tokenharbor", "openrouter", "numes", "naga", "commandcode":
 		return !strings.HasSuffix(id, ":free")
 	case "xkiro":
 		// XKiro marca free con :free y también con -free, y

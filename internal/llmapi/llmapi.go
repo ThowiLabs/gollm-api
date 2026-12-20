@@ -59,6 +59,10 @@ var Platforms = map[string]Platform{
 	// TokenHarbor is not in the original; its free models are
 	// seeded by EnsureTokenHarborModels (seed.go).
 	"tokenharbor": {Name: "TokenHarbor", BaseURL: "https://tokenharbor.ai/v1"},
+	// CommandCode (§57): la base registrada es la Provider API
+	// (sirve /models para Revisar modelos); el chat va por el
+	// adaptador alpha de commandcode.go, no por /chat/completions.
+	"commandcode": {Name: "CommandCode", BaseURL: CommandCodeProviderBase},
 	// Providers del dueño promovidos a oficiales (§48): entraron
 	// como custom y al arrancar se transicionan (official_providers.go).
 	"numes": {Name: "Numes.ai", BaseURL: "https://api.numes.ai/api/v1"},
@@ -145,7 +149,7 @@ func PlatformNames() []string {
 	return []string{
 		"groq", "cerebras", "mistral", "openrouter", "nvidia",
 		"huggingface", "cohere", "cloudflare", "google", "ollama", "numes", "naga",
-		"kilo", "llm7", "opencode", "zhipu", "pollinations", "tokenharbor",
+		"kilo", "llm7", "opencode", "zhipu", "pollinations", "tokenharbor", "commandcode",
 		"openai", "agnes", "ainative", "aion", "airforce", "anyapi", "bai",
 		"bazaarlink", "cheapllm", "clod", "dreamprompting", "experiential",
 		"logfare", "longcat", "lucidity", "nara", "navy", "orcarouter", "ovh",
@@ -280,6 +284,9 @@ type Service struct {
 	// (tests point them at mocks). Empty means the real ones.
 	XKiroUsageURL string
 	NumesKeyURL   string
+	// CommandCodeBaseURL overrides the CommandCode alpha API
+	// root (tests point it at a mock). Empty means the real one.
+	CommandCodeBaseURL string
 	// SampleBeta draws profile-strategy reliability; nil means
 	// Thompson sampling (tests inject a deterministic draw).
 	SampleBeta func(alpha, beta float64) float64
@@ -1435,6 +1442,17 @@ func (s *Service) attempt(ctx context.Context, raw []byte, req chatRequest, mode
 		}
 	}
 	url := strings.TrimRight(base, "/") + "/chat/completions"
+	if model.Platform == CommandCodePlatform {
+		// Adaptador alpha (§57): el cuerpo OpenAI ya resuelto se
+		// traduce al envelope del CLI y el POST va a
+		// /alpha/generate; la Provider API da 403 en plan Go.
+		envelope, envErr := commandCodeEnvelope(body, model.ModelID, s.now())
+		if envErr != nil {
+			return attemptResult{status: 400, body: ErrorBody("invalid JSON body", "invalid_request_error", "invalid_json"), message: "invalid JSON"}, false, false
+		}
+		body = envelope
+		url = commandCodeAPIBase(base) + "/alpha/generate"
+	}
 	// One corrected retry on a parameter-dialect 400 (stream_options
 	// rejected, max_tokens naming, output ceiling): the same key
 	// retries with the transformed body instead of the request
@@ -1502,6 +1520,9 @@ func (s *Service) attempt(ctx context.Context, raw []byte, req chatRequest, mode
 		for name, value := range platform.Headers {
 			httpReq.Header.Set(name, value)
 		}
+		if model.Platform == CommandCodePlatform {
+			commandCodeHeaders(httpReq, bearer)
+		}
 		resp, err = s.client().Do(httpReq)
 		if headerTimer != nil {
 			headerTimer.Stop()
@@ -1534,6 +1555,9 @@ func (s *Service) attempt(ctx context.Context, raw []byte, req chatRequest, mode
 		}
 		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 		msg := upstreamMessage(errBody, resp.StatusCode)
+		if model.Platform == CommandCodePlatform {
+			msg = commandCodeErrorText(errBody, resp.StatusCode)
+		}
 		retryAfter := resp.Header.Get("Retry-After")
 		status := resp.StatusCode
 		resp.Body.Close()
@@ -1628,6 +1652,11 @@ func (s *Service) attempt(ctx context.Context, raw []byte, req chatRequest, mode
 		if model.Platform == "cloudflare" {
 			streamBody = newTextifyStream(streamBody)
 		}
+		if model.Platform == CommandCodePlatform {
+			// NDJSON alpha -> SSE OpenAI (§57): peekFirstToken,
+			// CopyStream y las superficies ven chunks normales.
+			streamBody = newCCStream(streamBody, model.ModelID, s.now())
+		}
 		// Hold the stream until the first useful token: an empty
 		// stream, an in-band error, or a reasoning-only answer
 		// can still fail over instead of reaching the client as
@@ -1687,6 +1716,31 @@ func (s *Service) attempt(ctx context.Context, raw []byte, req chatRequest, mode
 	}
 	if model.Platform == "cloudflare" {
 		respBody = textifyScalarContent(respBody)
+	}
+	if model.Platform == CommandCodePlatform {
+		// NDJSON alpha -> chat.completion (§57). Un evento error
+		// o un stream cortado clasifica como error de intento
+		// (plan/cuota/key/saturado) y hace failover, no éxito.
+		converted, errMsg := commandCodeToOpenAI(respBody, model.ModelID, s.now())
+		if errMsg != "" {
+			clase := commandCodeErrorClase(errMsg)
+			if clase.Clase == ClaseSaturado {
+				satMsg := saturationMessage(errMsg)
+				record("error", 0, 0, satMsg)
+				s.benchSaturation(ctx, model, key.ID, 0)
+				return attemptResult{status: 503, body: ErrorBodyClase(satMsg, "overloaded_error", "provider_saturated", ClaseSaturado), message: satMsg, saturated: true, clase: ClaseSaturado}, true, false
+			}
+			record("error", 0, 0, mensajeClase(clase.Clase, errMsg))
+			if clase.Descartar {
+				s.markSinAcceso(ctx, model, clase.HTTP, errMsg)
+			}
+			s.benchKeyClase(ctx, model, key.ID, clase, clase.HTTP, 0)
+			if clase.Retryable {
+				return attemptResult{status: clase.HTTP, body: ErrorBodyClase("["+clase.Clase+"] "+errMsg, clase.Tipo, clase.Codigo, clase.Clase), message: errMsg, clase: clase.Clase}, true, false
+			}
+			return attemptResult{status: clase.HTTP, body: ErrorBodyClase("["+clase.Clase+"] "+errMsg, clase.Tipo, clase.Codigo, clase.Clase), message: errMsg, clase: clase.Clase}, false, false
+		}
+		respBody = converted
 	}
 	// Think-tag extraction, inline tool-call rescue and JSON
 	// fence stripping; a JSON-mode answer that still is not JSON

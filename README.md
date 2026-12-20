@@ -104,11 +104,21 @@ Aplica en chat, Messages, Responses y `count_tokens`; la respuesta lleva
 
 Chat: Groq, Cerebras, NVIDIA, Mistral, OpenRouter, Hugging Face, Ollama,
 Kilo, LLM7, OpenCode, Cohere, Zhipu, Pollinations, TokenHarbor, Numes.ai,
-XKiro, NagaAI, Google
+XKiro, NagaAI, CommandCode, Google
 (Gemini por su endpoint compatible con OpenAI), Cloudflare Workers AI,
 OpenAI y una treintena de gateways compatibles con OpenAI (SiliconFlow,
 Requesty, OVH, VolcEngine, Qianfan, LongCat, entre otros), además de
 endpoints `custom` compatibles con OpenAI (por ejemplo un llama.cpp local).
+
+CommandCode se conecta desde Claves API con el botón Conectar
+CommandCode (login de Studio, como `cmdc login`): se levanta un
+callback efímero en `http://localhost:<5959-5968>/callback` y, si el
+navegador está en la misma máquina que GoLLM-API, la clave `user_...`
+llega sola y se guarda cifrada tras verificarla con whoami; en un
+servidor/VPS o con el navegador en otra máquina se pega la clave que
+Studio muestra o la URL devuelta. El chat usa el endpoint
+alpha del CLI de CommandCode, no documentado y sujeto a cambios; los
+modelos free/contributor pueden retener prompts para entrenamiento.
 
 Búsqueda: Tavily, Exa, Firecrawl, Linkup, Parallel, Keenable (sin clave),
 SerpSearch, Brave, Outcrawl y Tinyfish.

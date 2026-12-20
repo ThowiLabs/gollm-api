@@ -86,6 +86,21 @@ var ProviderSeedModels = []providerSeedModel{
 	{"naga", "z-ai/glm-5.3:free", "GLM 5.3 (Naga free)", "Frontier", 35, 10, 10, 100, 0, 0, 1048576, false, true},
 	{"naga", "google/gemma-4-31b-it:free", "Gemma 4 31B IT (Naga free)", "Large", 60, 10, 10, 100, 0, 0, 262144, false, true},
 	{"naga", "nvidia/nemotron-3-ultra-550b-a55b:free", "Nemotron 3 Ultra 550B (Naga free)", "Large", 61, 10, 10, 100, 0, 0, 1000000, false, true},
+	// CommandCode (§57): los 4 Go free del catálogo alpha y los
+	// principales con acceso por créditos del plan. El resto
+	// (70 modelos) entra con Revisar modelos vía /provider/v1/models.
+	{"commandcode", "reflection/beam-contributor:free", "Beam 1.0 Contributor (CommandCode Go free)", "Large", 50, 10, 0, 0, 0, 0, 1048576, false, true},
+	{"commandcode", "recursive/flint-v1.1:free", "Flint 1.1 (CommandCode Go free)", "Medium", 60, 10, 0, 0, 0, 0, 262144, false, true},
+	{"commandcode", "stealth/glyph-cluster:free", "Glyph Cluster (CommandCode Go free)", "Medium", 60, 10, 0, 0, 0, 0, 256000, false, true},
+	{"commandcode", "stealth/crux-alpha:free", "Crux Alpha (CommandCode Go free)", "Large", 55, 10, 0, 0, 0, 0, 1048576, true, true},
+	{"commandcode", "deepseek/deepseek-v4.1-flash", "DeepSeek V4.1 Flash (CommandCode)", "Frontier", 18, 4, 0, 0, 0, 0, 1000000, true, true},
+	{"commandcode", "deepseek/deepseek-v4-pro", "DeepSeek V4 Pro (CommandCode)", "Frontier", 20, 8, 0, 0, 0, 0, 1000000, false, true},
+	{"commandcode", "zai-org/GLM-5.3", "GLM 5.3 (CommandCode)", "Frontier", 35, 10, 0, 0, 0, 0, 1000000, false, true},
+	{"commandcode", "Qwen/Qwen3.8-Max", "Qwen 3.8 Max (CommandCode)", "Frontier", 17, 9, 0, 0, 0, 0, 1000000, false, true},
+	{"commandcode", "moonshotai/Kimi-K3", "Kimi K3 (CommandCode)", "Frontier", 15, 10, 0, 0, 0, 0, 1000000, true, true},
+	{"commandcode", "MiniMaxAI/MiniMax-M3", "MiniMax M3 (CommandCode)", "Frontier", 30, 10, 0, 0, 0, 0, 1000000, true, true},
+	{"commandcode", "xiaomi/mimo-v2.6-flash", "MiMo V2.6 Flash (CommandCode)", "Large", 45, 6, 0, 0, 0, 0, 1048576, true, true},
+	{"commandcode", "Qwen/Qwen3.8-27B", "Qwen 3.8 27B (CommandCode)", "Large", 39, 10, 0, 0, 0, 0, 262144, true, true},
 }
 
 // EnsureProviderModels seeds ProviderSeedModels. Returns rows

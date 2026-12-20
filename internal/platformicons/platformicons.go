@@ -48,6 +48,8 @@ var files = map[string]string{
 	"numes": "numes.svg",
 	"naga":  "naga.ico",
 	"xkiro": "xkiro.ico",
+	// CommandCode (§57), favicon oficial de commandcode.ai.
+	"commandcode": "commandcode.ico",
 	// Providers free añadidos en §43 (favicon del dominio oficial;
 	// los que no se pudieron descargar usan el fallback).
 	"aclide":     "aclide.ico",

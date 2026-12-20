@@ -28,6 +28,7 @@ import (
 const (
 	ClaseModeloNoEncontrado = "modelo_no_encontrado"
 	ClaseSinAccesoModelo    = "sin_acceso_modelo"
+	ClaseModeloFueraDePlan  = "modelo_fuera_de_plan"
 	ClaseSinVision          = "sin_vision_con_imagen"
 	ClaseSaturado           = "saturado"
 	ClaseKeyInvalida        = "key_invalida"
@@ -53,6 +54,12 @@ func clasificacion(clase string) clasificacionError {
 		return clasificacionError{clase, clase, "invalid_request_error", 404, "descartar_modelo_y_failover", true, true}
 	case ClaseSinAccesoModelo:
 		return clasificacionError{clase, clase, "invalid_request_error", 403, "descartar_modelo_y_failover", true, true}
+	case ClaseModeloFueraDePlan:
+		// Plan sin ese modelo (CommandCode Go: MODEL_NOT_IN_PLAN /
+		// upgrade_required, §57): la key es válida para otros
+		// modelos y el modelo puede servir con otra key/plan.
+		// Failover sin bench de key y sin descarte global.
+		return clasificacionError{clase, clase, "invalid_request_error", 403, "failover_sin_bench", true, false}
 	case ClaseSinVision:
 		return clasificacionError{clase, clase, "invalid_request_error", 400, "failover_a_vision", true, false}
 	case ClaseSaturado:
@@ -118,6 +125,16 @@ func clasificarErrorProveedor(status int, message string, hasImages bool) clasif
 	// input» es 404 en algunos relays y no es modelo muerto.
 	if hasImages && esErrorVision(status, lower) {
 		return clasificacion(ClaseSinVision)
+	}
+	// Fuera de plan (§57): antes que cuota/acceso/key, porque el
+	// 403 de plan trae frases de acceso y de billing que las
+	// otras reglas leerían mal.
+	if contieneAlguna(lower, "model_not_in_plan", "upgrade_required",
+		"doesn't include api access", "does not include api access",
+		"not included in your plan", "not in your plan",
+		"plan does not include", "upgrade to pro") &&
+		(status == 403 || status == 400 || status == 402) {
+		return clasificacion(ClaseModeloFueraDePlan)
 	}
 	if esErrorCuota(status, lower) {
 		return clasificacion(ClaseCuota)

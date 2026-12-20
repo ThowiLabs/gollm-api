@@ -403,15 +403,20 @@ var builtinMaxTokensPolicies = map[string]maxTokensPolicy{
 	"gizmo":       {Default: 1024, Cap: 32768},
 	"moondream":   {Cap: 4096},
 	"tokenharbor": {Default: 32000, Cap: 128000},
+	// CommandCode (§57): salida típica 128K en el catálogo alpha;
+	// flint/glyph declaran más y llevan cap propio abajo.
+	"commandcode": {Default: 32000, Cap: 131072},
 }
 
 // builtinModelMaxTokensCaps are per-model output ceilings known
 // from the provider's own catalog (TokenHarbor model pages:
 // DeepSeek V4/V4.1 Flash and MiMo V2.6 Flash, 128K out).
 var builtinModelMaxTokensCaps = map[string]int64{
-	"tokenharbor/deepseek-v4.1-flash:free": 128000,
-	"tokenharbor/deepseek-v4-flash:free":   128000,
-	"tokenharbor/mimo-v2.6-flash:free":     128000,
+	"tokenharbor/deepseek-v4.1-flash:free":   128000,
+	"tokenharbor/deepseek-v4-flash:free":     128000,
+	"tokenharbor/mimo-v2.6-flash:free":       128000,
+	"commandcode/recursive/flint-v1.1:free":  235929,
+	"commandcode/stealth/glyph-cluster:free": 256000,
 }
 
 // maxTokensConfigSetting is the settings row with the operator's

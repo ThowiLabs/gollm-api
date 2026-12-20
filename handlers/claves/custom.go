@@ -166,6 +166,10 @@ type upstreamModel struct {
 		InputModalities  []string `json:"input_modalities"`
 		OutputModalities []string `json:"output_modalities"`
 	} `json:"architecture"`
+	// Formas del catálogo CommandCode (§57): context/input/free.
+	ContextAlt int64           `json:"context"`
+	Input      []string        `json:"input"`
+	Free       *bool           `json:"free"`
 	Embeddings bool            `json:"embeddings"`
 	Active     *bool           `json:"active"`
 	Pricing    json.RawMessage `json:"pricing"`
@@ -261,6 +265,11 @@ func fetchUpstreamModels(ctx context.Context, base, plain string) ([]upstreamMod
 		req.Header.Set("Authorization", "Bearer "+plain)
 	}
 	req.Header.Set("Accept", "application/json")
+	if strings.Contains(base, "commandcode.ai") {
+		// CommandCode lee /models con el UA del CLI (Cloudflare
+		// rechaza lecturas solo-key sin él).
+		req.Header.Set("User-Agent", "cli")
+	}
 	client := &http.Client{Timeout: 20 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -482,6 +491,9 @@ func DiscoverModels(r *web.Request) *web.Response {
 		if ctxLen == 0 {
 			ctxLen = up.ContextWindow
 		}
+		if ctxLen == 0 {
+			ctxLen = up.ContextAlt
+		}
 		usable, reason := usableChat(up)
 		d := discovered{ID: up.ID, DisplayName: up.ID, ContextWindow: ctxLen, Tools: true, Imported: imported[up.ID], Free: upstreamFree(up), Usable: usable, Reason: reason, Vision: llmapi.ModeloConVisionConocida(up.ID)}
 		if known := matchKnown(catalog, up.ID); known != nil {
@@ -493,6 +505,14 @@ func DiscoverModels(r *web.Request) *web.Response {
 			}
 			d.RPM, d.RPD, d.TPM, d.TPD = known.RPM, known.RPD, known.TPM, known.TPD
 			d.Vision, d.Tools = known.Vision || d.Vision, known.Tools
+		}
+		if up.Free != nil && *up.Free {
+			d.Free = true
+		}
+		for _, in := range up.Input {
+			if strings.EqualFold(in, "image") {
+				d.Vision = true
+			}
 		}
 		if v := upstreamVision(up); v != nil {
 			// El provider manda sobre el catálogo: si dice

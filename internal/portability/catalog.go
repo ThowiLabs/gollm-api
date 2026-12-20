@@ -38,12 +38,13 @@ const (
 	catalogPinnedPubKey   = "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAq9yv4+3EeyMHKsfVYBhkcz1lYgIXSUeHNnN6tNgYX3k=\n-----END PUBLIC KEY-----\n"
 )
 
-// routablePlatforms mirrors llmapi.Platforms (minus custom and
-// tokenharbor, which the catalog never manages).
+// routablePlatforms mirrors llmapi.Platforms (minus custom,
+// tokenharbor and commandcode, which the catalog never manages:
+// los dos últimos son extensiones gollm).
 var routablePlatforms = func() map[string]bool {
 	out := make(map[string]bool, len(llmapi.Platforms))
 	for name := range llmapi.Platforms {
-		if name == "custom" || name == "tokenharbor" {
+		if name == "custom" || name == "tokenharbor" || name == "commandcode" {
 			continue
 		}
 		out[name] = true

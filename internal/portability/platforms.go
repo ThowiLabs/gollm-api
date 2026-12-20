@@ -126,6 +126,7 @@ var Platforms = []string{
 	"tokenharbor", // gollm-api extension
 	"numes",       // gollm-api extension (§48)
 	"naga",        // gollm-api extension (§48)
+	"commandcode", // gollm-api extension (§57)
 }
 
 var platformSet = func() map[string]bool {
@@ -297,6 +298,8 @@ var prefixMap = []prefixEntry{
 	{"TOKENHARBOR_", "tokenharbor"}, // gollm-api extension
 	{"NUMES_", "numes"},             // gollm-api extension (§48)
 	{"NAGA_", "naga"},               // gollm-api extension (§48)
+	{"COMMANDCODE_", "commandcode"}, // gollm-api extension (§57)
+	{"COMMAND_CODE_", "commandcode"},
 }
 
 var authJSONProviderMap = map[string]string{

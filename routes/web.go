@@ -147,6 +147,15 @@ func Web(route *routing.Router, cfg *config.Config) {
 	cl.Post("/keys/{id}/modelos", claves.DiscoverModels)
 	cl.Post("/keys/{id}/modelos/importar", claves.ImportModels)
 	cl.Post("/keys/{id}/modelos/limpiar", claves.LimpiarModels)
+	cl.Post("/commandcode/conectar", claves.ConectarCommandCode)
+	cl.Post("/commandcode/pegar", claves.PegarCommandCode)
+	cl.Get("/commandcode/estado", claves.EstadoCommandCode)
+	cl.Post("/commandcode/desconectar", claves.DesconectarCommandCode)
+	// El callback del login de Studio (§57) no es una ruta de
+	// este servidor: Studio solo acepta
+	// http://localhost:<5959-5968>/callback, así que Conectar
+	// levanta un listener efímero en 127.0.0.1 con esa forma
+	// exacta (handlers/claves/commandcode.go).
 
 	// Panel y Modelos: páginas propias con shell único (§43),
 	// antes dashboard/recurso Halogen.

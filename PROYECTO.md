@@ -4307,3 +4307,164 @@ su veredicto visual, sin tocar routing ni datos.
   (la vista autenticada de Ajustes no se revisó en vivo: sin sesión
   del dueño a mano); conteos de la BD real intactos (models 245,
   api_keys 13, profiles 1, requests 41, settings 14, users 1).
+
+
+## 57. Provider CommandCode (gopencode) (2026-12-19, ThinkPad)
+
+Pedido: conectar CommandCode como provider oficial de texto, con
+login de Studio desde Claves API y chat por el endpoint que usa el
+CLI, sin tocar el Nivel B (sin tablas nuevas; el estado del intento
+de login vive en `settings`).
+
+### Conexión
+
+- Plataforma oficial `commandcode` en el registro, Claves API
+  (favicon oficial embebido, botón de crear cuenta a Studio),
+  selector del playground, `auto`, modelo exacto y
+  `auto:commandcode`. Una clave custom previa con base
+  `https://api.commandcode.ai/provider/v1` transiciona a la
+  plataforma oficial al arrancar, como Numes/XKiro/Naga (§48).
+- Botón «Conectar CommandCode» en la tarjeta y en el drill-down.
+  Crea un intento con `state` aleatorio (16 bytes hex, como
+  gopencode) guardado server-side en `settings`
+  (`gollm_commandcode_login`, TTL 10 minutos).
+- Corrección tras la primera prueba real del dueño: Studio
+  rechazó el callback del propio panel
+  (`/claves-api/commandcode/callback` en LAN) con «Invalid
+  Request: The callback URL is invalid or missing». Studio solo
+  acepta la forma del CLI: Conectar levanta un listener efímero
+  de un solo uso en 127.0.0.1, primer puerto libre en 5959-5968
+  (si no, cualquiera libre), sirviendo `/callback` antes de
+  mostrar la URL, y abre
+  `https://commandcode.ai/studio/auth/cli?callback=<urlencoded
+  http://localhost:<puerto>/callback>&state=<state>`, idéntico a
+  `login.go` de gopencode / `cmdc login`. Studio POSTa
+  `{apiKey,state,userId,userName,keyName}` en JSON o form (los 5
+  campos son requeridos; state incorrecto o campo ausente da 400 y
+  no cancela el intento). El preflight OPTIONS responde 204 con
+  la allowlist de orígenes de Studio y
+  `Access-Control-Allow-Private-Network: true`; GET da 405. Al
+  guardar, el listener se cierra. La página sondea el estado y
+  recarga al completarse; reconectar con una clave ya guardada no
+  recarga por la clave vieja (firma inicial de claves + fin del
+  intento). Ya no existe ruta callback en el servidor principal.
+- Si el navegador está en otra máquina que GoLLM-API
+  (servidor/VPS o panel por LAN desde otra PC), ese `localhost`
+  es la máquina del navegador y el POST no llega: Studio muestra
+  la clave para copiar y la caja de conexión pide pegarla (o la
+  URL devuelta si trae `apiKey`/`state`, con state coincidente).
+  La clave suelta se acepta solo con sesión, CSRF e intento
+  vigente; al pegarla también se cierra el listener.
+- Antes de guardar se verifica la clave con
+  `GET /alpha/whoami`; si CommandCode la rechaza no se guarda nada.
+  La clave `user_...` es permanente (sin refresh token) y queda
+  cifrada como `api_key` normal, deduplicada por valor.
+  «Desconectar» borra las claves guardadas y el intento pendiente;
+  el estado no expone la clave. El alta manual también exige el
+  prefijo `user_`.
+- Export/import: extensión gollm `COMMANDCODE_KEY`, con prefijos
+  `COMMANDCODE_` y `COMMAND_CODE_` al importar. El catálogo firmado
+  del original no gestiona esta plataforma.
+
+### Chat alpha
+
+- La Provider API (`/provider/v1/chat/completions`) responde 403
+  `upgrade_required` en el plan Go, así que el chat va a
+  `POST https://api.commandcode.ai/alpha/generate` con el envelope
+  del CLI (`config`, `memory`, `taste`, `skills`,
+  `permissionMode: standard`, `params`) y sus cabeceras
+  (`User-Agent: cli`, `x-cli-environment`, versión del CLI,
+  `x-project-slug: gollm-api`, `x-session-id` aleatorio). La base
+  registrada sigue siendo `/provider/v1` para que «Revisar modelos»
+  use `GET /provider/v1/models` con la clave.
+- Traducción OpenAI a mensajes ModelMessage: system aparte en
+  `params.system`; partes `text`/`image`/`tool-call`/`tool-result`
+  (resultados consecutivos fusionados, input de tool-call como
+  objeto); tools como `{name,description,input_schema}`;
+  `max_tokens`, `temperature` y `reasoning_effort` a `params`.
+- La respuesta NDJSON (`text-delta`, `reasoning-delta`,
+  `tool-input-start/delta/end`, `tool-call`, `finish-step`,
+  `finish`, `error`, con usage) se convierte a JSON OpenAI en
+  no-stream y a SSE OpenAI en stream, con `reasoning_content`,
+  tool calls deduplicadas, `finish_reason` y usage. Un stream sin
+  evento terminal es error, no éxito parcial.
+- Siembra idempotente de 12 modelos: los 4 free del plan Go
+  (`reflection/beam-contributor:free`,
+  `recursive/flint-v1.1:free`, `stealth/glyph-cluster:free`,
+  `stealth/crux-alpha:free` con visión) y 8 principales con acceso
+  por créditos (DeepSeek V4.1 Flash/V4 Pro, GLM-5.3, Qwen3.8-Max,
+  Kimi-K3, MiniMax-M3, MiMo-V2.6-Flash, Qwen3.8-27B). El resto del
+  catálogo entra con «Revisar modelos». Sin sufijo `:free` la ruta
+  se trata como de pago/créditos en el orden de `auto`. Política de
+  tokens: default 32000, cap 131072, con caps mayores para Flint y
+  Glyph según su salida.
+- Salud de clave por `whoami`, no por `/models`.
+
+### Cuota y errores
+
+- Card de cuota en el Panel por clave, desde
+  `/alpha/whoami?limits=1`, `/alpha/billing/credits`,
+  `/alpha/billing/subscriptions` y `/alpha/usage/summary` (cache
+  60 s): créditos restantes, plan, cuenta, gasto y peticiones del
+  periodo, ventanas de 5 h/semanal si están limitadas y fin de
+  periodo. Un error de lectura muestra «sin datos» y no bloquea el
+  routing.
+- Nueva clase de error `modelo_fuera_de_plan` (403) para
+  `MODEL_NOT_IN_PLAN`/`upgrade_required`: failover a otro
+  modelo/provider sin benchear la clave y sin descartar el modelo,
+  porque otra clave u otro plan sí puede servirlo. El resto de
+  errores alpha se clasifica como en §55 (cuota, clave inválida,
+  saturación, modelo no encontrado, error del proveedor).
+
+### Riesgos
+
+- El endpoint alpha no está documentado: puede cambiar o cerrarse
+  sin aviso y romper el chat de este provider hasta adaptar el
+  cliente. La versión del CLI enviada se fija en el código.
+- Los modelos free/contributor pueden retener prompts para
+  entrenamiento según las condiciones de CommandCode; la caja de
+  conexión lo advierte antes de conectar. No mandar código privado
+  por esos modelos sin asumirlo.
+- `GOLLM_COMMANDCODE_API_BASE` permite apuntar la base alpha a un
+  mock para verificación/diagnóstico; en producción no se define.
+
+### Verificación
+
+- Tests nuevos `internal/llmapi/commandcode_test.go` (envelope,
+  NDJSON a JSON/SSE con tools y reasoning, chat stream y no-stream
+  contra mock alpha, 403 de plan sin bench ni descarte, whoami y
+  probe, cuota) y `handlers/claves/commandcode_test.go` (host
+  local/servidor, extracción de URL/JSON/clave pegada, payload
+  JSON/form, validación `user_`, markup de la caja). `go vet ./...`
+  limpio y `go test ./...` verde completo.
+- En vivo con copia de la BD real y mock de whoami, sin
+  credenciales reales: al arrancar la copia sembró los 12 modelos
+  (245 a 257) sin tocar la BD real; `/up`, `/livez`, `/readyz` y
+  `/login` 200, favicon `image/x-icon`, drill-down sin sesión 302 a
+  login, OPTIONS del callback 204 con CORS/PNA, callback con state
+  incorrecto 400 sin consumir el intento, callback sin un campo
+  400, callback JSON correcto 200 con clave guardada cifrada y
+  `healthy`, callback form con la misma clave 200 sin duplicar.
+- Binario estático nuevo desplegado en `storage/gollm-api.exe` y
+  servidor real corriendo en `0.0.0.0:8099` desde
+  `storage/start-server.bat`: `/up`, `/livez`, `/readyz`, `/login`
+  y favicon 200 en 127.0.0.1, localhost y la LAN actual
+  192.168.1.164 (la IP cambió respecto a §56; 192.168.10.193 ya no
+  responde), drill-down sin sesión 302 a login y OPTIONS del
+  callback 204 en LAN. Conteos de la BD real tras el despliegue:
+  models 257 (12 de CommandCode), api_keys 13, profiles 1,
+  requests 51, settings 14, users 1, claves CommandCode 0. La vista
+  autenticada no se revisó en vivo (sin sesión del dueño a mano) y
+  no se hizo login real de Studio ni se gastó cuota: la forma real
+  de `/provider/v1/models` y de la cuota con la clave del dueño
+  quedan por confirmar al conectar.
+- Corrección del callback verificada con mock, sin login real:
+  test de URL idéntica a gopencode y de listener efímero (puerto
+  en 5959-5968, preflight 204 CORS/PNA, state incorrecto y campos
+  ausentes 400 sin cancelar, GET 405, ruta vieja 404); en vivo
+  contra copia de la BD y mock de whoami: login demo, Conectar
+  devolvió callback `http://localhost:5959/callback`, preflight
+  204, callback con state malo 400, callback correcto 200 con
+  clave guardada cifrada y `healthy`, listener cerrado tras
+  guardar y estado conectado sin intento pendiente. La BD real no
+  se tocó en la prueba.
