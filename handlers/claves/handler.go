@@ -84,6 +84,18 @@ func platformName(platform string) string {
 	return platform
 }
 
+// isKeylessPlatform: providers que funcionan sin cuenta (en
+// busqueda, Parallel y Keenable); guardar en blanco activa el
+// tier anonimo con el centinela 'no-key' del original.
+func isKeylessPlatform(platform string) bool {
+	for _, p := range platformUniverse() {
+		if p.Platform == platform {
+			return p.Keyless
+		}
+	}
+	return false
+}
+
 func knownPlatform(platform string) bool {
 	for _, p := range platformUniverse() {
 		if p.Platform == platform {
@@ -164,6 +176,10 @@ type group struct {
 	// IconURL: favicon del provider (descargado en custom,
 	// embebido en el resto, inicial generada si no hay).
 	IconURL string `json:"-"`
+	// Keyless/QuotaLabel: providers de busqueda sin clave
+	// (Parallel, Keenable) y cupo free que anuncia el original.
+	Keyless    bool   `json:"keyless,omitempty"`
+	QuotaLabel string `json:"quotaLabel,omitempty"`
 }
 
 // groupKeys aggregates keys per platform. Platforms with keys come
@@ -182,7 +198,11 @@ func groupKeys(keys []keyRow, disabled ...map[string]bool) []group {
 		for _, p := range platformUniverse() {
 			if p.Platform == platform {
 				g.Kind = p.Kind
+				g.Keyless = p.Keyless
 			}
+		}
+		if info, ok := llmapi.SearchPlatform(platform); ok {
+			g.QuotaLabel = info.QuotaLabel
 		}
 		byPlatform[platform] = g
 		order = append(order, platform)
@@ -417,7 +437,7 @@ func validateInput(in keyInput, creating bool) error {
 		return fmt.Errorf("la plataforma custom necesita URL base, p. ej. http://127.0.0.1:8080/v1")
 	}
 	plain := strings.TrimSpace(in.PlainKey)
-	if creating && plain == "" {
+	if creating && plain == "" && !isKeylessPlatform(in.Platform) {
 		return fmt.Errorf("la clave API es obligatoria")
 	}
 	if plain != "" && in.Platform == "cloudflare" && !strings.Contains(plain, ":") {
@@ -463,7 +483,21 @@ func Create(r *web.Request) *web.Response {
 	if err := validateInput(in, true); err != nil {
 		return jsonError(http.StatusBadRequest, err.Error())
 	}
-	encrypted, iv, tag, err := freellmdb.EncryptSecret(strings.TrimSpace(in.PlainKey))
+	plain := strings.TrimSpace(in.PlainKey)
+	if plain == "" && isKeylessPlatform(in.Platform) {
+		// Keyless (Parallel, Keenable): guardar en blanco activa
+		// el tier anonimo con el centinela del original, sin
+		// duplicarlo si ya esta activado.
+		plain = "no-key"
+		if existing, err := loadKeys(r, in.Platform); err == nil {
+			for _, k := range existing {
+				if p, err := freellmdb.DecryptSecret(k.encrypted, k.iv, k.tag); err == nil && p == "no-key" {
+					return web.JSON(map[string]any{"ok": true, "id": k.ID, "platform": in.Platform, "provider": "", "yaActivado": true})
+				}
+			}
+		}
+	}
+	encrypted, iv, tag, err := freellmdb.EncryptSecret(plain)
 	if err != nil {
 		return web.Fail(err)
 	}

@@ -163,8 +163,13 @@ Studio muestra o la URL devuelta. El chat usa el endpoint
 alpha del CLI de CommandCode, no documentado y sujeto a cambios; los
 modelos free/contributor pueden retener prompts para entrenamiento.
 
-Búsqueda: Tavily, Exa, Firecrawl, Linkup, Parallel, Keenable (sin clave),
-SerpSearch, Brave, Outcrawl y Tinyfish.
+Búsqueda web: Tavily, Exa, Firecrawl, Linkup, Parallel y Keenable
+(sin clave), SerpSearch, Brave Search, Outcrawl y TinyFish, más relays
+propios con forma Tavily. Se agregan desde Claves API (sección Búsqueda
+web, con botón a la página oficial de claves de cada provider; Parallel
+y Keenable se activan sin clave) y se gestionan en `/busqueda`: estado,
+orden de failover, activar/desactivar y prueba por motor. Sirven para
+`POST /v1/search` y la herramienta `web_search` del chat.
 
 Las claves se guardan cifradas en la base de datos y nunca se muestran de
 vuelta en el panel.

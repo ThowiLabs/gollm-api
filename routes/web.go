@@ -14,6 +14,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/handlers/ajustes"
+	"app/handlers/busqueda"
 	"app/handlers/claves"
 	"app/handlers/cuenta"
 	"app/handlers/datos"
@@ -118,6 +119,7 @@ func Web(route *routing.Router, cfg *config.Config) {
 		"/admin/fallback":       "/orden-auto",
 		"/admin/profile-models": "/modelos-perfil",
 		"/admin/api-keys":       "/claves-api",
+		"/admin/search-engines": "/busqueda",
 	} {
 		destino := nuevo
 		route.Get(old, func(*web.Request) *web.Response { return web.Redirect(destino) })
@@ -212,6 +214,15 @@ func Web(route *routing.Router, cfg *config.Config) {
 	mp.Post("/{id}/habilitado", panel.ModelosPerfilHabilitado)
 	mp.Post("/{id}/borrar", panel.ModelosPerfilBorrar)
 	mp.Post("/{id}", panel.ModelosPerfilGuardar)
+
+	// Busqueda web: motores del original con estado, orden,
+	// activar/desactivar, prueba y relays propios.
+	bq := route.Prefix("/busqueda").Middleware(auth.Authenticate{}).Timeout(2 * time.Minute)
+	bq.Get("", busqueda.Show).Name("busqueda")
+	bq.Post("/motor", busqueda.Motor)
+	bq.Post("/probar", busqueda.Probar)
+	bq.Post("/relay", busqueda.RelayCrear)
+	bq.Post("/relay/borrar", busqueda.RelayBorrar)
 
 	// Uso: read-only analytics over requests. Cuenta: own
 	// password change. Both top-level own pages like Datos.

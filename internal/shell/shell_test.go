@@ -10,7 +10,7 @@ import (
 func TestSidebar(t *testing.T) {
 	s := Sidebar("datos", "tok123")
 	wantOrder := []string{
-		`href="/panel"`, `href="/playground"`, `href="/claves-api"`,
+		`href="/panel"`, `href="/playground"`, `href="/claves-api"`, `href="/busqueda"`,
 		`href="/modelos"`, `href="/perfiles"`, `href="/orden-auto"`,
 		`href="/modelos-perfil"`, `href="/uso"`, `href="/datos"`,
 		`href="/ajustes"`, `href="/cuenta"`,
@@ -41,7 +41,7 @@ func TestSidebar(t *testing.T) {
 		t.Errorf("active entries = %d, want 1", n)
 	}
 	for _, banned := range []string{
-		"/admin/", "Modelos media", "Búsqueda", "Decisiones", "Especialistas",
+		"/admin/", "Modelos media", "Decisiones", "Especialistas",
 	} {
 		if strings.Contains(s, banned) {
 			t.Errorf("sidebar still contains %q", banned)

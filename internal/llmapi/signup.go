@@ -97,10 +97,28 @@ var SignupURLs = map[string]string{
 	"puter":          "https://puter.com/dashboard",
 	"nutrient":       "https://dashboard.nutrient.io",
 	"silvr":          "https://dashboard.silvrai.net",
+	// Búsqueda web (SEARCH_PROVIDERS del original): página oficial
+	// de claves de cada provider de búsqueda.
+	"tavily":     "https://app.tavily.com/home",
+	"exa":        "https://dashboard.exa.ai/api-keys",
+	"firecrawl":  "https://www.firecrawl.dev/app/api-keys",
+	"linkup":     "https://app.linkup.so/api-keys",
+	"parallel":   "https://platform.parallel.ai",
+	"serpsearch": "https://serpsearch.com/dashboard/api-keys",
+	"keenable":   "https://keenable.ai",
+	"brave":      "https://api-dashboard.search.brave.com/app/keys",
+	"outcrawl":   "https://outcrawl.ai/console/keys",
+	"tinyfish":   "https://agent.tinyfish.ai/api-keys",
 }
 
 // SignupURL devuelve la URL oficial de registro/claves de la
 // plataforma, o "" si no hay una verificada.
 func SignupURL(platform string) string {
-	return SignupURLs[platform]
+	if url := SignupURLs[platform]; url != "" {
+		return url
+	}
+	if info, ok := SearchPlatform(platform); ok {
+		return info.SignupURL
+	}
+	return ""
 }

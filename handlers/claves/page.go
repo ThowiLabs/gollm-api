@@ -65,11 +65,23 @@ const ayudas = {
   google: "Google AI Studio: pega la API key de AI Studio tal cual. Los modelos Gemini free ya están en el catálogo con sus límites rpm/rpd del original.",
   cloudflare: "Cloudflare: pega account_id:api_token (tu Account ID, dos puntos, y el token de Workers AI).",
   commandcode: "CommandCode: usa Conectar CommandCode en su tarjeta (login de Studio) o pega la clave user_... tal cual. El chat va por el endpoint alpha del CLI; los modelos free/contributor pueden retener prompts para entrenamiento.",
-  custom: "Custom: URL base obligatoria, p. ej. http://127.0.0.1:8080/v1 para tu llama.cpp. Sin key real, pon cualquier texto, p. ej. local."
+  custom: "Custom: URL base obligatoria, p. ej. http://127.0.0.1:8080/v1 para tu llama.cpp. Sin key real, pon cualquier texto, p. ej. local.",
+  tavily: "Tavily (búsqueda web): pega tu clave de app.tavily.com. Sirve para /v1/search y web_search, no para chat.",
+  exa: "Exa (búsqueda web): pega tu clave de dashboard.exa.ai. Sirve para /v1/search y web_search, no para chat.",
+  firecrawl: "Firecrawl (búsqueda web): pega tu clave de firecrawl.dev. Sirve para /v1/search y web_search, no para chat.",
+  linkup: "Linkup (búsqueda web): pega tu clave de app.linkup.so. Sirve para /v1/search y web_search, no para chat.",
+  parallel: "Parallel (búsqueda web, sin clave): deja la clave en blanco y guarda para activar el tier anónimo, o pega una clave de platform.parallel.ai para limites mayores.",
+  serpsearch: "SerpSearch (búsqueda web): pega tu clave de serpsearch.com. No se prueba con peticiones de control (pedido de su mantenedor): la primera búsqueda real confirma la clave.",
+  keenable: "Keenable (búsqueda web, sin clave): deja la clave en blanco y guarda para activar el tier anónimo, o pega una clave de keenable.ai para quitar el tope por hora.",
+  brave: "Brave Search (búsqueda web): pega la clave del plan Search de api-dashboard.search.brave.com (las de Answers/Autosuggest no sirven para buscar).",
+  outcrawl: "Outcrawl (búsqueda web): pega tu clave de outcrawl.ai. Sirve para /v1/search y web_search, no para chat.",
+  tinyfish: "TinyFish (búsqueda web): pega tu clave de agent.tinyfish.ai. La búsqueda es gratis con limites por hora."
 };
+const sinClave = {parallel: true, keenable: true};
 function ayuda() {
   const p = $("fPlatform").value;
   $("fAyuda").textContent = ayudas[p] || "Se cifra al guardar (AES-256-GCM, formato del original) y nunca se muestra de vuelta. En edición, déjala vacía para conservar la actual.";
+  if (!$("fId").value) $("fKey").required = !sinClave[p];
   $("baseRow").classList.toggle("oculto", p !== "custom");
   $("groupRow").classList.toggle("oculto", p !== "custom");
 }
@@ -142,7 +154,7 @@ function abrirCrear(platform) {
   syncPlatform(platform || $("fPlatform").value);
   $("fLabel").value = "";
   $("fKey").value = "";
-  $("fKey").required = true;
+  $("fKey").required = !sinClave[$("fPlatform").value];
   $("fBase").value = "";
   $("fGroup").value = "";
   $("fEnabled").checked = true;
@@ -189,6 +201,8 @@ function abrirAgregarCon(datos) {
   $("mCapReq").value = "";
   $("mCapTok").value = "";
   $("mCustomExtra").classList.toggle("oculto", !datos.customDrill);
+  $("mKey").required = !sinClave[datos.platform];
+  $("mKey").placeholder = sinClave[datos.platform] ? "En blanco = activar sin clave" : "Se cifra al guardar";
   $("mAyuda").textContent = ayudas[datos.platform] || "Se cifra al guardar (AES-256-GCM, formato del original) y nunca se muestra de vuelta.";
   $("agregarModal").classList.add("open");
   $("mKey").focus({preventScroll: true});
@@ -234,6 +248,17 @@ $("agregarForm").addEventListener("submit", async ev => {
   } catch (e) { show(e.message, true); }
 });
 $("crearBtn").onclick = () => abrirCrear("");
+document.querySelectorAll("button[data-activar-sin-clave]").forEach(el => {
+  el.addEventListener("click", async ev => {
+    ev.preventDefault();
+    el.disabled = true;
+    try {
+      const data = await apiJSON("/claves-api/keys", {method: "POST", body: JSON.stringify({platform: el.dataset.activarSinClave, label: "", plainKey: "", enabled: true})});
+      show(data.yaActivado ? "Ya estaba activado sin clave." : "Activado sin clave: ya puede buscar.");
+      location.href = "/claves-api/" + encodeURIComponent(data.platform);
+    } catch (e) { show(e.message, true); el.disabled = false; }
+  });
+});
 document.querySelectorAll("button[data-crear]").forEach(el => {
   el.addEventListener("click", ev => { ev.preventDefault(); abrirCrear(el.dataset.crear); });
 });
@@ -572,6 +597,14 @@ func cardHTML(g group, compact bool) string {
 			html.EscapeString(g.Name), html.EscapeString(g.Provider),
 			html.EscapeString(g.EditKey.BaseURL), html.EscapeString(g.EditKey.GroupLabel))
 	}
+	quota := ""
+	if g.QuotaLabel != "" {
+		quota = `<br><span class="muted">` + html.EscapeString(g.QuotaLabel) + `</span>`
+	}
+	activar := ""
+	if g.Keyless && g.Total == 0 {
+		activar = fmt.Sprintf(`<button type="button" class="btn-ghost" data-activar-sin-clave="%s"><i data-lucide="zap"></i>Activar sin clave</button>`, html.EscapeString(g.Platform))
+	}
 	ccButtons := ""
 	if g.Platform == "commandcode" {
 		ccButtons = `<button type="button" class="btn-ghost" data-cc-conectar="1"><i data-lucide="log-in"></i>Conectar CommandCode</button>`
@@ -589,11 +622,11 @@ func cardHTML(g group, compact bool) string {
 		cls, html.EscapeString(search), html.EscapeString(iconURL(g)),
 		link, html.EscapeString(g.Name),
 		html.EscapeString(g.Platform), html.EscapeString(g.Kind),
-		countsLine(g)+disabledBadge(g), link, agregarAttrs, edit+toggleButton(g), ccButtons, signupLink(g.Platform))
+		countsLine(g)+disabledBadge(g)+quota, link, agregarAttrs, edit+toggleButton(g), ccButtons+activar, signupLink(g.Platform))
 }
 
 func mainView(groups []group) string {
-	var con, sin []group
+	var con, sin, búsqueda []group
 	var google *group
 	total, bien, mal := 0, 0, 0
 	hasCustomProvider := false
@@ -610,7 +643,9 @@ func mainView(groups []group) string {
 		total += g.Total
 		bien += g.Bien
 		mal += g.Mal
-		if g.Total > 0 {
+		if g.Kind == "búsqueda" {
+			búsqueda = append(búsqueda, g)
+		} else if g.Total > 0 {
 			con = append(con, g)
 		} else if g.Platform == "google" {
 			gg := g
@@ -637,6 +672,29 @@ func mainView(groups []group) string {
 		// the free Gemini entry point the owner asked for (§41).
 		b.WriteString(`<h2>Google AI Studio</h2><div class="grid">` + cardHTML(*google, false) + `</div>
 <p class="muted">Modelos Gemini free ya sembrados en el catálogo con los límites rpm/rpd del original; solo falta pegar tu clave de AI Studio.</p>`)
+	}
+	if len(búsqueda) > 0 {
+		// Los 10 providers de búsqueda del original, siempre
+		// visibles: agregar clave (o activar sin clave en
+		// Parallel/Keenable) y ya buscan; el orden y el estado
+		// de cada motor se gestionan en /busqueda.
+		orden := map[string]int{}
+		for i, info := range llmapi.SearchPlatforms {
+			orden[info.Platform] = i
+		}
+		for i := 0; i < len(búsqueda); i++ {
+			for j := i + 1; j < len(búsqueda); j++ {
+				if orden[búsqueda[j].Platform] < orden[búsqueda[i].Platform] {
+					búsqueda[i], búsqueda[j] = búsqueda[j], búsqueda[i]
+				}
+			}
+		}
+		b.WriteString(`<h2><i data-lucide="search"></i>Búsqueda web</h2>
+<p class="sub">Providers de búsqueda del original para <code>POST /v1/search</code> y la herramienta <code>web_search</code> del chat. Agrega una clave de cada uno que quieras usar; Parallel y Keenable funcionan sin clave. Orden, estado y prueba de cada motor en <a href="/busqueda">Búsqueda</a>.</p><div class="grid">`)
+		for _, g := range búsqueda {
+			b.WriteString(cardHTML(g, false))
+		}
+		b.WriteString(`</div>`)
 	}
 	b.WriteString(fmt.Sprintf(`<details id="sinClaves"><summary>Plataformas sin claves (%d)</summary><div class="grid">`, len(sin)))
 	for _, g := range sin {
@@ -721,7 +779,16 @@ func drillView(platform string, groups []group, keys []keyRow, provider string) 
 	if platform == "commandcode" {
 		b.WriteString(commandCodeBox(len(mine) > 0))
 	}
-	if len(mine) > 0 {
+	if info, ok := llmapi.SearchPlatform(platform); ok {
+		b.WriteString(`<p class="muted">Provider de búsqueda web (cupo free: ` + html.EscapeString(info.QuotaLabel) + `). Sus claves sirven para <code>POST /v1/search</code> y <code>web_search</code>, no para chat. Motor, orden y prueba en <a href="/busqueda">Búsqueda</a>.</p>`)
+		if info.Keyless && len(mine) == 0 {
+			b.WriteString(fmt.Sprintf(`<div class="row"><button type="button" class="btn" data-activar-sin-clave="%s"><i data-lucide="zap"></i>Activar sin clave</button></div>`, html.EscapeString(platform)))
+		}
+		if platform == "serpsearch" {
+			b.WriteString(`<p class="muted">SerpSearch no admite peticiones de control: Probar no envía nada y la primera búsqueda real confirma la clave.</p>`)
+		}
+	}
+	if len(mine) > 0 && !llmapi.IsSearchPlatform(platform) {
 		// «Revisar modelos» del provider: usa la primera key sana
 		// (habilitada y que descifra); si ninguna, la primera.
 		probe := mine[0]
@@ -776,6 +843,9 @@ func drillView(platform string, groups []group, keys []keyRow, provider string) 
 // (plataformas normales y custom): lista los modelos reales del
 // endpoint con esta key, detecta free y propone importar.
 func customActions(k keyRow) string {
+	if llmapi.IsSearchPlatform(k.Platform) {
+		return ""
+	}
 	return fmt.Sprintf(`<button type="button" class="btn-ghost" data-modelos="%d"><i data-lucide="search"></i>Revisar modelos</button>`, k.ID)
 }
 

@@ -37,6 +37,7 @@ var Items = []Item{
 	{"panel", "Panel", "/panel", "layout-dashboard"},
 	{"playground", "Playground", "/playground", "messages-square"},
 	{"api-keys", "Claves API", "/claves-api", "key-round"},
+	{"busqueda", "Búsqueda", "/busqueda", "search"},
 	{"models", "Modelos", "/modelos", "sparkles"},
 	{"profiles", "Perfiles", "/perfiles", "users"},
 	{"fallback", "Orden auto", "/orden-auto", "route"},

@@ -4948,3 +4948,91 @@ funcionando, Playground con la conversación visible y no el hero vacío,
 ## §71 Workflow de release y versionado (2026-12-20)
 
 Patrón de ThowiLabs/gopencode: SemVer, tag como única fuente de verdad, `internal/version.Version` inyectada por ldflags en el workflow `.github/workflows/release.yml` (dispatch con versión o push de tag `v*.*.*`, `permissions: contents: write`), binarios linux amd64/arm64 y windows amd64 + `ranking-modelos.txt` + `SHA256SUMS`, paso que verifica `--version` contra el tag antes de publicar con softprops/action-gh-release. Versión visible en `--version`, `gollm:version`, sidebar del panel, MCP serverInfo y OpenAPI; build local = `dev`. Dockerfile acepta `ARG VERSION`.
+
+## 72. Providers de búsqueda agregables como los de texto (2026-12-22)
+
+Pedido del dueño: que los providers de búsqueda se puedan agregar todos
+como en el FreeLLMAPI original. Análisis del original (pin c40b958):
+10 plataformas de búsqueda dedicadas —Tavily, Exa, Firecrawl, Linkup,
+Parallel, SerpSearch, Keenable, Brave Search, Outcrawl y TinyFish— con
+adaptadores nativos ya portados en §28 (auth, parámetros, parseo,
+cooldowns, probes sin gastar cuota salvo Brave, SerpSearch nunca se
+prueba por pedido de su mantenedor), Parallel y Keenable keyless con el
+centinela `no-key`, relays custom con forma Tavily, claves en el pool
+normal `api_keys`, motores en `media_models` modalidad `search` que en
+el original llegan por el catálogo firmado (`searchEngines`, con
+retraso free de 30 días) y dashboard propio `/api/search/*`.
+
+Estado encontrado aquí: adaptadores, routing `/v1/search`, engines,
+`web_search` y export/import ya existían, pero la BD real no tenía
+ningún motor (`media_models` vacío, sin sync de catálogo) ni claves de
+búsqueda, la superficie Búsqueda había salido del sidebar con Halogen
+y faltaban las URLs oficiales de registro de los 10: agregar una clave
+no servía de nada. Esta ronda cierra eso sin tablas nuevas:
+
+- Motores incluidos: cada plataforma trae su motor por defecto
+  (engine id `<platform>-search` y orden del original) sin escribir
+  filas en la BD compartida; si el catálogo o el dueño ya registraron
+  una fila para la plataforma, manda la fila. El apagado de un motor
+  incluido vive en settings (`gollm_search_engine_disabled`) y el orden
+  en `search_engine_priority`, como el orden local del original. El
+  interruptor de provider de Claves API (§52) ahora también excluye de
+  la cadena de búsqueda.
+- Claves API: sección «Búsqueda web» siempre visible con las 10
+  tarjetas (favicon oficial embebido, cupo free, crear cuenta / obtener
+  clave oficial, agregar clave con provider fijo, probar, editar,
+  borrar, activar/desactivar como el resto). Parallel y Keenable se
+  activan sin clave con un botón (o guardando en blanco): se guarda el
+  centinela `no-key` sin duplicarlo; pegar una clave real cambia a la
+  API con clave. El drill-down de búsqueda ya no ofrece «Revisar
+  modelos».
+- Página propia `/busqueda` en el sidebar (tras Claves API): estado por
+  motor (listo, falta clave, sin activar, clave con error,
+  desactivado), claves y búsquedas del mes, subir/bajar en el orden de
+  failover, activar/desactivar, prueba por motor con consulta (avisa
+  que gasta una búsqueda), enlaces a claves y a la página oficial, y
+  alta/borrado de relays propios con forma Tavily (clave opcional;
+  la fila va a `media_models` source `user` como el original, la clave
+  queda en Claves API). `/admin/search-engines` redirige aquí.
+- `GET /v1/search/engines` lista ahora los 10 motores siempre (más
+  relays), con `available`, `keyless` y `quota_label`.
+
+| Provider | Engine id | Clave | Cupo free (original) | Obtener clave |
+|---|---|---|---|---|
+| Tavily | `tavily-search` | sí | 1.000 búsquedas/mes | app.tavily.com/home |
+| Exa | `exa-search` | sí | 10 USD de créditos/mes | dashboard.exa.ai/api-keys |
+| Firecrawl | `firecrawl-search` | sí | 1.000 créditos/mes | firecrawl.dev/app/api-keys |
+| Linkup | `linkup-search` | sí | 5 EUR de créditos/mes | app.linkup.so/api-keys |
+| Parallel | `parallel-search` | no (MCP anónimo) | con clave, créditos de registro | platform.parallel.ai |
+| SerpSearch | `serpsearch-search` | sí | 1.000 búsquedas/mes | serpsearch.com/dashboard/api-keys |
+| Keenable | `keenable-search` | no (1.000/hora por IP) | con clave, sin ese tope | keenable.ai |
+| Brave Search | `brave-search` | sí, plan Search | créditos mensuales free | api-dashboard.search.brave.com/app/keys |
+| Outcrawl | `outcrawl-search` | sí | 1.000 créditos/mes | outcrawl.ai/console/keys |
+| TinyFish | `tinyfish-search` | sí | gratis, 500 búsquedas/hora | agent.tinyfish.ai/api-keys |
+
+Falta por parte del dueño: crear cuenta y pegar la clave de los 8 con
+clave que quiera usar (Brave debe ser del plan Search); Parallel y
+Keenable solo hay que activarlos sin clave. Sin ninguna clave,
+`/v1/search` responde 503 `no_search_keys` con la guía de qué agregar.
+
+Verificación: `go vet ./...` limpio y `go test ./...` verde completo
+(17 paquetes ok), incluidos tests nuevos de catálogo completo,
+mezcla de motores incluidos, cadena que respeta el provider apagado,
+engines body con los 10, sección de búsqueda en Claves API con
+activación sin clave y página `/busqueda`; los mocks por adaptador de
+§28 (forma de petición auth/parámetros, parseo a formato común,
+failover entre claves y motores, keyless Parallel/Keenable) siguen
+verdes y el JS inline pasa `node --check` por el test permanente.
+Binario recompilado (`CGO_ENABLED=0`, `-trimpath -ldflags "-s -w"`,
+46,9 MB) y servidor real relanzado desde la carpeta del proyecto en
+0.0.0.0:8099: `/up` y `/login` 200 en loopback y LAN
+(192.168.10.193), `/panel`, `/claves-api` y `/busqueda` sin sesión
+redirigen a `/login`, `/admin/search-engines` redirige a `/busqueda`
+y `/v1/search/engines` sin clave unificada responde 401. Conteos de
+la BD real intactos antes/después (api_keys 14, media_models 0,
+models 257, settings 16, search_requests 0). Sin cuota real gastada.
+Límite: la vista autenticada no se comprobó en navegador real (sin
+credenciales de sesión en esta ronda); queda markup servido, tests de
+página y JS parseado. Sigue `APP_ENV=local`/`APP_DEBUG=true` y la
+contraseña demo: cambiar antes de exponer.
+

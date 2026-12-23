@@ -207,7 +207,7 @@ func TestSearchNoKey503AndValidation(t *testing.T) {
 	// Catálogo vacío: mensaje del original.
 	store.engines = nil
 	res = svc.Search(context.Background(), []byte(`{"query":"q"}`))
-	if res.Status != 503 || !strings.Contains(string(res.Body), "no search engines") {
+	if res.Status != 503 || !strings.Contains(string(res.Body), "No search engines are enabled") {
 		t.Fatalf("empty catalog status %d body %s", res.Status, res.Body)
 	}
 	// Validación zod del original.

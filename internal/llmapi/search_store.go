@@ -3,10 +3,14 @@ package llmapi
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"go.laravel.com/db"
+
+	"app/internal/freellmdb"
 )
 
 // DBStore search side (ronda C): engine rows with the dashboard's
@@ -67,6 +71,12 @@ func (DBStore) SearchEngines(ctx context.Context) ([]SearchEngine, error) {
 		return nil, err
 	}
 
+	var rawDisabled, rawProviders string
+	_ = q.QueryRowContext(ctx,
+		"SELECT value FROM settings WHERE key = ?", SearchEngineDisabledSetting).Scan(&rawDisabled)
+	_ = q.QueryRowContext(ctx,
+		"SELECT value FROM settings WHERE key = ?", DisabledProvidersSetting).Scan(&rawProviders)
+	engines = mergeIncludedEngines(engines, ParseDisabledProviders(rawDisabled), ParseDisabledProviders(rawProviders))
 	overrides := map[string]int64{}
 	var raw string
 	if err := q.QueryRowContext(ctx,
@@ -148,6 +158,49 @@ func (DBStore) SearchEngines(ctx context.Context) ([]SearchEngine, error) {
 		e.SearchesThisMonth = monthCounts[e.Platform+":"+e.ModelID]
 	}
 	return engines, nil
+}
+
+// mergeIncludedEngines anade el motor por defecto de cada
+// plataforma del original sin fila media_models y marca los
+// providers apagados en Claves API. En el original los motores
+// llegan por el catálogo (searchEngines) y sin sync no hay
+// ninguno, asi que agregar una clave no servia de nada; aqui el
+// motor incluido no escribe filas en la BD compartida: si el
+// catálogo o el dueño ya registraron una fila para la plataforma,
+// manda la fila; el apagado de un motor incluido y el orden viven
+// en settings, como el orden del original.
+// IncludedSearchEngines devuelve los 10 motores por defecto sin
+// filas ni apagados (para vistas y tests).
+func IncludedSearchEngines() []SearchEngine {
+	return mergeIncludedEngines(nil, nil, nil)
+}
+
+func mergeIncludedEngines(engines []SearchEngine, disabledEngines, disabledProviders map[string]bool) []SearchEngine {
+	withRow := map[string]bool{}
+	for _, e := range engines {
+		withRow[e.Platform] = true
+	}
+	for i, p := range SearchPlatforms {
+		if withRow[p.Platform] {
+			continue
+		}
+		engines = append(engines, SearchEngine{
+			MediaModel: MediaModel{
+				Platform: p.Platform, ModelID: p.EngineID, DisplayName: p.Name,
+				Modality: "search", Priority: int64(i), QuotaLabel: p.QuotaLabel,
+				Source: "incluido",
+			},
+			Enabled:           !disabledEngines[p.Platform+":"+p.EngineID],
+			EffectivePriority: int64(i),
+			Included:          true,
+		})
+	}
+	for i := range engines {
+		if disabledProviders[engines[i].Platform] {
+			engines[i].ProviderDisabled = true
+		}
+	}
+	return engines
 }
 
 // RecordSearch logs one attempt exactly like the original's
@@ -265,4 +318,176 @@ func (DBStore) SearchPlatformKeyCounts(ctx context.Context) map[string]int64 {
 		}
 	}
 	return out
+}
+
+// SearchEngineDisabledSetting guarda en settings la lista JSON de
+// motores incluidos apagados ("platform:engineId"), sin filas en
+// la BD compartida. Los motores con fila usan media_models.enabled
+// como el original.
+const SearchEngineDisabledSetting = "gollm_search_engine_disabled"
+
+func saveSettingList(ctx context.Context, key string, set map[string]bool) error {
+	list := make([]string, 0, len(set))
+	for id := range set {
+		list = append(list, id)
+	}
+	sort.Strings(list)
+	encoded, _ := json.Marshal(list)
+	_, err := db.From(ctx).ExecContext(ctx,
+		"INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+		key, string(encoded))
+	return err
+}
+
+// SetSearchEngineEnabled enciende/apaga un motor: fila media_models
+// si existe (como el PATCH del original), settings si es incluido.
+func SetSearchEngineEnabled(ctx context.Context, platform, engineID string, enabled bool) (bool, error) {
+	q := db.From(ctx)
+	res, err := q.ExecContext(ctx,
+		"UPDATE media_models SET enabled = ? WHERE platform = ? AND model_id = ? AND modality = 'search'",
+		boolToInt(enabled), platform, engineID)
+	if err != nil {
+		return false, err
+	}
+	if n, _ := res.RowsAffected(); n > 0 {
+		return true, nil
+	}
+	info, ok := SearchPlatform(platform)
+	if !ok || info.EngineID != engineID {
+		return false, nil
+	}
+	var raw string
+	_ = q.QueryRowContext(ctx, "SELECT value FROM settings WHERE key = ?",
+		SearchEngineDisabledSetting).Scan(&raw)
+	disabled := ParseDisabledProviders(raw)
+	if enabled {
+		delete(disabled, platform+":"+engineID)
+	} else {
+		disabled[platform+":"+engineID] = true
+	}
+	return true, saveSettingList(ctx, SearchEngineDisabledSetting, disabled)
+}
+
+func boolToInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// MoveSearchEngineByKey reordena un motor (incluido, de catálogo o
+// relay) escribiendo el orden efectivo completo en
+// settings.search_engine_priority, como updateSearchEngine.
+func MoveSearchEngineByKey(ctx context.Context, platform, engineID string, dir int) (bool, error) {
+	engines, err := DBStore{}.SearchEngines(ctx)
+	if err != nil {
+		return false, err
+	}
+	idx := -1
+	for i, e := range engines {
+		if e.Platform == platform && e.ModelID == engineID {
+			idx = i
+		}
+	}
+	if idx < 0 {
+		return false, nil
+	}
+	target := idx + dir
+	if target < 0 || target >= len(engines) {
+		return false, nil
+	}
+	engines[idx], engines[target] = engines[target], engines[idx]
+	overrides := map[string]int64{}
+	for i, e := range engines {
+		overrides[e.Platform+":"+e.ModelID] = int64(i)
+	}
+	encoded, _ := json.Marshal(overrides)
+	_, err = db.From(ctx).ExecContext(ctx,
+		`INSERT INTO settings (key, value) VALUES ('search_engine_priority', ?)
+		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`, string(encoded))
+	return err == nil, err
+}
+
+// CreateSearchRelay registra un relay custom de búsqueda como el
+// original (POST /api/media/custom, modality 'search'): clave
+// custom atada por key_id + fila media_models source='user' que
+// habla la forma Tavily en POST {base_url}/search. Sin clave se
+// guarda el centinela 'no-key'. Devuelve el engine id creado.
+func CreateSearchRelay(ctx context.Context, name, baseURL, plainKey string) (string, error) {
+	name = strings.TrimSpace(name)
+	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if name == "" || baseURL == "" {
+		return "", fmt.Errorf("el relay necesita nombre y URL base")
+	}
+	if !strings.HasPrefix(baseURL, "http://") && !strings.HasPrefix(baseURL, "https://") {
+		return "", fmt.Errorf("la URL base del relay debe empezar por http:// o https://")
+	}
+	plain := strings.TrimSpace(plainKey)
+	if plain == "" {
+		plain = "no-key"
+	}
+	engineID := searchRelaySlug(name)
+	q := db.From(ctx)
+	var exists int
+	_ = q.QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM media_models WHERE platform = 'custom' AND model_id = ? AND modality = 'search'",
+		engineID).Scan(&exists)
+	if exists > 0 {
+		return "", fmt.Errorf("ya hay un relay con el id %s; usa otro nombre", engineID)
+	}
+	encrypted, iv, tag, err := freellmdb.EncryptSecret(plain)
+	if err != nil {
+		return "", err
+	}
+	res, err := q.ExecContext(ctx, `
+		INSERT INTO api_keys (platform, label, group_label, encrypted_key, iv, auth_tag, status, enabled, base_url)
+		VALUES ('custom', ?, ?, ?, ?, ?, 'unknown', 1, ?)`,
+		name, name, encrypted, iv, tag, baseURL)
+	if err != nil {
+		return "", err
+	}
+	keyID, _ := res.LastInsertId()
+	if _, err := q.ExecContext(ctx, `
+		INSERT INTO media_models
+			(platform, model_id, display_name, modality, priority, enabled, quota_label, key_id, source)
+		VALUES ('custom', ?, ?, 'search', 0, 1, 'relay propio (forma Tavily)', ?, 'user')`,
+		engineID, name, keyID); err != nil {
+		return "", err
+	}
+	return engineID, nil
+}
+
+// DeleteSearchRelay borra la fila del relay; la clave custom se
+// conserva en Claves API (puede servir a otros modelos).
+func DeleteSearchRelay(ctx context.Context, engineID string) (bool, error) {
+	res, err := db.From(ctx).ExecContext(ctx,
+		"DELETE FROM media_models WHERE platform = 'custom' AND model_id = ? AND modality = 'search' AND source = 'user'",
+		engineID)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
+func searchRelaySlug(name string) string {
+	var b strings.Builder
+	lastDash := false
+	for _, c := range strings.ToLower(name) {
+		switch {
+		case c >= 'a' && c <= 'z' || c >= '0' && c <= '9':
+			b.WriteRune(c)
+			lastDash = false
+		default:
+			if !lastDash && b.Len() > 0 {
+				b.WriteByte('-')
+				lastDash = true
+			}
+		}
+	}
+	slug := strings.Trim(b.String(), "-")
+	if slug == "" {
+		slug = "relay"
+	}
+	return slug + "-search"
 }

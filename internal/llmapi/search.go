@@ -52,24 +52,44 @@ const (
 	searchNoCreditCool   = 12 * time.Hour
 )
 
+// SearchPlatformInfo es una plataforma de búsqueda del original
+// (SEARCH_PLATFORMS + SEARCH_PROVIDERS del cliente, pin c40b958):
+// id, nombre, keyless, engine id del catálogo, cupo free y URL
+// oficial para crear cuenta / obtener la clave.
+type SearchPlatformInfo struct {
+	Platform   string
+	Name       string
+	Keyless    bool
+	EngineID   string
+	QuotaLabel string
+	SignupURL  string
+}
+
 // SearchPlatforms are the search-only platforms, in the original's
-// SEARCH_PLATFORMS order, with display names and keyless flags
-// (SEARCH_PLATFORM_INFO).
-var SearchPlatforms = []struct {
-	Platform string
-	Name     string
-	Keyless  bool
-}{
-	{"tavily", "Tavily", false},
-	{"exa", "Exa", false},
-	{"firecrawl", "Firecrawl", false},
-	{"linkup", "Linkup", false},
-	{"parallel", "Parallel", true},
-	{"serpsearch", "SerpSearch", false},
-	{"keenable", "Keenable", true},
-	{"brave", "Brave Search", false},
-	{"outcrawl", "Outcrawl", false},
-	{"tinyfish", "TinyFish", false},
+// SEARCH_PLATFORMS order (tambien es el orden de failover por
+// defecto). QuotaLabel resume el cupo free que anuncia el
+// original; SignupURL es su página oficial de claves.
+var SearchPlatforms = []SearchPlatformInfo{
+	{"tavily", "Tavily", false, "tavily-search", "1.000 búsquedas/mes", "https://app.tavily.com/home"},
+	{"exa", "Exa", false, "exa-search", "10 USD de créditos/mes", "https://dashboard.exa.ai/api-keys"},
+	{"firecrawl", "Firecrawl", false, "firecrawl-search", "1.000 créditos/mes", "https://www.firecrawl.dev/app/api-keys"},
+	{"linkup", "Linkup", false, "linkup-search", "5 EUR de créditos/mes", "https://app.linkup.so/api-keys"},
+	{"parallel", "Parallel", true, "parallel-search", "sin clave (MCP anónimo); con clave, créditos de registro", "https://platform.parallel.ai"},
+	{"serpsearch", "SerpSearch", false, "serpsearch-search", "1.000 búsquedas/mes", "https://serpsearch.com/dashboard/api-keys"},
+	{"keenable", "Keenable", true, "keenable-search", "sin clave (1.000/hora por IP); con clave, sin ese tope", "https://keenable.ai"},
+	{"brave", "Brave Search", false, "brave-search", "créditos mensuales free (plan Search)", "https://api-dashboard.search.brave.com/app/keys"},
+	{"outcrawl", "Outcrawl", false, "outcrawl-search", "1.000 créditos/mes", "https://outcrawl.ai/console/keys"},
+	{"tinyfish", "TinyFish", false, "tinyfish-search", "gratis, 500 búsquedas/hora", "https://agent.tinyfish.ai/api-keys"},
+}
+
+// SearchPlatform devuelve la ficha de una plataforma de búsqueda.
+func SearchPlatform(platform string) (SearchPlatformInfo, bool) {
+	for _, p := range SearchPlatforms {
+		if p.Platform == platform {
+			return p, true
+		}
+	}
+	return SearchPlatformInfo{}, false
 }
 
 // IsSearchPlatform reports whether platform serves web search only.
@@ -134,6 +154,13 @@ type SearchEngine struct {
 	KeyCount          int64
 	HealthyKeyCount   int64
 	SearchesThisMonth int64
+	// Included: motor por defecto de una plataforma del original
+	// sin fila media_models (ver search_store.go). DBID es 0 y el
+	// apagado/orden viven en settings, sin tocar la BD compartida.
+	Included bool
+	// ProviderDisabled: el dueño apago el provider en Claves API
+	// (settings gollm_disabled_providers); no entra en la cadena.
+	ProviderDisabled bool
 }
 
 // SearchAttempt is one upstream try, logged to search_requests and
@@ -370,7 +397,7 @@ func (s *Service) RunSearch(ctx context.Context, query string, opts SearchOption
 func searchChain(engines []SearchEngine, opts SearchOptions) ([]SearchEngine, *searchError) {
 	var enabled []SearchEngine
 	for _, e := range engines {
-		if e.Enabled && (IsSearchPlatform(e.Platform) || e.Platform == "custom") {
+		if e.Enabled && !e.ProviderDisabled && (IsSearchPlatform(e.Platform) || e.Platform == "custom") {
 			enabled = append(enabled, e)
 		}
 	}
@@ -411,7 +438,7 @@ func searchChain(engines []SearchEngine, opts SearchOptions) ([]SearchEngine, *s
 		}
 		if known {
 			return nil, &searchError{status: 400, message: fmt.Sprintf(
-				"Search engine '%s' is turned off. Turn it on from Models → Search, or use 'auto'.", opts.Engine)}
+				"Search engine '%s' is turned off. Turn it on from the Búsqueda page, or use 'auto'.", opts.Engine)}
 		}
 		return nil, &searchError{status: 400, message: fmt.Sprintf(
 			"Unknown search engine '%s'. Use 'auto' or an engine id from GET /v1/search/engines.", opts.Engine)}
@@ -424,7 +451,7 @@ func searchChain(engines []SearchEngine, opts SearchOptions) ([]SearchEngine, *s
 // benched keys, so attempted==0 with availability means cooling).
 func searchAvailable(engines []SearchEngine) bool {
 	for _, e := range engines {
-		if e.Enabled && (IsSearchPlatform(e.Platform) || e.Platform == "custom") && e.HealthyKeyCount > 0 {
+		if e.Enabled && !e.ProviderDisabled && (IsSearchPlatform(e.Platform) || e.Platform == "custom") && e.HealthyKeyCount > 0 {
 			return true
 		}
 	}
@@ -448,7 +475,7 @@ func noSearchMessage(engines []SearchEngine, keyCounts map[string]int64) string 
 		}
 	}
 	if len(missing) > 0 {
-		parts = append(parts, fmt.Sprintf("You saved a %s key, but its search engine is not installed yet — run the catalog sync on the Datos page or register the engine under Búsqueda.", joinNames(missing, "and")))
+		parts = append(parts, fmt.Sprintf("You saved a %s key, but its search engine is not installed yet — register the engine under Búsqueda.", joinNames(missing, "and")))
 	}
 	named := func(pred func(SearchEngine) bool) []string {
 		seen := map[string]bool{}
@@ -470,7 +497,7 @@ func noSearchMessage(engines []SearchEngine, keyCounts map[string]int64) string 
 		if len(broken) > 1 {
 			poss = "their"
 		}
-		parts = append(parts, fmt.Sprintf("The %s key%s %s %s last check; re-check on the Keys page.",
+		parts = append(parts, fmt.Sprintf("The %s key%s %s %s last check; re-check on the Claves API page.",
 			joinNames(broken, "and"), pluralS(len(broken)), verb, poss))
 	}
 	needKey := named(func(e SearchEngine) bool { return e.Enabled && e.KeyCount == 0 })
@@ -496,14 +523,14 @@ func noSearchMessage(engines []SearchEngine, keyCounts map[string]int64) string 
 		remedies = append(remedies, "add a "+joinNames(keyed, "or")+" key")
 	}
 	if len(remedies) > 0 {
-		parts = append(parts, "To search, "+strings.Join(remedies, ", or ")+" on the Keys page.")
+		parts = append(parts, "To search, "+strings.Join(remedies, ", or ")+" on the Claves API page (or the Búsqueda page).")
 	}
 	off := named(func(e SearchEngine) bool { return !e.Enabled })
 	if len(off) > 0 {
-		parts = append(parts, "Turned off under Models → Search: "+joinNames(off, "and")+".")
+		parts = append(parts, "Turned off on the Búsqueda page: "+joinNames(off, "and")+".")
 	}
 	if len(engines) == 0 {
-		parts = append(parts, "The installed catalog has no search engines. Check for a catalog update on the Premium page.")
+		parts = append(parts, "No search engines are enabled. Turn one on from the Búsqueda page.")
 	}
 	return strings.TrimSpace("No search engine is ready. " + strings.Join(parts, " "))
 }
@@ -577,11 +604,20 @@ func (s *Service) SearchEnginesBody(ctx context.Context) ([]byte, error) {
 		if !e.Enabled {
 			continue
 		}
-		data = append(data, map[string]any{
+		row := map[string]any{
 			"id": e.ModelID, "object": "search_engine",
 			"provider": e.Platform, "name": e.DisplayName,
-			"available": e.HealthyKeyCount > 0,
-		})
+			"available": e.HealthyKeyCount > 0 && !e.ProviderDisabled,
+		}
+		if info, ok := SearchPlatform(e.Platform); ok {
+			row["keyless"] = info.Keyless
+			if e.QuotaLabel != "" {
+				row["quota_label"] = e.QuotaLabel
+			} else {
+				row["quota_label"] = info.QuotaLabel
+			}
+		}
+		data = append(data, row)
 	}
 	return json.Marshal(map[string]any{"object": "list", "data": data})
 }
