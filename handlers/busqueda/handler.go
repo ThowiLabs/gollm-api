@@ -220,7 +220,7 @@ func page(csrfToken string, engines []llmapi.SearchEngine) string {
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">` + styleBlock + shell.Style + `</head>
 <body class="gshell">` + shell.Sidebar("busqueda", csrfToken) + `<div class="g-main"><main>
 <header class="top">` + shell.MenuButton + `<h1><i data-lucide="search"></i>Búsqueda web</h1></header>
-<p class="sub">Los providers de búsqueda del original, en orden de failover: se prueba el primero listo y, si falla o se agota, sigue el siguiente. Sirven para <code>POST /v1/search</code>, <code>GET /v1/search/engines</code> y la herramienta <code>web_search</code> del chat, Responses y Messages. Las claves se agregan en <a href="/claves-api">Claves API</a> (sección Búsqueda web); Parallel y Keenable funcionan sin clave. ` +
+<p class="sub">Los providers de búsqueda del original, en orden de failover: se prueba el primero listo y, si falla o se agota, sigue el siguiente. Sirven para <code>POST /v1/search</code>, <code>GET /v1/search/engines</code> y la herramienta <code>web_search</code> del chat, Responses y Messages. Las claves se agregan en <a href="/claves-api#busqueda-web">Claves API</a> (sección Búsqueda web); Parallel y Keenable funcionan sin clave. ` +
 		fmt.Sprintf(`<b>%d de %d motores listos.</b>`, listos, len(engines)) + `</p>
 <div class="lista">` + cards.String() + `</div>
 <section class="card">

@@ -77,11 +77,12 @@ func requireReauth(r *web.Request, user *models.User, password string) *web.Resp
 }
 
 type passwordBody struct {
-	Password string   `json:"password"`
-	Confirm  string   `json:"confirm"`
-	Format   string   `json:"format"`
-	Healthy  bool     `json:"healthy"`
-	Tables   []string `json:"tables"`
+	Password     string   `json:"password"`
+	FilePassword string   `json:"filePassword"`
+	Confirm      string   `json:"confirm"`
+	Format       string   `json:"format"`
+	Healthy      bool     `json:"healthy"`
+	Tables       []string `json:"tables"`
 }
 
 func readBody(r *web.Request, limit int64) ([]byte, error) {
@@ -165,10 +166,11 @@ var allowedImportExt = map[string]bool{
 // parser: the router already consumed the body in ParseInput, so
 // r.ParseMultipartForm would see EOF. Uploads bind by field name.
 type uploadForm struct {
-	Files    []*web.Upload `json:"files"`
-	File     *web.Upload   `json:"file"`
-	Password string        `json:"password"`
-	Confirm  string        `json:"confirm"`
+	Files        []*web.Upload `json:"files"`
+	File         *web.Upload   `json:"file"`
+	Password     string        `json:"password"`
+	FilePassword string        `json:"file_password"`
+	Confirm      string        `json:"confirm"`
 }
 
 func readUploads(r *web.Request, field string) ([]portability.UploadedFile, uploadForm, *web.Response) {
@@ -279,6 +281,74 @@ func ImportSelected(r *web.Request) *web.Response {
 
 func dbPath(r *web.Request) (string, error) {
 	return portability.DBPathOf(r, db.From(r))
+}
+
+// ExportGlobalConfig descarga toda la configuración (providers,
+// claves, modelos, perfiles y ajustes) en un archivo cifrado con
+// contraseña, tras reauth. Sin la contraseña del archivo no se
+// puede leer ninguna clave.
+func ExportGlobalConfig(r *web.Request) *web.Response {
+	user, denied := requireUser(r)
+	if denied != nil {
+		return denied
+	}
+	body := parsePasswordBody(r)
+	if denied := requireReauth(r, user, body.Password); denied != nil {
+		return denied
+	}
+	content, filename, err := portability.ExportGlobalConfig(r, db.From(r), body.FilePassword)
+	if err != nil {
+		return errorResponse(err)
+	}
+	return downloadResponse(filename, "application/json", content)
+}
+
+// PreviewGlobalConfig resume el archivo sin mostrar secretos.
+func PreviewGlobalConfig(r *web.Request) *web.Response {
+	user, denied := requireUser(r)
+	if denied != nil {
+		return denied
+	}
+	files, form, denied := readUploadsLimit(r, "file", 64<<20, false)
+	if denied != nil {
+		return denied
+	}
+	if denied := requireReauth(r, user, form.Password); denied != nil {
+		return denied
+	}
+	preview, err := portability.PreviewGlobalConfig([]byte(files[0].Content), form.FilePassword)
+	if err != nil {
+		return errorResponse(err)
+	}
+	return web.JSON(preview)
+}
+
+// ImportGlobalConfig reemplaza la configuración tras reauth y
+// confirmación escrita; guarda copia pre-restore antes.
+func ImportGlobalConfig(r *web.Request) *web.Response {
+	user, denied := requireUser(r)
+	if denied != nil {
+		return denied
+	}
+	files, form, denied := readUploadsLimit(r, "file", 64<<20, false)
+	if denied != nil {
+		return denied
+	}
+	if denied := requireReauth(r, user, form.Password); denied != nil {
+		return denied
+	}
+	if form.Confirm != "IMPORTAR" {
+		return jsonError(http.StatusBadRequest, "Escribe IMPORTAR para confirmar: la importación reemplaza providers, claves, modelos, perfiles y ajustes actuales (se guarda una copia previa).")
+	}
+	path, err := dbPath(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	preview, snapshot, err := portability.ImportGlobalConfig(r, db.From(r).Pool(), path, []byte(files[0].Content), form.FilePassword)
+	if err != nil {
+		return errorResponse(err)
+	}
+	return web.JSON(map[string]any{"preview": preview, "snapshot": snapshot})
 }
 
 // BackupTables lists backupable tables (original GET /tables).

@@ -26,13 +26,17 @@ func page(csrfToken string, groups []group, keys []keyRow, platform, crear, prov
 			title = provider
 		}
 	}
+	active, headerIcon, headerTitle := "api-keys", "key-round", "Claves API"
+	if _, isSearch := llmapi.SearchPlatform(platform); isSearch {
+		active, headerIcon, headerTitle = "busqueda", "search", "Búsqueda web"
+	}
 	b.WriteString(`<!DOCTYPE html>
 <html lang="es"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>` + html.EscapeString(title) + ` · Claves API · GoLLM-API</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">` + styleBlock + shell.Style + `</head>
-<body class="gshell">` + shell.Sidebar("api-keys", csrfToken) + `<div class="g-main"><main>
-<header class="top">` + shell.MenuButton + `<h1><i data-lucide="key-round"></i>Claves API</h1>
+<body class="gshell">` + shell.Sidebar(active, csrfToken) + `<div class="g-main"><main>
+<header class="top">` + shell.MenuButton + `<h1><i data-lucide="` + headerIcon + `"></i>` + headerTitle + `</h1>
 <button type="button" class="btn" id="crearBtn"><i data-lucide="plus"></i>Crear clave API</button></header>
 `)
 	if platform == "" {
@@ -689,7 +693,7 @@ func mainView(groups []group) string {
 				}
 			}
 		}
-		b.WriteString(`<h2><i data-lucide="search"></i>Búsqueda web</h2>
+		b.WriteString(`<h2 id="busqueda-web"><i data-lucide="search"></i>Búsqueda web</h2>
 <p class="sub">Providers de búsqueda del original para <code>POST /v1/search</code> y la herramienta <code>web_search</code> del chat. Agrega una clave de cada uno que quieras usar; Parallel y Keenable funcionan sin clave. Orden, estado y prueba de cada motor en <a href="/busqueda">Búsqueda</a>.</p><div class="grid">`)
 		for _, g := range búsqueda {
 			b.WriteString(cardHTML(g, false))
@@ -764,7 +768,11 @@ func drillView(platform string, groups []group, keys []keyRow, provider string) 
 	} else if platform == "custom" {
 		agregarBtn = `<button type="button" class="btn" data-crear="custom"><i data-lucide="plus"></i>Crear clave API</button>`
 	}
-	b.WriteString(fmt.Sprintf(`<p class="sub"><a href="/claves-api"><i data-lucide="chevron-left"></i>Todas las plataformas</a></p>
+	backHref, backLabel := "/claves-api", "Todas las plataformas"
+	if _, isSearch := llmapi.SearchPlatform(platform); isSearch {
+		backHref, backLabel = "/claves-api#busqueda-web", "Búsqueda web"
+	}
+	b.WriteString(fmt.Sprintf(`<p class="sub"><a href="`+backHref+`"><i data-lucide="chevron-left"></i>`+backLabel+`</a></p>
 <div class="card-head grande"><img class="fav" src="%s" alt="" width="36" height="36">
 <div><h2>%s</h2><span class="muted mono">%s · %s</span></div></div>
 <p class="counts">%s</p>

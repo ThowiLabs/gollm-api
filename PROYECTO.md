@@ -5036,3 +5036,47 @@ credenciales de sesión en esta ronda); queda markup servido, tests de
 página y JS parseado. Sigue `APP_ENV=local`/`APP_DEBUG=true` y la
 contraseña demo: cambiar antes de exponer.
 
+
+## 73. Documentación, navegación de búsqueda y configuración global (2026-12-22)
+
+Pedido del dueño en dos mensajes: corregir inconsistencias de
+navegación (en `/claves-api/tavily` el botón atrás mandaba a las
+claves LLM), crear apartado Documentación con markdown interpretado
+a HTML en cards expandibles y botón copiar doc para pasársela a su
+LLM, y exportar/importar configuración global para mover todo a
+una instancia limpia.
+
+- Navegación: el drill-down de un provider de búsqueda regresa a
+  `/claves-api#busqueda-web` con etiqueta «Búsqueda web», el sidebar
+  marca Búsqueda y la cabecera dice Búsqueda web; el de texto sigue
+  regresando a «Todas las plataformas». La sección en Claves API
+  lleva ancla `busqueda-web` y el enlace desde `/busqueda` apunta
+  ahí. Test permanente para tavily y para un provider de texto.
+- Documentación: página propia `/documentacion` en el sidebar
+  (icono Lucide `book-open` nuevo en el mapa embebido), cards
+  expandibles `<details>` con markdown renderizado en servidor
+  (goldmark del playground): inicio rápido, API OpenAI, API
+  Anthropic, búsqueda web, `web_search` en el chat, configuración
+  global y errores/seguridad. Botón «Copiar doc completa» y copiar
+  por card: copia el markdown con `__ORIGIN__` sustituido por el
+  origen real (`location.origin`), sin claves, listo para pegar a
+  un LLM y que configure el cliente.
+- Configuración global en Datos: exportar/importar todos los
+  providers, claves, modelos, perfiles y ajustes en
+  `gollm-config-*.gollmconfig.json` cifrado con contraseña
+  (scrypt 32768/8/1 + AES-256-GCM). Dentro del cifrado las claves
+  viajan descifradas de la instancia origen (también proxies,
+  proxy global, secreto OIDC y perfiles cliente) para re-cifrarlas
+  con la `ENCRYPTION_KEY` destino; no viajan usuarios, sesiones,
+  historial, uso ni la `encryption_key` origen. Exportar, preview
+  e importar exigen reauth de cuenta; preview resume conteos y
+  providers sin mostrar secretos; importar pide escribir IMPORTAR,
+  guarda copia pre-restore y reemplaza las tablas de configuración
+  en una transacción con rollback si algo falla.
+
+Verificación: tests nuevos de navegación búsqueda/texto, página de
+documentación (cards, copiar, iconos sustituidos) y round-trip
+global cifrado (archivo sin claves en claro, contraseña incorrecta
+rechazada, preview sin secretos, importación a BD limpia con clave
+re-cifrada y unificada conservada). `go vet ./...` y
+`go test ./... -count=1` verdes completos.

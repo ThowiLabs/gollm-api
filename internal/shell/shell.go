@@ -46,6 +46,7 @@ var Items = []Item{
 	{"datos", "Datos", "/datos", "database"},
 	{"ajustes", "Ajustes", "/ajustes", "zap"},
 	{"cuenta", "Cuenta", "/cuenta", "circle-user-round"},
+	{"documentacion", "Documentación", "/documentacion", "book-open"},
 }
 
 // Style is the shell CSS. Pages put class="gshell" on <body>,

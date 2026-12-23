@@ -97,6 +97,23 @@ __SIDEBAR__
 </section>
 
 <section>
+  <h2><i data-lucide="archive"></i>Configuración global</h2>
+  <p class="hint">Mueve <b>todos</b> los providers, claves, modelos, perfiles y ajustes a una instancia limpia. El archivo va <b>cifrado con contraseña</b> (scrypt + AES-256-GCM): sin esa contraseña no se puede leer ninguna clave, y al importar las claves se re-cifran con la ENCRYPTION_KEY de la instancia destino. No viajan usuarios, sesiones ni historial. Exportar e importar exigen tu contraseña de cuenta; importar reemplaza la configuración actual, guarda antes una copia pre-restore y pide escribir IMPORTAR. Primero usa Vista previa: resume conteos y providers sin mostrar secretos.</p>
+  <div class="row">
+    <label>Contraseña de cuenta <input type="password" id="gcPassword" autocomplete="current-password"></label>
+    <label>Contraseña del archivo <input type="password" id="gcFilePassword" autocomplete="new-password" placeholder="mín. 8 caracteres"></label>
+    <button id="gcExportBtn"><i data-lucide="download"></i>Exportar configuración global</button>
+  </div>
+  <div class="row mt12">
+    <input type="file" id="gcFile" accept=".json,.gollmconfig.json">
+    <button id="gcPreviewBtn" class="secondary"><i data-lucide="search"></i>Vista previa</button>
+    <label>Confirmación <input type="text" id="gcConfirm" placeholder="IMPORTAR"></label>
+    <button id="gcImportBtn" class="danger"><i data-lucide="upload"></i>Importar y reemplazar</button>
+  </div>
+  <div class="out" id="gcOut"></div>
+</section>
+
+<section>
   <h2><i data-lucide="archive"></i>Backups</h2>
   <p class="hint">Dump SQL formato 1 del original, con huella de la clave de cifrado en la cabecera. No incluye usuarios ni sesiones; sí incluye settings (con la key unificada) y las keys cifradas. Restaurar exige contraseña + escribir RESTAURAR, valida formato/esquema/huella antes de tocar nada y guarda antes una copia pre-restore.</p>
   <div class="row">
@@ -341,6 +358,40 @@ $("schedSaveBtn").onclick = async () => {
   } catch (e) { show("schedOut", e.message, true); }
 };
 icons();
+
+function gcForm() {
+  const form = new FormData();
+  if (!$("gcFile").files.length) throw new Error("Elige el archivo de configuración global primero.");
+  form.append("file", $("gcFile").files[0]);
+  form.append("password", $("gcPassword").value);
+  form.append("file_password", $("gcFilePassword").value);
+  form.append("confirm", $("gcConfirm").value);
+  return form;
+}
+function gcResumen(p) {
+  const counts = Object.entries(p.counts || {}).map(([t, n]) => t + ": " + n).join(" · ");
+  return "Creado: " + (p.createdAt || "?") + "\nProviders: " + ((p.providers || []).join(", ") || "ninguno") +
+    "\n" + counts + "\n" + ((p.warnings || []).join("\n"));
+}
+$("gcExportBtn").onclick = async () => {
+  try {
+    await download("/datos/config-global/export",
+      {password: $("gcPassword").value, filePassword: $("gcFilePassword").value}, "gcOut");
+  } catch (e) { show("gcOut", e.message, true); }
+};
+$("gcPreviewBtn").onclick = async () => {
+  try {
+    const data = await apiJSON("/datos/config-global/preview", {method: "POST", body: gcForm()});
+    show("gcOut", gcResumen(data));
+  } catch (e) { show("gcOut", e.message, true); }
+};
+$("gcImportBtn").onclick = async () => {
+  try {
+    const data = await apiJSON("/datos/config-global/import", {method: "POST", body: gcForm()});
+    show("gcOut", "Configuración global importada. Copia previa: " + data.snapshot.filename + "\n" + gcResumen(data.preview));
+  } catch (e) { show("gcOut", e.message, true); }
+};
+
 listBackups().catch(() => {});
 catalogState().catch(() => {});
 loadSchedule().catch(e => show("schedOut", e.message, true));

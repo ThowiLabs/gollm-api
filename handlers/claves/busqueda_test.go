@@ -32,6 +32,23 @@ func TestBúsquedaEnClaves(t *testing.T) {
 			t.Errorf("page missing %q", want)
 		}
 	}
+	if !strings.Contains(html, `id="busqueda-web"`) {
+		t.Error("sección búsqueda sin ancla busqueda-web")
+	}
+	tavily := page("tok", groupKeys(nil), nil, "tavily", "", "")
+	for _, want := range []string{`href="/claves-api#busqueda-web"`, ">Búsqueda web</a>",
+		`<a href="/busqueda" title="Búsqueda" class="active"`} {
+		if !strings.Contains(tavily, want) {
+			t.Errorf("drill tavily missing %q", want)
+		}
+	}
+	if strings.Contains(tavily, "Todas las plataformas") {
+		t.Error("drill de búsqueda regresa a claves LLM")
+	}
+	texto := page("tok", groupKeys(nil), nil, "groq", "", "")
+	if !strings.Contains(texto, `href="/claves-api"`) || !strings.Contains(texto, "Todas las plataformas") {
+		t.Error("drill de texto perdió su regreso")
+	}
 	drill := page("tok", groupKeys(nil), nil, "parallel", "", "")
 	for _, want := range []string{"Activar sin clave", "sin clave", `href="/busqueda"`} {
 		if !strings.Contains(drill, want) {

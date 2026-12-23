@@ -13,7 +13,7 @@ func TestSidebar(t *testing.T) {
 		`href="/panel"`, `href="/playground"`, `href="/claves-api"`, `href="/busqueda"`,
 		`href="/modelos"`, `href="/perfiles"`, `href="/orden-auto"`,
 		`href="/modelos-perfil"`, `href="/uso"`, `href="/datos"`,
-		`href="/ajustes"`, `href="/cuenta"`,
+		`href="/ajustes"`, `href="/cuenta"`, `href="/documentacion"`,
 	}
 	pos := -1
 	for _, want := range wantOrder {

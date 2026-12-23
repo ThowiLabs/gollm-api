@@ -18,6 +18,7 @@ import (
 	"app/handlers/claves"
 	"app/handlers/cuenta"
 	"app/handlers/datos"
+	"app/handlers/documentacion"
 	"app/handlers/login"
 	"app/handlers/panel"
 	"app/handlers/playground"
@@ -145,6 +146,9 @@ func Web(route *routing.Router, cfg *config.Config) {
 	dt := route.Prefix("/datos").Middleware(auth.Authenticate{}).Timeout(10 * time.Minute)
 	dt.Get("", datos.Show).Name("datos")
 	dt.Post("/export", datos.ExportKeys)
+	dt.Post("/config-global/export", datos.ExportGlobalConfig)
+	dt.Post("/config-global/preview", datos.PreviewGlobalConfig)
+	dt.Post("/config-global/import", datos.ImportGlobalConfig)
 	dt.Post("/import/preview", datos.ImportPreview)
 	dt.Post("/import", datos.ImportDirect)
 	dt.Post("/import-selected", datos.ImportSelected)
@@ -226,6 +230,7 @@ func Web(route *routing.Router, cfg *config.Config) {
 
 	// Uso: read-only analytics over requests. Cuenta: own
 	// password change. Both top-level own pages like Datos.
+	route.Get("/documentacion", documentacion.Show).Name("documentacion").Middleware(auth.Authenticate{})
 	route.Get("/uso", uso.Show).Name("uso").Middleware(auth.Authenticate{})
 	route.Get("/cuenta", cuenta.Show).Name("cuenta").Middleware(auth.Authenticate{})
 	route.Post("/cuenta/password", cuenta.ChangePassword).Middleware(auth.Authenticate{})
