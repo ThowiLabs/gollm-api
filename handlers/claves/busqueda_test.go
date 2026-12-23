@@ -5,8 +5,8 @@ import (
 	"testing"
 )
 
-// Providers de búsqueda en Claves API: seccion siempre visible con
-// los 10 del original, crear cuenta oficial y activacion sin
+// Providers de búsqueda en Claves API: sin clave plegados como LLM,
+// keyless visibles, los 10 del original, crear cuenta oficial y activacion sin
 // clave en Parallel/Keenable.
 func TestBúsquedaEnClaves(t *testing.T) {
 	if err := validateInput(keyInput{Platform: "parallel"}, true); err != nil {
@@ -34,6 +34,16 @@ func TestBúsquedaEnClaves(t *testing.T) {
 	}
 	if !strings.Contains(html, `id="busqueda-web"`) {
 		t.Error("sección búsqueda sin ancla busqueda-web")
+	}
+	if !strings.Contains(html, `id="busquedaSinClaves"`) {
+		t.Error("búsqueda sin clave no está plegada")
+	}
+	plegado := strings.Index(html, `id="busquedaSinClaves"`)
+	if strings.Index(html, "Parallel") > plegado || strings.Index(html, "Keenable") > plegado {
+		t.Error("keyless Parallel/Keenable deben verse sin desplegar")
+	}
+	if strings.Index(html, "Tavily") < plegado {
+		t.Error("Tavily sin clave debe ir plegado")
 	}
 	tavily := page("tok", groupKeys(nil), nil, "tavily", "", "")
 	for _, want := range []string{`href="/claves-api#busqueda-web"`, ">Búsqueda web</a>",

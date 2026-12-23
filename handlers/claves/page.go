@@ -489,8 +489,10 @@ if (buscador) {
     document.querySelectorAll("[data-buscar]").forEach(el => {
       el.classList.toggle("oculto", q !== "" && !el.dataset.buscar.includes(q));
     });
-    const sin = $("sinClaves");
-    if (sin && q !== "") sin.open = true;
+    ["sinClaves", "busquedaSinClaves"].forEach(id => {
+      const sin = $(id);
+      if (sin && q !== "") sin.open = true;
+    });
   });
 }
 const crearInicial = $("formCard").dataset.crearInicial;
@@ -678,10 +680,9 @@ func mainView(groups []group) string {
 <p class="muted">Modelos Gemini free ya sembrados en el catálogo con los límites rpm/rpd del original; solo falta pegar tu clave de AI Studio.</p>`)
 	}
 	if len(búsqueda) > 0 {
-		// Los 10 providers de búsqueda del original, siempre
-		// visibles: agregar clave (o activar sin clave en
-		// Parallel/Keenable) y ya buscan; el orden y el estado
-		// de cada motor se gestionan en /busqueda.
+		// Como los LLM: con clave visibles y sin clave
+		// plegados; Parallel/Keenable son keyless/opcional,
+		// así que aparecen visibles aunque no tengan clave.
 		orden := map[string]int{}
 		for i, info := range llmapi.SearchPlatforms {
 			orden[info.Platform] = i
@@ -693,12 +694,27 @@ func mainView(groups []group) string {
 				}
 			}
 		}
+		var visibles, plegados []group
+		for _, g := range búsqueda {
+			if g.Total > 0 || g.Keyless {
+				visibles = append(visibles, g)
+			} else {
+				plegados = append(plegados, g)
+			}
+		}
 		b.WriteString(`<h2 id="busqueda-web"><i data-lucide="search"></i>Búsqueda web</h2>
 <p class="sub">Providers de búsqueda del original para <code>POST /v1/search</code> y la herramienta <code>web_search</code> del chat. Agrega una clave de cada uno que quieras usar; Parallel y Keenable funcionan sin clave. Orden, estado y prueba de cada motor en <a href="/busqueda">Búsqueda</a>.</p><div class="grid">`)
-		for _, g := range búsqueda {
+		for _, g := range visibles {
 			b.WriteString(cardHTML(g, false))
 		}
 		b.WriteString(`</div>`)
+		if len(plegados) > 0 {
+			b.WriteString(fmt.Sprintf(`<details id="busquedaSinClaves"><summary>Providers de búsqueda sin claves (%d)</summary><div class="grid">`, len(plegados)))
+			for _, g := range plegados {
+				b.WriteString(cardHTML(g, true))
+			}
+			b.WriteString(`</div></details>`)
+		}
 	}
 	b.WriteString(fmt.Sprintf(`<details id="sinClaves"><summary>Plataformas sin claves (%d)</summary><div class="grid">`, len(sin)))
 	for _, g := range sin {
